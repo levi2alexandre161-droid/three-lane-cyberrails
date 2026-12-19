@@ -25,7 +25,7 @@ import {
 import { skinRow } from "@/game/catalog";
 import { rewardFor } from "@/game/sim/reward";
 import { db } from "./firebase";
-import { codeProblem, TRAIL_IDS } from "./rules";
+import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
 import type {
   AdminPlayer,
   AnnouncementRow,
@@ -69,8 +69,6 @@ const list = (v: unknown): string[] =>
 const profileRef = (uid: string) => doc(db(), "profiles", uid);
 const rankingRef = (uid: string) => doc(db(), "ranking", uid);
 const badgesRef = (uid: string) => doc(db(), "player_badges", uid);
-
-const OWNER_EMAIL = "levi2alexandre161@gmail.com";
 
 export function toProfile(d: DocumentData): Profile {
   return {
@@ -163,9 +161,9 @@ export function ensureAccount(user: User): Promise<void> {
         created_at: serverTimestamp(),
       });
     }
-    if (user.email?.trim().toLowerCase() !== OWNER_EMAIL) return;
+    if (!isOwnerEmail(user.email)) return;
     const role = doc(db(), "user_roles", user.uid);
-    await setDoc(role, { role: "admin" }, { merge: true });
+    if (!(await getDoc(role)).exists()) await setDoc(role, { role: "admin" });
     if (!(await readBadges(user.uid)).includes("admin")) {
       await setDoc(badgesRef(user.uid), { badges: arrayUnion("admin") }, { merge: true });
     }
