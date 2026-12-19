@@ -1,36 +1,56 @@
-import { getRedirectResult, GoogleAuthProvider, signInWithRedirect } from "firebase/auth";
-import { useEffect } from "react";
+import {
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+} from "firebase/auth";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { auth } from "@/lib/firebase";
 
 export function GoogleButton() {
   const { ready, user } = useAuth();
+  const [busy, setBusy] = useState(false);
 
-  // Mobile browsers often drop the popup, so Google sign-in always uses the full-page
-  // redirect flow; results are picked up here after coming back.
   useEffect(() => {
     if (!ready || user) return;
     void getRedirectResult(auth()).catch((e) => {
       console.error(e);
-      toast.error("Não foi possível concluir a entrada com o Google. Tente de novo.");
     });
   }, [ready, user]);
 
-  const signIn = () => {
+  const signIn = async () => {
+    if (busy) return;
+    setBusy(true);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
-    signInWithRedirect(auth(), provider).catch((e) => {
-      console.error(e);
-      toast.error("Não foi possível entrar com o Google.");
-    });
+    try {
+      await signInWithPopup(auth(), provider);
+    } catch (e: unknown) {
+      const code = (e as { code?: string })?.code;
+      if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+        try {
+          await signInWithRedirect(auth(), provider);
+          return;
+        } catch (redirectErr) {
+          console.error(redirectErr);
+        }
+      } else if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        console.error(e);
+        toast.error("Não foi possível entrar com o Google. Tente novamente.");
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <button
       type="button"
-      onClick={signIn}
-      className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-[#8E918F] bg-[#131314] px-3 text-sm font-medium text-[#E3E3E3] transition-opacity hover:opacity-90"
+      onClick={() => void signIn()}
+      disabled={busy}
+      className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-[#8E918F] bg-[#131314] px-3 text-sm font-medium text-[#E3E3E3] transition-opacity hover:opacity-90 disabled:opacity-60"
     >
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
         <path
@@ -50,7 +70,7 @@ export function GoogleButton() {
           d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
         />
       </svg>
-      Continuar com o Google
+      {busy ? "Entrando..." : "Continuar com o Google"}
     </button>
   );
 }
