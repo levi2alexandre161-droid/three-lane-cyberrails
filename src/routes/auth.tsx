@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -45,6 +45,7 @@ function friendlyAuthError(err: unknown): string {
     return "E-mail ou senha incorretos.";
   if (code === "auth/email-already-in-use") return "Já existe uma conta com este e-mail.";
   if (code === "auth/weak-password") return "A senha precisa ter pelo menos 8 caracteres.";
+  if (err instanceof Error && err.message) return err.message;
   return "Algo deu errado. Tente de novo em instantes.";
 }
 
