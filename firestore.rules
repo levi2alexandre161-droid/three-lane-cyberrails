@@ -1,0 +1,237 @@
+rules_version = '2';
+
+// CYBER RAILS — Firestore security rules.
+// Paste this whole file in Firebase console > Firestore Database > Rules and publish it.
+// Without it the game cannot save anything (or, in test mode, anyone could cheat).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- who is asking ----------
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    // The owner of the game. Mirrored in src/lib/rules.ts (OWNER_EMAIL).
+    function isOwnerEmail() {
+      return signedIn() && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
+    }
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // ---------- game constants ----------
+    // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
+    function skinPrices() {
+      return {
+        'byte': 250, 'kage': 600, 'nova': 1000, 'rex': 2000, 'enaljack': 3000,
+        'yuri22': 3500, 'arlequim': 4000, 'coringa': 4500, 'dona19': 5000
+      };
+    }
+    function trails() {
+      return ['money', 'natal', 'alvinegra'];
+    }
+    // Reward for a run of d milliseconds. Mirrored in src/game/sim/reward.ts:
+    // floor(seconds * min(10, 1 + floor(seconds / 10) * 0.5)), written with whole numbers.
+    function rewardFor(d) {
+      let s = d / 1000;
+      let twiceMult = (s / 10) + 2 > 20 ? 20 : (s / 10) + 2;
+      return (s * twiceMult) / 2;
+    }
+    function codeOpen(c) {
+      return c.active == true
+        && (c.expires_at == null || c.expires_at > request.time)
+        && (c.max_uses == null || c.uses < c.max_uses);
+    }
+
+    // ---------- profiles ----------
+    function profileKeys() {
+      return ['display_name', 'email', 'coins', 'best_time_ms', 'runs_count', 'equipped_skin',
+        'equipped_map', 'equipped_trail', 'owned_skins', 'owned_maps', 'last_run', 'last_code',
+        'created_at'];
+    }
+    function validName(n) {
+      return n is string && n.size() >= 1 && n.size() <= 24;
+    }
+    function newProfile(d) {
+      return d.keys().hasAll(profileKeys()) && d.keys().hasOnly(profileKeys())
+        && validName(d.display_name)
+        && d.email == request.auth.token.email
+        && d.coins == 0 && d.best_time_ms == 0 && d.runs_count == 0
+        && d.equipped_skin == 'volt' && d.equipped_map == null && d.equipped_trail == null
+        && d.owned_skins == ['volt'] && d.owned_maps == []
+        && d.last_run == null && d.last_code == null
+        && d.created_at == request.time;
+    }
+    function mapAllowed(mapId, owned) {
+      let m = get(/databases/$(database)/documents/maps/$(mapId)).data;
+      return m.published == true && (m.is_free == true || mapId in owned);
+    }
+    // True for every change a player may make: what is equipped and the name must always be valid.
+    function profileBasics(old, new) {
+      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys())
+        && new.email == old.email && new.created_at == old.created_at
+        && validName(new.display_name)
+        && new.equipped_skin in new.owned_skins
+        && (new.equipped_trail == null || new.equipped_trail in trails())
+        && (new.equipped_map == old.equipped_map || new.equipped_map == null
+            || mapAllowed(new.equipped_map, new.owned_maps));
+    }
+    // 1. Only the name or what is equipped changes.
+    function plainChange(old, new) {
+      return new.coins == old.coins && new.best_time_ms == old.best_time_ms
+        && new.runs_count == old.runs_count && new.owned_skins == old.owned_skins
+        && new.owned_maps == old.owned_maps && new.last_run == old.last_run
+        && new.last_code == old.last_code;
+    }
+    // 2. Buying one character at its price.
+    function buyChange(old, new) {
+      let s = new.owned_skins[new.owned_skins.size() - 1];
+      return new.owned_skins.size() == old.owned_skins.size() + 1
+        && new.owned_skins.hasAll(old.owned_skins)
+        && !(s in old.owned_skins)
+        && s in skinPrices()
+        && new.coins == old.coins - skinPrices()[s] && new.coins >= 0
+        && new.best_time_ms == old.best_time_ms && new.runs_count == old.runs_count
+        && new.owned_maps == old.owned_maps && new.last_run == old.last_run
+        && new.last_code == old.last_code;
+    }
+    // 3. Finishing a run: coins, record and run count follow the run saved in the same write.
+    function runChange(uid, old, new) {
+      let before = get(/databases/$(database)/documents/runs/$(new.last_run)).data;
+      let after = getAfter(/databases/$(database)/documents/runs/$(new.last_run)).data;
+      return new.last_run is string && new.last_run != old.last_run
+        && before.user_id == uid && before.finished_at == null
+        && after.finished_at == request.time
+        && new.coins == old.coins + after.reward
+        && new.runs_count == old.runs_count + 1
+        && new.best_time_ms == (after.duration_ms > old.best_time_ms ? after.duration_ms : old.best_time_ms)
+        && new.owned_skins == old.owned_skins && new.owned_maps == old.owned_maps
+        && new.last_code == old.last_code;
+    }
+    // 4. Redeeming a code once: the rewards are exactly the ones written on the code.
+    function codeChange(uid, old, new) {
+      let c = get(/databases/$(database)/documents/codes/$(new.last_code)).data;
+      let redemption = /databases/$(database)/documents/codes/$(new.last_code)/redemptions/$(uid);
+      return new.last_code is string && new.last_code != old.last_code
+        && codeOpen(c)
+        && !exists(redemption) && existsAfter(redemption)
+        && getAfter(/databases/$(database)/documents/codes/$(new.last_code)).data.uses == c.uses + 1
+        && new.coins == old.coins + c.reward_coins
+        && new.owned_skins.hasAll(old.owned_skins)
+        && new.owned_skins.toSet().difference(old.owned_skins.toSet()).hasOnly([c.reward_skin].toSet())
+        && (c.reward_skin == null || c.reward_skin in new.owned_skins)
+        && new.owned_maps.hasAll(old.owned_maps)
+        && new.owned_maps.toSet().difference(old.owned_maps.toSet()).hasOnly([c.reward_map].toSet())
+        && (c.reward_map == null || c.reward_map in new.owned_maps)
+        && new.best_time_ms == old.best_time_ms && new.runs_count == old.runs_count
+        && new.last_run == old.last_run;
+    }
+    function ownProfileUpdate(uid) {
+      let old = resource.data;
+      let new = request.resource.data;
+      return profileBasics(old, new)
+        && (plainChange(old, new) || buyChange(old, new) || runChange(uid, old, new)
+            || codeChange(uid, old, new));
+    }
+
+    match /profiles/{uid} {
+      allow read: if isSelf(uid) || isAdmin();
+      allow create: if isSelf(uid) && newProfile(request.resource.data);
+      allow update: if (isSelf(uid) && ownProfileUpdate(uid)) || isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------- admin role ----------
+    // Only the owner's confirmed e-mail can create its own admin role; nobody can edit or remove it.
+    match /user_roles/{uid} {
+      allow read: if isSelf(uid) || isAdmin();
+      allow create: if isSelf(uid) && isOwnerEmail()
+        && request.resource.data.keys().hasOnly(['role']) && request.resource.data.role == 'admin';
+      allow update, delete: if false;
+    }
+
+    // ---------- badges (public) ----------
+    match /player_badges/{uid} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Top Global (public): a copy of the profile's public fields ----------
+    match /ranking/{uid} {
+      allow read: if true;
+      allow create, update: if isAdmin() || (isSelf(uid)
+        && request.resource.data.keys().hasOnly(['display_name', 'best_time_ms', 'equipped_skin'])
+        && request.resource.data.best_time_ms > 0
+        && request.resource.data.best_time_ms == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.best_time_ms
+        && request.resource.data.display_name == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.equipped_skin == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.equipped_skin);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- run history ----------
+    match /runs/{runId} {
+      allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward'])
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.started_at == request.time
+        && request.resource.data.finished_at == null
+        && request.resource.data.duration_ms == null
+        && request.resource.data.reward == null;
+      // A run is finished once, cannot last longer than the real time since it started
+      // (10 s of tolerance) and its reward is recomputed here.
+      allow update: if signedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.finished_at == null
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward'])
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.started_at == resource.data.started_at
+        && request.resource.data.finished_at == request.time
+        && request.resource.data.duration_ms is int
+        && request.resource.data.duration_ms >= 0
+        && request.resource.data.duration_ms <= request.time.toMillis() - resource.data.started_at.toMillis() + 10000
+        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms)
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_run == runId;
+      allow delete: if false;
+    }
+
+    // ---------- promo codes ----------
+    // The document id is the code itself. Players can open a code they type, never list them.
+    match /codes/{code} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
+        && request.resource.data.uses == resource.data.uses + 1
+        && codeOpen(resource.data)
+        && !exists(/databases/$(database)/documents/codes/$(code)/redemptions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/codes/$(code)/redemptions/$(request.auth.uid)));
+
+      match /redemptions/{uid} {
+        allow read: if isSelf(uid) || isAdmin();
+        allow create: if isSelf(uid)
+          && codeOpen(get(/databases/$(database)/documents/codes/$(code)).data)
+          && getAfter(/databases/$(database)/documents/codes/$(code)).data.uses
+             == get(/databases/$(database)/documents/codes/$(code)).data.uses + 1
+          && getAfter(/databases/$(database)/documents/profiles/$(uid)).data.last_code == code;
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ---------- maps and announcements ----------
+    match /maps/{mapId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+    match /announcements/{id} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow write: if isAdmin();
+    }
+  }
+}

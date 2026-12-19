@@ -1,11 +1,23 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import type { BadgeKind } from "@/components/Badges";
-import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
+import {
+  collection,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  where,
+} from "firebase/firestore";
+import { SKIN_CATALOG } from "@/game/catalog";
+import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
 import { useAuth } from "./auth";
+import { db } from "./firebase";
+import type { MapRow } from "./types";
 
-export type MapRow = Tables<"maps">;
-export type SkinRow = Tables<"skins">;
+export type { SkinRow } from "@/game/catalog";
+export type { MapRow } from "./types";
 
 export const DEFAULT_MAP: MapRow = {
   id: "00000000-0000-0000-0000-000000000001",
@@ -21,34 +33,50 @@ export const DEFAULT_MAP: MapRow = {
   created_at: "",
 };
 
-function must<T>(res: { data: T | null; error: { message: string } | null }): T {
-  if (res.error) throw new Error(res.error.message);
-  if (res.data === null) throw new Error("Sem dados");
-  return res.data;
+// The ten best players, one owner per position.
+async function topTen() {
+  const snap = await getDocs(
+    query(collection(db(), "ranking"), orderBy("best_time_ms", "desc"), limit(10)),
+  );
+  return snap.docs.map((d, i) => ({
+    id: d.id,
+    display_name: String(d.data()["display_name"] ?? "Jogador"),
+    best_time_ms: Number(d.data()["best_time_ms"] ?? 0),
+    position: i + 1,
+  }));
+}
+
+// Position in the ranking; null without a record.
+async function rankOf(userId: string, best: number): Promise<number | null> {
+  if (best <= 0) return null;
+  const top = await topTen();
+  const mine = top.find((r) => r.id === userId);
+  if (mine) return mine.position;
+  const ahead = await getCountFromServer(
+    query(collection(db(), "ranking"), where("best_time_ms", ">", best)),
+  );
+  return Math.max(top.length, ahead.data().count) + 1;
 }
 
 export const meQuery = (userId: string) =>
   queryOptions({
     queryKey: ["me", userId],
     queryFn: async () => {
-      const [profile, badges, skins, maps, admin, rank] = await Promise.all([
-        supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
-        supabase.from("player_badges").select("badge").eq("user_id", userId),
-        supabase.from("owned_skins").select("skin_id").eq("user_id", userId),
-        supabase.from("owned_maps").select("map_id").eq("user_id", userId),
-        supabase.rpc("has_role", { _user_id: userId, _role: "admin" }),
-        supabase.from("ranking").select("position").eq("id", userId).maybeSingle(),
+      const [snap, badges, role] = await Promise.all([
+        getDoc(doc(db(), "profiles", userId)),
+        readBadges(userId),
+        getDoc(doc(db(), "user_roles", userId)),
       ]);
-      if (profile.error) throw new Error(profile.error.message);
-      if (!profile.data) throw new Error("Perfil não encontrado");
+      const data = snap.data();
+      if (!data) throw new Error("Perfil não encontrado");
+      const profile = toProfile(data);
       return {
-        profile: profile.data,
-        badges: must(badges).map((b) => b.badge) as BadgeKind[],
-        ownedSkins: must(skins).map((s) => s.skin_id),
-        ownedMaps: must(maps).map((m) => m.map_id),
-        isAdmin: admin.data === true,
-        // Position in the ranking, worked out by the server; null without a record.
-        rank: rank.data?.position ?? null,
+        profile,
+        badges,
+        ownedSkins: profile.owned_skins,
+        ownedMaps: profile.owned_maps,
+        isAdmin: role.data()?.["role"] === "admin",
+        rank: await rankOf(userId, profile.best_time_ms).catch(() => null),
       };
     },
   });
@@ -61,50 +89,37 @@ export function useMe() {
 
 export const skinsQuery = queryOptions({
   queryKey: ["skins"],
-  queryFn: async () => must(await supabase.from("skins").select("*").order("sort")),
-  staleTime: 5 * 60_000,
+  queryFn: async () => [...SKIN_CATALOG].sort((a, b) => a.sort - b.sort),
+  staleTime: Infinity,
 });
 
 export const mapsQuery = queryOptions({
   queryKey: ["maps", "published"],
-  queryFn: async () =>
-    must(await supabase.from("maps").select("*").eq("published", true).order("created_at")),
+  queryFn: async () => {
+    const snap = await getDocs(query(collection(db(), "maps"), where("published", "==", true)));
+    return snap.docs
+      .map((d) => toMap(d.id, d.data()))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  },
 });
 
 export const announcementsQuery = queryOptions({
   queryKey: ["announcements", "active"],
-  queryFn: async () =>
-    must(
-      await supabase
-        .from("announcements")
-        .select("*")
-        .eq("active", true)
-        .order("created_at", { ascending: false })
-        .limit(3),
-    ),
+  queryFn: async () => {
+    const snap = await getDocs(
+      query(collection(db(), "announcements"), where("active", "==", true)),
+    );
+    return snap.docs
+      .map((d) => toAnnouncement(d.id, d.data()))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, 3);
+  },
 });
 
-// The ten best players. Positions come from the server, one owner per position.
 export const leaderboardQuery = queryOptions({
   queryKey: ["leaderboard"],
   queryFn: async () => {
-    const rows = must(
-      await supabase
-        .from("ranking")
-        .select("id, display_name, best_time_ms, position")
-        .lte("position", 10)
-        .order("position"),
-    );
-    const ids = rows.map((r) => r.id).filter((id): id is string => !!id);
-    const badges = ids.length
-      ? must(await supabase.from("player_badges").select("user_id, badge").in("user_id", ids))
-      : [];
-    return rows.map((r) => ({
-      id: r.id ?? "",
-      display_name: r.display_name ?? "Jogador",
-      best_time_ms: r.best_time_ms ?? 0,
-      position: r.position ?? 0,
-      badges: badges.filter((b) => b.user_id === r.id).map((b) => b.badge) as BadgeKind[],
-    }));
+    const rows = await topTen();
+    return Promise.all(rows.map(async (r) => ({ ...r, badges: await readBadges(r.id) })));
   },
 });

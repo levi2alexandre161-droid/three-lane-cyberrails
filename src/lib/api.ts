@@ -1,0 +1,452 @@
+// Every read-modify-write of the game's Firestore data. firestore.rules re-checks each of these
+// on the server side, so a tampered client cannot grant itself coins, characters, maps or records.
+import { FirebaseError } from "firebase/app";
+import type { User } from "firebase/auth";
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  type DocumentData,
+  type Transaction,
+} from "firebase/firestore";
+import { skinRow } from "@/game/catalog";
+import { rewardFor } from "@/game/sim/reward";
+import { db } from "./firebase";
+import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
+import type {
+  AdminPlayer,
+  AnnouncementRow,
+  BadgeKind,
+  CodeRow,
+  MapRow,
+  Profile,
+} from "./types";
+
+/** A failure whose message is safe and meant to be shown to the player. */
+export class GameError extends Error {}
+
+export interface Outcome<T> {
+  data: T | null;
+  error: { message: string } | null;
+}
+
+/** Runs an action and turns any failure into a message for the player. */
+export async function attempt<T>(fn: () => Promise<T>): Promise<Outcome<T>> {
+  try {
+    return { data: await fn(), error: null };
+  } catch (e) {
+    if (e instanceof GameError) return { data: null, error: { message: e.message } };
+    console.error(e);
+    const denied = e instanceof FirebaseError && e.code === "permission-denied";
+    return {
+      data: null,
+      error: { message: denied ? "Acesso negado" : "Não foi possível concluir. Tente de novo." },
+    };
+  }
+}
+
+const iso = (v: unknown): string =>
+  v instanceof Timestamp ? v.toDate().toISOString() : typeof v === "string" ? v : "";
+const isoOrNull = (v: unknown): string | null => (v == null ? null : iso(v));
+const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const list = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+const profileRef = (uid: string) => doc(db(), "profiles", uid);
+const rankingRef = (uid: string) => doc(db(), "ranking", uid);
+const badgesRef = (uid: string) => doc(db(), "player_badges", uid);
+
+export function toProfile(d: DocumentData): Profile {
+  return {
+    display_name: str(d["display_name"], "Jogador"),
+    email: typeof d["email"] === "string" ? d["email"] : null,
+    coins: num(d["coins"]),
+    best_time_ms: num(d["best_time_ms"]),
+    runs_count: num(d["runs_count"]),
+    equipped_skin: str(d["equipped_skin"], "volt"),
+    equipped_map: typeof d["equipped_map"] === "string" ? d["equipped_map"] : null,
+    equipped_trail: typeof d["equipped_trail"] === "string" ? d["equipped_trail"] : null,
+    owned_skins: list(d["owned_skins"]),
+    owned_maps: list(d["owned_maps"]),
+    created_at: iso(d["created_at"]),
+  };
+}
+
+export function toMap(id: string, d: DocumentData): MapRow {
+  return {
+    id,
+    name: str(d["name"]),
+    sky_color: str(d["sky_color"], "#07061a"),
+    fog_color: str(d["fog_color"], "#120a35"),
+    ground_color: str(d["ground_color"], "#15122b"),
+    accent_color: str(d["accent_color"], "#7c3aed"),
+    train_color: str(d["train_color"], "#2563eb"),
+    speed_mul: num(d["speed_mul"]) || 1,
+    is_free: d["is_free"] !== false,
+    published: d["published"] === true,
+    created_at: iso(d["created_at"]),
+  };
+}
+
+export function toAnnouncement(id: string, d: DocumentData): AnnouncementRow {
+  return {
+    id,
+    title: str(d["title"]),
+    body: str(d["body"]),
+    active: d["active"] !== false,
+    created_at: iso(d["created_at"]),
+  };
+}
+
+export async function readBadges(uid: string): Promise<BadgeKind[]> {
+  const snap = await getDoc(badgesRef(uid));
+  return list(snap.data()?.["badges"]) as BadgeKind[];
+}
+
+async function myProfile(tx: Transaction, uid: string): Promise<Profile> {
+  const snap = await tx.get(profileRef(uid));
+  if (!snap.exists()) throw new GameError("Entre na sua conta");
+  return toProfile(snap.data());
+}
+
+// The public ranking entry mirrors the profile; only players with a record have one.
+function syncRanking(tx: Transaction, uid: string, p: Profile) {
+  if (p.best_time_ms <= 0) return;
+  tx.set(rankingRef(uid), {
+    display_name: p.display_name,
+    best_time_ms: p.best_time_ms,
+    equipped_skin: p.equipped_skin,
+  });
+}
+
+/* ---------------- account ---------------- */
+
+const pending = new Map<string, Promise<void>>();
+
+/** Creates the profile on first sign-in and gives the owner's account the admin role. */
+export function ensureAccount(user: User): Promise<void> {
+  const running = pending.get(user.uid);
+  if (running) return running;
+  const job = (async () => {
+    const ref = profileRef(user.uid);
+    if (!(await getDoc(ref)).exists()) {
+      const name = (user.displayName || user.email?.split("@")[0] || "Jogador").trim().slice(0, 24);
+      await setDoc(ref, {
+        display_name: name || "Jogador",
+        email: user.email ?? null,
+        coins: 0,
+        best_time_ms: 0,
+        runs_count: 0,
+        equipped_skin: "volt",
+        equipped_map: null,
+        equipped_trail: null,
+        owned_skins: ["volt"],
+        owned_maps: [],
+        last_run: null,
+        last_code: null,
+        created_at: serverTimestamp(),
+      });
+    }
+    if (!isOwnerEmail(user.email)) return;
+    const role = doc(db(), "user_roles", user.uid);
+    if (!(await getDoc(role)).exists()) await setDoc(role, { role: "admin" });
+    if (!(await readBadges(user.uid)).includes("admin")) {
+      await setDoc(badgesRef(user.uid), { badges: arrayUnion("admin") }, { merge: true });
+    }
+  })().finally(() => pending.delete(user.uid));
+  pending.set(user.uid, job);
+  return job;
+}
+
+/* ---------------- runs ---------------- */
+
+export async function startRun(uid: string): Promise<string> {
+  const ref = await addDoc(collection(db(), "runs"), {
+    user_id: uid,
+    started_at: serverTimestamp(),
+    finished_at: null,
+    duration_ms: null,
+    reward: null,
+  });
+  return ref.id;
+}
+
+export interface RunResult {
+  reward: number;
+  coins: number;
+  best_time_ms: number;
+  duration_ms: number;
+  new_record: boolean;
+}
+
+export function finishRun(uid: string, runId: string, ms: number): Promise<RunResult> {
+  return runTransaction(db(), async (tx) => {
+    const p = await myProfile(tx, uid);
+    const d = Math.max(0, Math.floor(ms));
+    const reward = rewardFor(d);
+    const next = {
+      coins: p.coins + reward,
+      runs_count: p.runs_count + 1,
+      best_time_ms: Math.max(p.best_time_ms, d),
+    };
+    tx.update(doc(db(), "runs", runId), {
+      finished_at: serverTimestamp(),
+      duration_ms: d,
+      reward,
+    });
+    tx.update(profileRef(uid), { ...next, last_run: runId });
+    syncRanking(tx, uid, { ...p, ...next });
+    return { reward, ...next, duration_ms: d, new_record: d > p.best_time_ms };
+  });
+}
+
+/* ---------------- shop ---------------- */
+
+export function buySkin(uid: string, skin: string): Promise<number> {
+  return runTransaction(db(), async (tx) => {
+    const p = await myProfile(tx, uid);
+    const row = skinRow(skin);
+    if (!row) throw new GameError("Personagem não encontrado");
+    if (!row.purchasable) throw new GameError("Este personagem não está à venda");
+    if (p.owned_skins.includes(skin)) throw new GameError("Você já tem este personagem");
+    if (p.coins < row.price) throw new GameError("Moedas insuficientes");
+    const next = {
+      coins: p.coins - row.price,
+      owned_skins: [...p.owned_skins, skin],
+      equipped_skin: skin,
+    };
+    tx.update(profileRef(uid), next);
+    syncRanking(tx, uid, { ...p, ...next });
+    return next.coins;
+  });
+}
+
+export function equipSkin(uid: string, skin: string): Promise<void> {
+  return runTransaction(db(), async (tx) => {
+    const p = await myProfile(tx, uid);
+    if (!p.owned_skins.includes(skin)) throw new GameError("Você ainda não tem este personagem");
+    tx.update(profileRef(uid), { equipped_skin: skin });
+    syncRanking(tx, uid, { ...p, equipped_skin: skin });
+  });
+}
+
+export async function equipTrail(uid: string, trail: string | null): Promise<void> {
+  const t = trail?.trim() || null;
+  if (t !== null && !(TRAIL_IDS as readonly string[]).includes(t)) {
+    throw new GameError("Trilha não encontrada");
+  }
+  await updateDoc(profileRef(uid), { equipped_trail: t });
+}
+
+export async function equipMap(uid: string, map: string): Promise<void> {
+  try {
+    await updateDoc(profileRef(uid), { equipped_map: map });
+  } catch {
+    throw new GameError("Mapa não disponível");
+  }
+}
+
+/* ---------------- codes ---------------- */
+
+const normalizeCode = (raw: string) => raw.trim().toUpperCase();
+const validCodeId = (c: string) => c.length >= 1 && c.length <= 40 && !/[/.]/.test(c);
+
+export async function redeemCode(
+  uid: string,
+  raw: string,
+): Promise<{ coins: number; skin: string | null; map: string | null }> {
+  const code = normalizeCode(raw);
+  if (!validCodeId(code)) throw new GameError("Código inválido");
+  const codeRef = doc(db(), "codes", code);
+  const redemptionRef = doc(db(), "codes", code, "redemptions", uid);
+  const won = await runTransaction(db(), async (tx) => {
+    const p = await myProfile(tx, uid);
+    const snap = await tx.get(codeRef);
+    const c = snap.data();
+    if (!snap.exists() || !c) throw new GameError("Código inválido");
+    const redeemed = (await tx.get(redemptionRef)).exists();
+    const expires = c["expires_at"];
+    const problem = codeProblem(
+      {
+        active: c["active"] === true,
+        expiresAt: expires instanceof Timestamp ? expires.toMillis() : null,
+        maxUses: typeof c["max_uses"] === "number" ? c["max_uses"] : null,
+        uses: num(c["uses"]),
+      },
+      redeemed,
+      Date.now(),
+    );
+    if (problem) throw new GameError(problem);
+    const coins = num(c["reward_coins"]);
+    const skin = typeof c["reward_skin"] === "string" ? c["reward_skin"] : null;
+    const map = typeof c["reward_map"] === "string" ? c["reward_map"] : null;
+    tx.set(redemptionRef, { user_id: uid, redeemed_at: serverTimestamp() });
+    tx.update(codeRef, { uses: num(c["uses"]) + 1 });
+    tx.update(profileRef(uid), {
+      coins: p.coins + coins,
+      owned_skins: skin && !p.owned_skins.includes(skin) ? [...p.owned_skins, skin] : p.owned_skins,
+      owned_maps: map && !p.owned_maps.includes(map) ? [...p.owned_maps, map] : p.owned_maps,
+      last_code: code,
+    });
+    return { coins, skin, map };
+  });
+  let mapName: string | null = null;
+  if (won.map) {
+    // A map that is not published yet cannot be read by players; the reward is still theirs.
+    mapName = await getDoc(doc(db(), "maps", won.map))
+      .then((m) => str(m.data()?.["name"], "exclusivo"))
+      .catch(() => "exclusivo");
+  }
+  return {
+    coins: won.coins,
+    skin: won.skin ? (skinRow(won.skin)?.name ?? won.skin) : null,
+    map: mapName,
+  };
+}
+
+/* ---------------- admin ---------------- */
+
+export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
+  const snap = await getDocs(
+    query(collection(db(), "profiles"), orderBy("best_time_ms", "desc"), limit(500)),
+  );
+  const needle = q.trim().toLowerCase();
+  const found = snap.docs
+    .map((d) => ({ id: d.id, p: toProfile(d.data()) }))
+    .filter(
+      ({ p }) =>
+        needle === "" ||
+        p.display_name.toLowerCase().includes(needle) ||
+        (p.email ?? "").toLowerCase().includes(needle),
+    )
+    .slice(0, 50);
+  return Promise.all(
+    found.map(async ({ id, p }) => ({
+      id,
+      display_name: p.display_name,
+      email: p.email ?? "",
+      coins: p.coins,
+      best_time_ms: p.best_time_ms,
+      runs_count: p.runs_count,
+      badges: await readBadges(id),
+      skins: p.owned_skins,
+    })),
+  );
+}
+
+export async function adminSetBadge(uid: string, badge: BadgeKind, on: boolean): Promise<void> {
+  await setDoc(
+    badgesRef(uid),
+    { badges: on ? arrayUnion(badge) : arrayRemove(badge) },
+    { merge: true },
+  );
+}
+
+export function adminGrantCoins(uid: string, amount: number): Promise<number> {
+  return runTransaction(db(), async (tx) => {
+    const snap = await tx.get(profileRef(uid));
+    if (!snap.exists()) throw new GameError("Jogador não encontrado");
+    const coins = Math.max(0, toProfile(snap.data()).coins + Math.trunc(amount));
+    tx.update(profileRef(uid), { coins });
+    return coins;
+  });
+}
+
+export const adminGrantSkin = (uid: string, skin: string) =>
+  updateDoc(profileRef(uid), { owned_skins: arrayUnion(skin) });
+export const adminGrantMap = (uid: string, map: string) =>
+  updateDoc(profileRef(uid), { owned_maps: arrayUnion(map) });
+
+export async function adminListCodes(): Promise<CodeRow[]> {
+  const snap = await getDocs(query(collection(db(), "codes"), orderBy("created_at", "desc")));
+  return snap.docs.map((d) => {
+    const c = d.data();
+    return {
+      id: d.id,
+      code: d.id,
+      reward_coins: num(c["reward_coins"]),
+      reward_skin: typeof c["reward_skin"] === "string" ? c["reward_skin"] : null,
+      reward_map: typeof c["reward_map"] === "string" ? c["reward_map"] : null,
+      expires_at: isoOrNull(c["expires_at"]),
+      max_uses: typeof c["max_uses"] === "number" ? c["max_uses"] : null,
+      uses: num(c["uses"]),
+      active: c["active"] === true,
+      created_at: iso(c["created_at"]),
+    };
+  });
+}
+
+export async function adminCreateCode(input: {
+  code: string;
+  reward_coins: number;
+  reward_skin: string | null;
+  reward_map: string | null;
+  expires_at: Date | null;
+  max_uses: number | null;
+}): Promise<void> {
+  const code = normalizeCode(input.code);
+  if (code.length < 3 || !validCodeId(code)) {
+    throw new GameError("Use de 3 a 40 caracteres, sem barra nem ponto.");
+  }
+  const ref = doc(db(), "codes", code);
+  if ((await getDoc(ref)).exists()) throw new GameError("Já existe um código com esse nome.");
+  await setDoc(ref, {
+    reward_coins: input.reward_coins,
+    reward_skin: input.reward_skin,
+    reward_map: input.reward_map,
+    expires_at: input.expires_at ? Timestamp.fromDate(input.expires_at) : null,
+    max_uses: input.max_uses,
+    uses: 0,
+    active: true,
+    created_at: serverTimestamp(),
+  });
+}
+
+export const adminSetCodeActive = (id: string, active: boolean) =>
+  updateDoc(doc(db(), "codes", id), { active });
+export const adminDeleteCode = (id: string) => deleteDoc(doc(db(), "codes", id));
+
+export async function adminListMaps(): Promise<MapRow[]> {
+  const snap = await getDocs(query(collection(db(), "maps"), orderBy("created_at")));
+  return snap.docs.map((d) => toMap(d.id, d.data()));
+}
+
+export async function adminCreateMap(input: Omit<MapRow, "id" | "created_at">): Promise<void> {
+  await addDoc(collection(db(), "maps"), { ...input, created_at: serverTimestamp() });
+}
+export const adminSetMapPublished = (id: string, published: boolean) =>
+  updateDoc(doc(db(), "maps", id), { published });
+export const adminDeleteMap = (id: string) => deleteDoc(doc(db(), "maps", id));
+
+export async function adminListAnnouncements(): Promise<AnnouncementRow[]> {
+  const snap = await getDocs(
+    query(collection(db(), "announcements"), orderBy("created_at", "desc")),
+  );
+  return snap.docs.map((d) => toAnnouncement(d.id, d.data()));
+}
+
+export async function adminCreateAnnouncement(title: string, body: string): Promise<void> {
+  await addDoc(collection(db(), "announcements"), {
+    title,
+    body,
+    active: true,
+    created_at: serverTimestamp(),
+  });
+}
+export const adminSetAnnouncementActive = (id: string, active: boolean) =>
+  updateDoc(doc(db(), "announcements", id), { active });
+export const adminDeleteAnnouncement = (id: string) => deleteDoc(doc(db(), "announcements", id));
