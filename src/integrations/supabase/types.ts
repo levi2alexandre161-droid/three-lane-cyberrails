@@ -71,13 +71,6 @@ export type Database = {
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
-          {
-            foreignKeyName: "code_redemptions_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "ranking"
-            referencedColumns: ["id"]
-          },
         ]
       }
       codes: {
@@ -210,13 +203,6 @@ export type Database = {
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
-          {
-            foreignKeyName: "owned_maps_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "ranking"
-            referencedColumns: ["id"]
-          },
         ]
       }
       owned_skins: {
@@ -251,13 +237,6 @@ export type Database = {
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
-          {
-            foreignKeyName: "owned_skins_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "ranking"
-            referencedColumns: ["id"]
-          },
         ]
       }
       player_badges: {
@@ -283,13 +262,6 @@ export type Database = {
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "player_badges_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "ranking"
             referencedColumns: ["id"]
           },
         ]
@@ -380,13 +352,6 @@ export type Database = {
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
-          {
-            foreignKeyName: "runs_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "ranking"
-            referencedColumns: ["id"]
-          },
         ]
       }
       skins: {
@@ -444,15 +409,7 @@ export type Database = {
           position: number | null
         }
         ComputedFields: never
-        Relationships: [
-          {
-            foreignKeyName: "profiles_equipped_skin_fkey"
-            columns: ["equipped_skin"]
-            isOneToOne: false
-            referencedRelation: "skins"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
     }
     Functions: {
@@ -496,6 +453,16 @@ export type Database = {
           _user_id: string
         }
         Returns: boolean
+      }
+      ranking_rows: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          best_time_ms: number
+          display_name: string
+          equipped_skin: string
+          id: string
+          position: number
+        }[]
       }
       redeem_code: { Args: { _code: string }; Returns: Json }
       set_display_name: { Args: { _name: string }; Returns: undefined }
