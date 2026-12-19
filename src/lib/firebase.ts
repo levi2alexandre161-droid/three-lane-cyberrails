@@ -9,7 +9,7 @@ const firebaseConfig = {
   projectId: "cyber-rails",
   storageBucket: "cyber-rails.firebasestorage.app",
   messagingSenderId: "238993616638",
-  appId: "1:238993616638:web:bd6281c677564fb012ffaf",
+  appId: "1:238993616638:web:bd6201c677564fb012ffaf",
   measurementId: "G-SMRBHMY83X",
 };
 
