@@ -1,0 +1,589 @@
+import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
+import { rankColor } from "../rank";
+
+function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) throw new Error("2d context unavailable");
+  return [c, ctx];
+}
+
+function finish(c: HTMLCanvasElement, srgb = true): CanvasTexture {
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  if (srgb) t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// One 8 m x 4 m tile of track bed: gravel, three ballast strips and sleepers.
+export function trackTexture(ground: string): CanvasTexture {
+  const [c, g] = canvas(512, 256);
+  g.fillStyle = ground;
+  g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 2600; i++) {
+    const v = Math.random();
+    g.fillStyle = v > 0.5 ? `rgba(255,255,255,${0.03 + v * 0.05})` : `rgba(0,0,0,${0.1 + v * 0.2})`;
+    g.fillRect(
+      Math.random() * 512,
+      Math.random() * 256,
+      1 + Math.random() * 3,
+      1 + Math.random() * 3,
+    );
+  }
+  const laneW = (2.3 / 8) * 512;
+  for (let l = 0; l < 3; l++) {
+    const cx = 256 + (l - 1) * laneW;
+    g.fillStyle = "rgba(0,0,0,0.28)";
+    g.fillRect(cx - 62, 0, 124, 256);
+    for (let s = 0; s < 4; s++) {
+      g.fillStyle = "#2a2440";
+      g.fillRect(cx - 56, s * 64 + 20, 112, 22);
+      g.fillStyle = "rgba(255,255,255,0.07)";
+      g.fillRect(cx - 56, s * 64 + 20, 112, 3);
+    }
+  }
+  return finish(c);
+}
+
+// Train side: tinted body with a row of lit windows. Returns [colour map, emissive map].
+export function trainSideTextures(): [CanvasTexture, CanvasTexture] {
+  const [c, g] = canvas(512, 128);
+  const [e, eg] = canvas(512, 128);
+  g.fillStyle = "#e5e7eb";
+  g.fillRect(0, 0, 512, 128);
+  g.fillStyle = "#9ca3af";
+  g.fillRect(0, 96, 512, 32);
+  g.fillStyle = "#f9fafb";
+  g.fillRect(0, 84, 512, 6);
+  eg.fillStyle = "#000";
+  eg.fillRect(0, 0, 512, 128);
+  eg.fillStyle = "#6d5cff";
+  eg.fillRect(0, 84, 512, 6);
+  for (let i = 0; i < 4; i++) {
+    const x = i * 128;
+    g.fillStyle = "#111827";
+    g.fillRect(x + 12, 26, 60, 42);
+    g.fillRect(x + 84, 20, 32, 88);
+    eg.fillStyle = Math.random() > 0.3 ? "#ffe9a8" : "#7dd3fc";
+    eg.fillRect(x + 16, 30, 52, 34);
+    eg.fillStyle = "#3b3470";
+    eg.fillRect(x + 88, 26, 24, 36);
+  }
+  return [finish(c), finish(e)];
+}
+
+// Train front: windshield, destination strip and headlights.
+export function trainFrontTextures(): [CanvasTexture, CanvasTexture] {
+  const [c, g] = canvas(256, 256);
+  const [e, eg] = canvas(256, 256);
+  g.fillStyle = "#e5e7eb";
+  g.fillRect(0, 0, 256, 256);
+  g.fillStyle = "#0b1020";
+  g.fillRect(28, 44, 200, 96);
+  g.fillStyle = "#111827";
+  g.fillRect(60, 14, 136, 22);
+  g.fillStyle = "#6b7280";
+  g.fillRect(0, 206, 256, 50);
+  eg.fillStyle = "#000";
+  eg.fillRect(0, 0, 256, 256);
+  eg.fillStyle = "#1e3a8a";
+  eg.fillRect(32, 48, 192, 88);
+  eg.fillStyle = "#fbbf24";
+  eg.fillRect(64, 17, 128, 16);
+  for (const x of [52, 204]) {
+    eg.fillStyle = "#ffffff";
+    eg.beginPath();
+    eg.arc(x, 176, 20, 0, Math.PI * 2);
+    eg.fill();
+    g.fillStyle = "#fff";
+    g.beginPath();
+    g.arc(x, 176, 22, 0, Math.PI * 2);
+    g.fill();
+  }
+  return [finish(c), finish(e)];
+}
+
+// Building facade with randomly lit windows. Returns [colour map, emissive map].
+export function buildingTextures(accent: string): [CanvasTexture, CanvasTexture] {
+  const [c, g] = canvas(128, 256);
+  const [e, eg] = canvas(128, 256);
+  g.fillStyle = "#17142e";
+  g.fillRect(0, 0, 128, 256);
+  eg.fillStyle = "#000";
+  eg.fillRect(0, 0, 128, 256);
+  const lit = ["#fbbf24", "#60a5fa", accent, "#c4b5fd"];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 6; x++) {
+      g.fillStyle = "#0b0a1a";
+      g.fillRect(x * 21 + 5, y * 16 + 4, 13, 9);
+      if (Math.random() > 0.55) {
+        eg.fillStyle = lit[Math.floor(Math.random() * lit.length)] ?? accent;
+        eg.fillRect(x * 21 + 5, y * 16 + 4, 13, 9);
+      }
+    }
+  }
+  return [finish(c), finish(e)];
+}
+
+export function hazardTexture(): CanvasTexture {
+  const [c, g] = canvas(128, 32);
+  g.fillStyle = "#fbbf24";
+  g.fillRect(0, 0, 128, 32);
+  g.fillStyle = "#17142e";
+  for (let i = -1; i < 6; i++) {
+    g.beginPath();
+    g.moveTo(i * 32, 32);
+    g.lineTo(i * 32 + 16, 32);
+    g.lineTo(i * 32 + 48, 0);
+    g.lineTo(i * 32 + 32, 0);
+    g.fill();
+  }
+  return finish(c);
+}
+
+function plain(c: HTMLCanvasElement): CanvasTexture {
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// Head wrap for the blocky skin (cylinder UV): face centred on u = 0.5 (front), hair on the back half.
+export function blockyFaceTexture(skinTone: string, hair: string, smirk = false): CanvasTexture {
+  const [c, g] = canvas(1024, 296);
+  g.fillStyle = skinTone;
+  g.fillRect(0, 0, 1024, 296);
+  g.fillStyle = hair;
+  g.fillRect(0, 0, 250, 296);
+  g.fillRect(774, 0, 250, 296);
+  g.fillRect(250, 0, 60, 150);
+  g.fillRect(714, 0, 60, 150);
+  g.fillRect(0, 0, 1024, 40);
+  const ink = "#16110f";
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  // angry brows
+  g.strokeStyle = ink;
+  g.lineWidth = 15;
+  for (const d of [-1, 1]) {
+    g.beginPath();
+    g.moveTo(512 + d * 96, 104);
+    g.lineTo(512 + d * 26, 132);
+    g.stroke();
+  }
+  // eyes
+  for (const d of [-1, 1]) {
+    g.fillStyle = ink;
+    g.beginPath();
+    g.ellipse(512 + d * 56, 160, 15, 21, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#fff";
+    g.beginPath();
+    g.arc(512 + d * 56 - 5, 152, 5, 0, Math.PI * 2);
+    g.fill();
+  }
+  if (smirk) {
+    g.lineWidth = 9;
+    g.beginPath();
+    g.moveTo(462, 222);
+    g.quadraticCurveTo(530, 252, 590, 200);
+    g.stroke();
+    return plain(c);
+  }
+  // confident grin with teeth
+  g.beginPath();
+  g.moveTo(440, 208);
+  g.quadraticCurveTo(520, 232, 596, 196);
+  g.quadraticCurveTo(580, 262, 500, 262);
+  g.quadraticCurveTo(452, 256, 440, 208);
+  g.closePath();
+  g.fillStyle = "#fff";
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = ink;
+  g.stroke();
+  g.lineWidth = 4;
+  for (const x of [476, 508, 540, 568]) {
+    g.beginPath();
+    g.moveTo(x, 218);
+    g.lineTo(x - 3, 258);
+    g.stroke();
+  }
+  return plain(c);
+}
+
+// Round badge with a slanted "E" and a lightning cut, on a transparent background.
+export function blockyLogoTexture(color: string): CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineWidth = 20;
+  g.beginPath();
+  g.arc(128, 128, 104, -0.55, Math.PI * 1.72);
+  g.stroke();
+  g.save();
+  g.translate(128, 128);
+  g.transform(1, 0, -0.32, 1, 0, 0);
+  g.fillRect(-42, -66, 104, 28);
+  g.fillRect(-42, -14, 84, 26);
+  g.fillRect(-42, 40, 104, 28);
+  g.fillRect(-48, -66, 34, 134);
+  g.restore();
+  // lightning tail that breaks out of the ring
+  g.beginPath();
+  g.moveTo(20, 150);
+  g.lineTo(104, 104);
+  g.lineTo(92, 138);
+  g.lineTo(150, 118);
+  g.lineTo(40, 196);
+  g.lineTo(70, 150);
+  g.closePath();
+  g.fill();
+  return plain(c);
+}
+
+// Floating name above a character: white slanted letters with a coloured outline.
+export function nameTagTexture(text: string, outline = "#e01414"): CanvasTexture {
+  const [c, g] = canvas(512, 128);
+  g.font = "italic 900 84px 'Arial Black', Impact, system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineJoin = "round";
+  const fit = Math.min(1, 470 / g.measureText(text).width);
+  g.translate(256, 66);
+  g.scale(fit, 1);
+  g.lineWidth = 22;
+  g.strokeStyle = outline;
+  g.strokeText(text, 0, 0);
+  g.lineWidth = 12;
+  g.strokeStyle = "#0b0b0f";
+  g.strokeText(text, 0, 0);
+  g.fillStyle = "#fff";
+  g.fillText(text, 0, 0);
+  return plain(c);
+}
+
+// Head wrap for the street skin (cylinder UV, front at u = 0.5): bare face with a dark fade on the sides and back.
+export function streetFaceTexture(skinTone: string, fade: string): CanvasTexture {
+  const [c, g] = canvas(1024, 296);
+  g.fillStyle = skinTone;
+  g.fillRect(0, 0, 1024, 296);
+  const grad = g.createLinearGradient(0, 0, 0, 230);
+  grad.addColorStop(0, fade);
+  grad.addColorStop(0.6, fade);
+  grad.addColorStop(1, "rgba(46,35,30,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 300, 230);
+  g.fillRect(724, 0, 300, 230);
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 1024, 46);
+  return plain(c);
+}
+
+// Skin covered in abstract dark ink, for tattooed arms and neck.
+export function tattooTexture(skinTone: string): CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = skinTone;
+  g.fillRect(0, 0, 256, 256);
+  g.lineCap = "round";
+  for (let i = 0; i < 80; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const a = 0.45 + Math.random() * 0.45;
+    g.strokeStyle = `rgba(28,20,16,${a})`;
+    g.fillStyle = `rgba(28,20,16,${a * 0.7})`;
+    g.lineWidth = 3 + Math.random() * 9;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.bezierCurveTo(
+      x + (Math.random() - 0.5) * 120,
+      y + (Math.random() - 0.5) * 120,
+      x + (Math.random() - 0.5) * 120,
+      y + (Math.random() - 0.5) * 120,
+      x + (Math.random() - 0.5) * 140,
+      y + (Math.random() - 0.5) * 140,
+    );
+    g.stroke();
+    if (i % 3 === 0) {
+      g.beginPath();
+      g.ellipse(x, y, 8 + Math.random() * 22, 6 + Math.random() * 16, Math.random() * 3, 0, 7);
+      g.fill();
+    }
+  }
+  // bare skin at the wrist end and a soft edge near the sleeve
+  g.fillStyle = skinTone;
+  g.fillRect(0, 232, 256, 24);
+  return plain(c);
+}
+
+// Head wrap for the jester skin: porcelain mask with a gold diamond eye, a teardrop and a thin smile.
+export function jesterFaceTexture(
+  mask: string,
+  left: string,
+  right: string,
+  gold: string,
+): CanvasTexture {
+  const [c, g] = canvas(1024, 296);
+  g.fillStyle = mask;
+  g.fillRect(0, 0, 1024, 296);
+  g.fillStyle = left;
+  g.fillRect(0, 0, 280, 296);
+  g.fillStyle = right;
+  g.fillRect(744, 0, 280, 296);
+  const ink = "#16110f";
+  g.fillStyle = gold;
+  g.beginPath();
+  g.moveTo(456, 96);
+  g.lineTo(496, 160);
+  g.lineTo(456, 224);
+  g.lineTo(416, 160);
+  g.closePath();
+  g.fill();
+  for (const d of [-1, 1]) {
+    g.fillStyle = ink;
+    g.beginPath();
+    g.ellipse(512 + d * 56, 160, 20, 11, d * 0.25, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = left;
+  g.beginPath();
+  g.moveTo(568, 180);
+  g.quadraticCurveTo(588, 214, 568, 222);
+  g.quadraticCurveTo(548, 214, 568, 180);
+  g.fill();
+  g.strokeStyle = ink;
+  g.lineWidth = 7;
+  g.lineCap = "round";
+  g.beginPath();
+  g.moveTo(462, 238);
+  g.quadraticCurveTo(512, 266, 562, 238);
+  g.stroke();
+  return plain(c);
+}
+
+// Signature print for shirts: a small crown over slanted lettering, on a transparent background.
+export function crownNameTexture(text: string, accent: string): CanvasTexture {
+  const [c, g] = canvas(512, 256);
+  g.fillStyle = accent;
+  g.beginPath();
+  g.moveTo(206, 92);
+  g.lineTo(196, 34);
+  g.lineTo(230, 62);
+  g.lineTo(256, 22);
+  g.lineTo(282, 62);
+  g.lineTo(316, 34);
+  g.lineTo(306, 92);
+  g.closePath();
+  g.fill();
+  g.font = "italic 900 92px 'Arial Black', Impact, system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  const fit = Math.min(1, 480 / g.measureText(text).width);
+  g.save();
+  g.translate(256, 158);
+  g.scale(fit, 1);
+  g.fillStyle = "#f8fafc";
+  g.fillText(text, 0, 0);
+  g.restore();
+  g.strokeStyle = accent;
+  g.lineWidth = 12;
+  g.lineCap = "round";
+  g.beginPath();
+  g.moveTo(96, 228);
+  g.lineTo(420, 212);
+  g.stroke();
+  return plain(c);
+}
+
+// A stylised green banknote with a "$" in the middle (not a copy of real currency).
+export function billTexture(): CanvasTexture {
+  const [c, g] = canvas(128, 64);
+  g.fillStyle = "#2f8f4e";
+  g.fillRect(0, 0, 128, 64);
+  g.strokeStyle = "#d9f99d";
+  g.lineWidth = 3;
+  g.strokeRect(5, 5, 118, 54);
+  g.fillStyle = "#86efac";
+  g.beginPath();
+  g.ellipse(64, 32, 20, 22, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = "#14532d";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 34px 'Arial Black', system-ui, sans-serif";
+  g.fillText("$", 64, 34);
+  g.font = "900 13px 'Arial Black', system-ui, sans-serif";
+  g.fillStyle = "#d9f99d";
+  g.fillText("100", 24, 17);
+  g.fillText("100", 104, 48);
+  return plain(c);
+}
+
+// Neon green strip that fades away from the runner.
+export function trailTexture(rgb = "57,255,20"): CanvasTexture {
+  const [c, g] = canvas(32, 128);
+  const grad = g.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, `rgba(${rgb},0.95)`);
+  grad.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = grad;
+  g.fillRect(4, 0, 24, 128);
+  return plain(c);
+}
+
+// Shirt number printed on the back of a jersey.
+export function jerseyNumberTexture(text: string, color = "#0b0b0e", name?: string): CanvasTexture {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = color;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  if (name) {
+    g.font = "900 46px 'Arial Black', system-ui, sans-serif";
+    g.fillText(name, 128, 44, 236);
+  }
+  g.font = `900 ${name ? 168 : 208}px 'Arial Black', system-ui, sans-serif`;
+  g.fillText(text, 128, name ? 160 : 140);
+  return plain(c);
+}
+
+// Snowflake for the Christmas trail.
+export function snowTexture(): CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  g.strokeStyle = "#f0f9ff";
+  g.lineCap = "round";
+  g.translate(32, 32);
+  for (let i = 0; i < 6; i++) {
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, -27);
+    g.stroke();
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(0, -16);
+    g.lineTo(8, -24);
+    g.moveTo(0, -16);
+    g.lineTo(-8, -24);
+    g.stroke();
+    g.rotate(Math.PI / 3);
+  }
+  return plain(c);
+}
+
+// Face with white wrap-around sunglasses and an open smile (cylinder UV, front at u = 0.5).
+export function shadesFaceTexture(skinTone: string, hair: string): CanvasTexture {
+  const [c, g] = canvas(1024, 296);
+  g.fillStyle = skinTone;
+  g.fillRect(0, 0, 1024, 296);
+  g.fillStyle = hair;
+  g.fillRect(0, 0, 250, 296);
+  g.fillRect(774, 0, 250, 296);
+  g.fillRect(250, 0, 60, 130);
+  g.fillRect(714, 0, 60, 130);
+  g.fillRect(0, 0, 1024, 44);
+  g.fillStyle = "#f1f5f9";
+  g.fillRect(300, 112, 424, 20);
+  g.beginPath();
+  g.roundRect(396, 92, 232, 78, 34);
+  g.fill();
+  g.fillStyle = "#0b0b0e";
+  for (const d of [-1, 1]) {
+    g.beginPath();
+    g.ellipse(512 + d * 56, 132, 46, 25, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = "#3b0d0d";
+  g.beginPath();
+  g.moveTo(458, 204);
+  g.quadraticCurveTo(512, 192, 566, 204);
+  g.quadraticCurveTo(560, 266, 512, 266);
+  g.quadraticCurveTo(464, 266, 458, 204);
+  g.fill();
+  g.fillStyle = "#fff";
+  g.fillRect(474, 204, 76, 13);
+  g.fillStyle = "#f472b6";
+  g.beginPath();
+  g.ellipse(512, 252, 28, 11, 0, 0, Math.PI * 2);
+  g.fill();
+  return plain(c);
+}
+
+// Glowing "TOP n" pill shown above a top-10 player.
+export function rankTagTexture(rank: number): CanvasTexture {
+  const [c, g] = canvas(256, 80);
+  const color = rankColor(rank) ?? "#ffffff";
+  g.shadowColor = color;
+  g.shadowBlur = rank === 1 ? 18 : 12;
+  g.fillStyle = "rgba(10,8,24,0.92)";
+  g.strokeStyle = color;
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(16, 14, 224, 52, 26);
+  g.fill();
+  g.stroke();
+  g.shadowBlur = rank === 1 ? 10 : 4;
+  g.fillStyle = color;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "900 34px 'Arial Black', system-ui, sans-serif";
+  g.fillText(`TOP ${rank}`, 128, 42);
+  return plain(c);
+}
+
+function starPath(g: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+    const d = i % 2 === 0 ? r : r * 0.45;
+    g.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
+  }
+  g.closePath();
+}
+
+// White star with a black outline, for the black-and-white trail.
+export function starTexture(): CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  starPath(g, 32, 34, 27);
+  g.fillStyle = "#ffffff";
+  g.fill();
+  g.lineWidth = 5;
+  g.lineJoin = "round";
+  g.strokeStyle = "#0b0b0e";
+  g.stroke();
+  return plain(c);
+}
+
+// Classic black-and-white football, for the black-and-white trail.
+export function ballTexture(): CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  g.beginPath();
+  g.arc(32, 32, 28, 0, Math.PI * 2);
+  g.fillStyle = "#ffffff";
+  g.fill();
+  g.save();
+  g.clip();
+  g.fillStyle = "#0b0b0e";
+  const penta = (cx: number, cy: number, r: number) => {
+    g.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+      g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    g.closePath();
+    g.fill();
+  };
+  penta(32, 32, 10);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+    penta(32 + Math.cos(a) * 27, 32 + Math.sin(a) * 27, 9);
+  }
+  g.restore();
+  g.lineWidth = 4;
+  g.strokeStyle = "#0b0b0e";
+  g.beginPath();
+  g.arc(32, 32, 28, 0, Math.PI * 2);
+  g.stroke();
+  return plain(c);
+}
