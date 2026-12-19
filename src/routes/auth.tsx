@@ -1,4 +1,11 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  updateProfile,
+} from "firebase/auth";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { GoogleButton } from "@/components/GoogleButton";
@@ -6,19 +13,19 @@ import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { auth } from "@/lib/firebase";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Entrar — Neon Rails" },
+      { title: "Entrar — CYBER RAILS" },
       {
         name: "description",
         content:
-          "Entre ou crie sua conta no Neon Rails para guardar moedas, personagens e recordes.",
+          "Entre ou crie sua conta no CYBER RAILS para guardar moedas, personagens e recordes.",
       },
-      { property: "og:title", content: "Entrar — Neon Rails" },
+      { property: "og:title", content: "Entrar — CYBER RAILS" },
       {
         property: "og:description",
         content: "Crie sua conta para guardar moedas, personagens e recordes.",
@@ -32,9 +39,19 @@ export const Route = createFileRoute("/auth")({
 
 type Mode = "signin" | "signup" | "forgot";
 
+function friendlyAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code;
+  if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password")
+    return "E-mail ou senha incorretos.";
+  if (code === "auth/email-already-in-use") return "Já existe uma conta com este e-mail.";
+  if (code === "auth/weak-password") return "A senha precisa ter pelo menos 8 caracteres.";
+  return "Algo deu errado. Tente de novo em instantes.";
+}
+
 function AuthPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -52,36 +69,19 @@ function AuthPage() {
     setNotice(null);
     try {
       if (mode === "signin") {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (error)
-          throw new Error(
-            error.message === "Email not confirmed"
-              ? "Confirme seu e-mail antes de entrar."
-              : "E-mail ou senha incorretos.",
-          );
+        await signInWithEmailAndPassword(auth(), email.trim(), password);
       } else if (mode === "signup") {
         if (name.trim().length < 3) throw new Error("O nome precisa ter pelo menos 3 caracteres.");
         if (password.length < 8) throw new Error("A senha precisa ter pelo menos 8 caracteres.");
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { emailRedirectTo: window.location.origin, data: { display_name: name.trim() } },
-        });
-        if (error)
-          throw new Error("Não foi possível criar a conta. Verifique os dados e tente de novo.");
-        if (!data.session)
-          setNotice(
-            "Conta criada! Abra o link que enviamos para o seu e-mail para confirmar e depois entre.",
-          );
+        const { user: created } = await createUserWithEmailAndPassword(auth(), email.trim(), password);
+        await updateProfile(created, { displayName: name.trim().slice(0, 24) });
+        toast.success("Conta criada! Bem-vindo ao CYBER RAILS.");
       } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-        if (error) throw new Error("Não foi possível enviar o e-mail. Tente de novo em instantes.");
+        await sendPasswordResetEmail(auth(), email.trim());
         setNotice("Se este e-mail tiver uma conta, enviamos um link para criar uma nova senha.");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Algo deu errado.");
+      toast.error(friendlyAuthError(err));
     } finally {
       setBusy(false);
     }

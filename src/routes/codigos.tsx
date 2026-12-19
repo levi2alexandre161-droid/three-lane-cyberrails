@@ -6,18 +6,18 @@ import { toast } from "sonner";
 import { SignInPrompt, SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { supabase } from "@/integrations/supabase/client";
+import { redeemCode } from "@/lib/api";
 import { useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/codigos")({
   head: () => ({
     meta: [
-      { title: "Códigos — Neon Rails" },
+      { title: "Códigos — CYBER RAILS" },
       {
         name: "description",
-        content: "Resgate códigos de moedas, personagens e mapas no Neon Rails.",
+        content: "Resgate códigos de moedas, personagens e mapas no CYBER RAILS.",
       },
-      { property: "og:title", content: "Códigos — Neon Rails" },
+      { property: "og:title", content: "Códigos — CYBER RAILS" },
       { property: "og:description", content: "Resgate códigos de moedas, personagens e mapas." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -35,19 +35,20 @@ function Codes() {
 
   const redeem = async (e: FormEvent) => {
     e.preventDefault();
+    if (!user) return;
     setBusy(true);
     setRewards(null);
-    const { data, error } = await supabase.rpc("redeem_code", { _code: code });
+    const { data, error } = await attempt(() => redeemCode(user.id, code));
     setBusy(false);
     if (error) {
       toast.error(error.message);
       return;
     }
     const list: string[] = [];
-    if (data && typeof data === "object" && !Array.isArray(data)) {
-      if (Number(data["coins"]) > 0) list.push(`${Number(data["coins"])} moedas`);
-      if (typeof data["skin"] === "string") list.push(`Personagem ${data["skin"]}`);
-      if (typeof data["map"] === "string") list.push(`Mapa ${data["map"]}`);
+    if (data) {
+      if (data.coins > 0) list.push(`${data.coins} moedas`);
+      if (data.skin) list.push(`Personagem ${data.skin}`);
+      if (data.map) list.push(`Mapa ${data.map}`);
     }
     setRewards(list);
     setCode("");

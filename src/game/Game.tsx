@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import { CoinIcon, PlayerName } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -93,9 +93,7 @@ export function Game() {
     actions.current.length = 0;
     setResult(null);
     setPhase("running");
-    runId.current = user
-      ? Promise.resolve(supabase.rpc("start_run")).then((r) => (r.error ? null : r.data))
-      : Promise.resolve(null);
+    runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [map.speed_mul, user, setPhase]);
 
   const onFrame = useCallback((s: SimState) => {
@@ -120,16 +118,16 @@ export function Game() {
       if (!user) return;
       void runId.current.then(async (id) => {
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await supabase.rpc("finish_run", { _run: id, _duration_ms: ms });
-        if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms));
+        if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
         setResult({
           ...base,
-          ms: Number(data["duration_ms"] ?? ms),
-          reward: Number(data["reward"] ?? base.reward),
-          coins: Number(data["coins"] ?? 0),
-          newRecord: data["new_record"] === true,
+          ms: data.duration_ms,
+          reward: data.reward,
+          coins: data.coins,
+          newRecord: data.new_record,
           saved: "saved",
         });
         void queryClient.invalidateQueries({ queryKey: ["me"] });
@@ -211,7 +209,8 @@ export function Game() {
   };
 
   const selectMap = async (id: string) => {
-    const { error } = await supabase.rpc("equip_map", { _map: id });
+    if (!user) return;
+    const { error } = await attempt(() => equipMap(user.id, id));
     if (error) {
       toast.error(error.message);
       return;

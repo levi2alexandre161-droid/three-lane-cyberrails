@@ -81,13 +81,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Neon Rails" },
+      { title: "CYBER RAILS" },
       {
         name: "description",
-        content: "Neon Rails: jogo runner 3D com trens em movimento, personagens e ranking.",
+        content: "CYBER RAILS: jogo runner 3D com trens em movimento, personagens e ranking.",
       },
       { name: "theme-color", content: "#0b0920" },
-      { property: "og:title", content: "Neon Rails" },
+      { property: "og:title", content: "CYBER RAILS" },
       {
         property: "og:description",
         content: "Jogo runner 3D com trens em movimento, personagens e ranking.",

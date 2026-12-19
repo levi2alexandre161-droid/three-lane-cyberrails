@@ -29,7 +29,7 @@ export function Logo() {
     <span className="inline-flex items-center gap-2">
       <LogoMark />
       <span className="font-display text-xl font-bold tracking-wide">
-        NEON <span className="text-brand">RAILS</span>
+        CYBER <span className="text-brand">RAILS</span>
       </span>
     </span>
   );

@@ -1,17 +1,35 @@
+import { getRedirectResult, GoogleAuthProvider, signInWithRedirect } from "firebase/auth";
+import { useEffect } from "react";
 import { toast } from "sonner";
-import { lovable } from "@/integrations/lovable";
+import { useAuth } from "@/lib/auth";
+import { auth } from "@/lib/firebase";
 
 export function GoogleButton() {
-  const signIn = async () => {
-    const result = await lovable.auth.signInWithOAuth("google", {
-      redirect_uri: window.location.origin,
+  const { ready, user } = useAuth();
+
+  // Mobile browsers often drop the popup, so Google sign-in always uses the full-page
+  // redirect flow; results are picked up here after coming back.
+  useEffect(() => {
+    if (!ready || user) return;
+    void getRedirectResult(auth()).catch((e) => {
+      console.error(e);
+      toast.error("Não foi possível concluir a entrada com o Google. Tente de novo.");
     });
-    if (result.error) toast.error("Não foi possível entrar com o Google.");
+  }, [ready, user]);
+
+  const signIn = () => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    signInWithRedirect(auth(), provider).catch((e) => {
+      console.error(e);
+      toast.error("Não foi possível entrar com o Google.");
+    });
   };
+
   return (
     <button
       type="button"
-      onClick={() => void signIn()}
+      onClick={signIn}
       className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-[#8E918F] bg-[#131314] px-3 text-sm font-medium text-[#E3E3E3] transition-opacity hover:opacity-90"
     >
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">

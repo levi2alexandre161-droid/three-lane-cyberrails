@@ -25,7 +25,7 @@ export function SiteShell({
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur-md">
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
-          <Link to="/" aria-label="Neon Rails — início">
+          <Link to="/" aria-label="CYBER RAILS — início">
             <Logo />
           </Link>
           {me ? (

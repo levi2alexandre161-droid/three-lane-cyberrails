@@ -8,7 +8,7 @@ import { SiteShell } from "@/components/SiteShell";
 import SkinPreview from "@/components/SkinPreview";
 import { Button } from "@/components/ui/button";
 import { getSkin } from "@/game/skins";
-import { supabase } from "@/integrations/supabase/client";
+import { buySkin, equipSkin, equipTrail, attempt } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/loja")({
@@ -74,12 +74,10 @@ function Shop() {
   const exclusive = selected?.purchasable === false;
 
   const act = async (kind: "buy" | "equip") => {
+    if (!user) return;
     setBusy(true);
-    const { error } =
-      kind === "buy"
-        ? await supabase.rpc("buy_skin", { _skin: selectedId })
-        : await supabase.rpc("equip_skin", { _skin: selectedId });
-    if (!error && kind === "buy") await supabase.rpc("equip_skin", { _skin: selectedId });
+    const fn = kind === "buy" ? buySkin : equipSkin;
+    const { error } = await attempt(() => fn(user.id, selectedId));
     setBusy(false);
     if (error) {
       toast.error(error.message);
@@ -92,9 +90,10 @@ function Shop() {
   const [trailPreview, setTrailPreview] = useState<string | null>(null);
   const equippedTrail = me?.profile.equipped_trail ?? null;
   const toggleTrail = async (id: string, name: string) => {
+    if (!user) return;
     const on = equippedTrail === id;
     setBusy(true);
-    const { error } = await supabase.rpc("equip_trail", { _trail: on ? "" : id });
+    const { error } = await attempt(() => equipTrail(user.id, on ? null : id));
     setBusy(false);
     if (error) {
       toast.error(error.message);

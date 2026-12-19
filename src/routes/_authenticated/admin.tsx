@@ -17,17 +17,36 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/game/sim/reward";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  adminCreateAnnouncement,
+  adminCreateCode,
+  adminCreateMap,
+  adminDeleteAnnouncement,
+  adminDeleteCode,
+  adminDeleteMap,
+  adminGrantCoins,
+  adminGrantMap,
+  adminGrantSkin,
+  adminListAnnouncements,
+  adminListCodes,
+  adminListMaps,
+  adminSearchPlayers,
+  adminSetAnnouncementActive,
+  adminSetCodeActive,
+  adminSetMapPublished,
+  adminSetBadge,
+  attempt,
+} from "@/lib/api";
 import { skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
     meta: [
-      { title: "Painel Admin — Neon Rails" },
-      { name: "description", content: "Painel de administração do Neon Rails." },
+      { title: "Painel Admin — CYBER RAILS" },
+      { name: "description", content: "Painel de administração do CYBER RAILS." },
       { name: "robots", content: "noindex" },
-      { property: "og:title", content: "Painel Admin — Neon Rails" },
-      { property: "og:description", content: "Painel de administração do Neon Rails." },
+      { property: "og:title", content: "Painel Admin — CYBER RAILS" },
+      { property: "og:description", content: "Painel de administração do CYBER RAILS." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -91,11 +110,7 @@ function AdminPage() {
 
 const adminMapsQuery = {
   queryKey: ["admin", "maps"],
-  queryFn: async (): Promise<MapRow[]> => {
-    const { data, error } = await supabase.from("maps").select("*").order("created_at");
-    if (error) throw new Error(error.message);
-    return data;
-  },
+  queryFn: adminListMaps,
 };
 
 /* ---------------- players ---------------- */
@@ -109,11 +124,7 @@ function Players() {
   const maps = useQuery(adminMapsQuery).data ?? [];
   const players = useQuery({
     queryKey: ["admin", "players", q],
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc("admin_search_players", { _q: q });
-      if (error) throw new Error(error.message);
-      return data;
-    },
+    queryFn: () => adminSearchPlayers(q),
   });
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["admin", "players"] });
@@ -199,9 +210,7 @@ function PlayerTools({
 
   const toggleBadge = async (badge: BadgeKind) => {
     const has = player.badges.includes(badge);
-    const { error } = has
-      ? await supabase.from("player_badges").delete().eq("user_id", player.id).eq("badge", badge)
-      : await supabase.from("player_badges").insert({ user_id: player.id, badge });
+    const { error } = await attempt(() => adminSetBadge(player.id, badge, !has));
     if (fail(error)) return;
     toast.success(has ? "Símbolo removido" : "Símbolo concedido");
     await onChange();
@@ -212,23 +221,20 @@ function PlayerTools({
       toast.error("Informe uma quantidade válida.");
       return;
     }
-    const { error } = await supabase.rpc("admin_grant_coins", {
-      _user: player.id,
-      _amount: sign * n,
-    });
+    const { error } = await attempt(() => adminGrantCoins(player.id, sign * n));
     if (fail(error)) return;
     toast.success(sign > 0 ? `${n} moedas enviadas` : `${n} moedas removidas`);
     await onChange();
   };
   const giveSkin = async () => {
-    const { error } = await supabase.rpc("admin_grant_skin", { _user: player.id, _skin: skin });
+    const { error } = await attempt(() => adminGrantSkin(player.id, skin));
     if (fail(error)) return;
     toast.success("Personagem enviado");
     setSkin("");
     await onChange();
   };
   const giveMap = async () => {
-    const { error } = await supabase.rpc("admin_grant_map", { _user: player.id, _map: map });
+    const { error } = await attempt(() => adminGrantMap(player.id, map));
     if (fail(error)) return;
     toast.success("Mapa enviado");
     setMap("");
@@ -331,14 +337,7 @@ function Codes() {
   const maps = useQuery(adminMapsQuery).data ?? [];
   const codes = useQuery({
     queryKey: ["admin", "codes"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("codes")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw new Error(error.message);
-      return data;
-    },
+    queryFn: adminListCodes,
   });
   const [code, setCode] = useState("");
   const [coins, setCoins] = useState("0");
@@ -360,20 +359,17 @@ function Codes() {
       toast.error("Limite de usos inválido.");
       return;
     }
-    const { error } = await supabase.from("codes").insert({
-      code: code.trim().toUpperCase(),
-      reward_coins: c,
-      reward_skin: skin || null,
-      reward_map: map || null,
-      expires_at: expires ? new Date(expires).toISOString() : null,
-      max_uses: maxUses,
-    });
-    if (error) {
-      toast.error(
-        error.message.includes("duplicate") ? "Já existe um código com esse nome." : error.message,
-      );
-      return;
-    }
+    const { error } = await attempt(() =>
+      adminCreateCode({
+        code: code.trim().toUpperCase(),
+        reward_coins: c,
+        reward_skin: skin || null,
+        reward_map: map || null,
+        expires_at: expires ? new Date(expires) : null,
+        max_uses: maxUses,
+      }),
+    );
+    if (fail(error)) return;
     toast.success("Código criado");
     setCode("");
     await refresh();
@@ -392,7 +388,7 @@ function Codes() {
             required
             minLength={3}
             maxLength={40}
-            placeholder="EX: NEON2027"
+            placeholder="EX: CYBER2027"
           />
         </Field>
         <Field label="Moedas">
@@ -472,10 +468,7 @@ function Codes() {
                   size="sm"
                   variant={c.active ? "outline" : "default"}
                   onClick={async () => {
-                    const { error } = await supabase
-                      .from("codes")
-                      .update({ active: !c.active })
-                      .eq("id", c.id);
+                    const { error } = await attempt(() => adminSetCodeActive(c.id, !c.active));
                     if (!fail(error)) await refresh();
                   }}
                 >
@@ -486,7 +479,7 @@ function Codes() {
                   variant="destructive"
                   aria-label={`Excluir código ${c.code}`}
                   onClick={async () => {
-                    const { error } = await supabase.from("codes").delete().eq("id", c.id);
+                    const { error } = await attempt(() => adminDeleteCode(c.id));
                     if (!fail(error)) await refresh();
                   }}
                 >
@@ -533,9 +526,9 @@ function Maps() {
   const create = async (e: FormEvent) => {
     e.preventDefault();
     const s = Math.min(1.6, Math.max(0.7, Number(speed) || 1));
-    const { error } = await supabase
-      .from("maps")
-      .insert({ name: name.trim(), ...colors, speed_mul: s, is_free: free, published });
+    const { error } = await attempt(() =>
+      adminCreateMap({ name: name.trim(), ...colors, speed_mul: s, is_free: free, published }),
+    );
     if (fail(error)) return;
     toast.success(published ? "Mapa criado e publicado" : "Mapa criado como rascunho");
     setName("");
@@ -631,10 +624,7 @@ function Maps() {
                 size="sm"
                 variant={m.published ? "outline" : "default"}
                 onClick={async () => {
-                  const { error } = await supabase
-                    .from("maps")
-                    .update({ published: !m.published })
-                    .eq("id", m.id);
+                  const { error } = await attempt(() => adminSetMapPublished(m.id, !m.published));
                   if (!fail(error)) await refresh();
                 }}
               >
@@ -645,7 +635,7 @@ function Maps() {
                 variant="destructive"
                 aria-label={`Excluir mapa ${m.name}`}
                 onClick={async () => {
-                  const { error } = await supabase.from("maps").delete().eq("id", m.id);
+                  const { error } = await attempt(() => adminDeleteMap(m.id));
                   if (!fail(error)) await refresh();
                 }}
               >
@@ -667,14 +657,7 @@ function News() {
   const [body, setBody] = useState("");
   const news = useQuery({
     queryKey: ["admin", "news"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("announcements")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw new Error(error.message);
-      return data;
-    },
+    queryFn: adminListAnnouncements,
   });
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["admin", "news"] });
@@ -682,9 +665,7 @@ function News() {
   };
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    const { error } = await supabase
-      .from("announcements")
-      .insert({ title: title.trim(), body: body.trim() });
+    const { error } = await attempt(() => adminCreateAnnouncement(title.trim(), body.trim()));
     if (fail(error)) return;
     toast.success("Anúncio enviado");
     setTitle("");
@@ -730,10 +711,9 @@ function News() {
                 size="sm"
                 variant="outline"
                 onClick={async () => {
-                  const { error } = await supabase
-                    .from("announcements")
-                    .update({ active: !a.active })
-                    .eq("id", a.id);
+                  const { error } = await attempt(() =>
+                    adminSetAnnouncementActive(a.id, !a.active),
+                  );
                   if (!fail(error)) await refresh();
                 }}
               >
@@ -744,7 +724,7 @@ function News() {
                 variant="destructive"
                 aria-label={`Excluir anúncio ${a.title}`}
                 onClick={async () => {
-                  const { error } = await supabase.from("announcements").delete().eq("id", a.id);
+                  const { error } = await attempt(() => adminDeleteAnnouncement(a.id));
                   if (!fail(error)) await refresh();
                 }}
               >

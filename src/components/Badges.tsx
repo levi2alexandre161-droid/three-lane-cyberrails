@@ -1,7 +1,6 @@
 import { rankColor } from "@/game/rank";
-import type { Database } from "@/integrations/supabase/types";
 
-export type BadgeKind = Database["public"]["Enums"]["badge_kind"];
+export type BadgeKind = "verified" | "creator" | "admin";
 
 export const BADGE_INFO: Record<BadgeKind, { label: string; title: string }> = {
   verified: { label: "Verificado", title: "Jogador Verificado" },
