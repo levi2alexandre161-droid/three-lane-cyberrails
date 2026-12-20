@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
+import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -576,6 +577,9 @@ export function Game() {
             <div className="mt-4 grid gap-2" hidden={!!duel.code}>
               <Button variant="hero" size="lg" onClick={start}>
                 <RotateCcw /> Jogar de novo
+              </Button>
+              <Button variant="secondary" size="lg" onClick={() => void shareRecord(result.ms / 1000)}>
+                Compartilhar Tempo
               </Button>
               <Button variant="ghost" size="lg" onClick={() => setPhase("menu")}>
                 <Home /> Menu
