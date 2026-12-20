@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Crown } from "lucide-react";
+import { toast } from "sonner";
 import { PlayerName, RankTag } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
+import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
 import { leaderboardQuery, useMe } from "@/lib/data";
 
@@ -19,6 +21,27 @@ export const Route = createFileRoute("/ranking")({
   }),
   component: Ranking,
 });
+
+function formatTimeRecord(seconds: number) {
+  return formatTime(Math.round(seconds * 1000));
+}
+
+export async function shareRecord(timeInSeconds: number) {
+  const tempoFormatado = formatTimeRecord(timeInSeconds);
+  const text = `🚀 Fiz ${tempoFormatado} no CYBER RAILS! Duvido você bater o meu recorde! Jogue agora:`;
+  const url = window.location.origin;
+  try {
+    if (typeof navigator.share === "function") {
+      await navigator.share({ title: "CYBER RAILS", text, url });
+      return;
+    }
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast.success("Recorde copiado!");
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") return;
+    toast.error("Não foi possível compartilhar o recorde.");
+  }
+}
 
 function Ranking() {
   const { user, me } = useMe();
@@ -75,7 +98,7 @@ function Ranking() {
       {user && me && (
         <div
           data-testid="my-rank"
-          className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3"
+          className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
         >
           <span className="grid min-w-0 gap-1">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -91,6 +114,16 @@ function Ranking() {
           <span className="font-display text-lg font-bold tabular-nums">
             {formatTime(me.profile.best_time_ms)}
           </span>
+          {me.profile.best_time_ms > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="col-span-2 sm:col-span-1"
+              onClick={() => void shareRecord(me.profile.best_time_ms / 1000)}
+            >
+              Compartilhar Recorde
+            </Button>
+          )}
         </div>
       )}
     </SiteShell>
