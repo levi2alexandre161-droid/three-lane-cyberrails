@@ -39,7 +39,7 @@ export interface Entity {
   lane: number; // 0..2
   z: number; // centre
   len: number; // size along z
-  vz: number; // own world velocity (+ = toward the player, - = running away)
+  vz: number; // own world velocity (0 = parked, positive = oncoming)
   variant: number;
   contacted?: boolean;
   coinLine?: number | undefined;
@@ -59,10 +59,11 @@ export interface SimState {
   nextId: number;
   nextSpawnAt: number; // distance at which the next row spawns
   lastFullCoinsAt: number;
+  nextTrainMoving: boolean | null;
   dizzyUntil: number;
   boostUntil: number;
   // Predicted occupancy at the player, including moving trains.
-  windows: { a: number; b: number; lanes: number[] }[];
+  windows: { a: number; b: number; lanes: number[]; barrierIds?: number[] }[];
   dead: boolean;
   cause: DeathCause | null;
   seed: number;
@@ -83,6 +84,7 @@ export function createSim(seed = 1, speedMul = 1): SimState {
     nextId: 1,
     nextSpawnAt: 30,
     lastFullCoinsAt: -Infinity,
+    nextTrainMoving: null,
     dizzyUntil: 0,
     boostUntil: 0,
     windows: [],
@@ -178,22 +180,28 @@ function spawnSoftRow(s: SimState): void {
 
   // Obstacles keep their safety margin. Ordinary coin lines follow the original cadence.
   const window = availableWindow(s, -z - 0.2, -z + 0.2);
-  let hasBarrier = false;
+  const barrierIds: number[] = [];
   rolls.forEach((r, lane) => {
     if (r < 0.3) {
       const coinLine = s.nextId;
       for (let i = 0; i < 3; i++) {
         add(s, "coin", lane, z - i * COIN_SPACING, COIN_R * 2, 0, coinLine);
       }
-    } else if (window && r < 0.62) {
+    } else if (
+      window &&
+      r < 0.62 &&
+      !s.entities.some(
+        (e) => e.kind === "train" && e.lane === lane && Math.abs(e.z - z) <= e.len / 2 + 0.2,
+      )
+    ) {
+      barrierIds.push(s.nextId);
       add(s, r < 0.48 ? "barrier" : "bar", lane, z, 0.4);
-      hasBarrier = true;
     }
   });
-  if (coinLanes || hasBarrier) {
+  if (coinLanes || barrierIds.length) {
     s.lastFullCoinsAt = coinLanes === LANES.length ? s.distance + offset : -Infinity;
   }
-  if (window && hasBarrier) s.windows.push({ ...window, lanes: [] });
+  if (window && barrierIds.length) s.windows.push({ ...window, lanes: [], barrierIds });
   if (coinLanes === LANES.length) {
     s.windows.push({
       a: arrival(s, -z - COIN_R - PLAYER_HALF_D, 0),
@@ -203,19 +211,36 @@ function spawnSoftRow(s: SimState): void {
   }
 }
 
+// The track scrolls equally for every object. Only the train's own travel closes this gap.
+function nearestBarrier(s: SimState, lane: number, front: number) {
+  let barrier: Entity | undefined;
+  let gap = Infinity;
+  for (const e of s.entities) {
+    if (e.lane !== lane || (e.kind !== "barrier" && e.kind !== "bar")) continue;
+    const distance = e.z - e.len / 2 - front;
+    if (distance >= -1e-8 && distance < gap) {
+      gap = Math.max(0, distance);
+      barrier = e;
+    }
+  }
+  return { gap, barrier };
+}
+
 function spawnTrains(s: SimState): boolean {
   const len = [10, 13, 16][Math.floor(rand(s) * 3)] ?? 13;
-  const r = rand(s);
-  const vz = r < 0.3 ? 0 : r < 0.72 ? 5 + rand(s) * 9 : -s.speed * (0.3 + rand(s) * 0.25);
+  // Keep the roll if spacing rejects a spawn, so retries don't favor parked trains.
+  s.nextTrainMoving ??= rand(s) >= 0.8;
+  const vz = s.nextTrainMoving ? 5 + rand(s) * 9 : 0;
   const z = SPAWN_Z - len / 2;
-  const window = availableWindow(s, -SPAWN_Z, -SPAWN_Z + len, vz);
-  if (!window) return false;
-  // A faster train must not overtake a slower train on the same track.
-  const taken = new Set<number>();
-  for (const w of s.windows) {
-    if (w.a > window.a) for (const lane of w.lanes) taken.add(lane);
-  }
-  const free = [0, 1, 2].filter((l) => !taken.has(l));
+  const enter = arrival(s, -SPAWN_Z - PLAYER_HALF_D, vz);
+  const exit = arrival(s, -SPAWN_Z + len + PLAYER_HALF_D, vz);
+  const free = [0, 1, 2].filter(
+    (lane) =>
+      !s.windows.some((w) => w.a > enter && w.lanes.includes(lane)) &&
+      !s.entities.some(
+        (e) => e.lane === lane && e.kind !== "coin" && Math.abs(e.z - z) < (len + e.len) / 2,
+      ),
+  );
   if (free.length === 0) return false;
   const first = free[Math.floor(rand(s) * free.length)] ?? 0;
   const others = free.filter((l) => l !== first);
@@ -223,26 +248,46 @@ function spawnTrains(s: SimState): boolean {
   const pair = others.length > 0 && rand(s) < 0.4;
   // Never more than MAX_ABREAST trains side by side, anywhere on the track and at any moment.
   const options = [...(pair ? [[first, second]] : []), [first], ...others.map((l) => [l])];
-  const lanes = options.find((o) => abreastOk(s, o, z, len, vz));
-  if (!lanes) return false;
-  for (const lane of lanes) add(s, "train", lane, z, len, vz);
-  s.windows.push({ ...window, lanes });
-  return true;
+  for (const lanes of options) {
+    // Reserve the full passage of the group, including any train pinned to a barrier.
+    let end = exit;
+    const stops: number[] = [];
+    for (const lane of lanes) {
+      const { gap, barrier } = nearestBarrier(s, lane, SPAWN_Z);
+      if (!barrier || gap > vz * (exit - s.time)) continue;
+      end = Math.max(end, arrival(s, -SPAWN_Z - gap + len + PLAYER_HALF_D, 0));
+      stops.push(barrier.id);
+    }
+    const margin = TRAIN_MARGIN + 2 / 60;
+    const conflict = s.windows.some((w) => {
+      if (w.barrierIds?.some((id) => stops.includes(id))) return false;
+      return enter < w.b + margin && end > w.a - margin;
+    });
+    if (conflict || !abreastOk(s, lanes, z, len, vz)) continue;
+    s.nextTrainMoving = null;
+    for (const lane of lanes) add(s, "train", lane, z, len, vz);
+    s.windows.push({ a: enter, b: end, lanes });
+    return true;
+  }
+  return false;
 }
 
-// Plays the trains forward (they keep their speed, so their gaps are exact) and checks that
-// no train ever has trains alongside it on more than MAX_ABREAST lanes, itself included.
 function abreastOk(s: SimState, lanes: number[], z: number, len: number, vz: number): boolean {
   const all = [
     ...s.entities.filter((e) => e.kind === "train"),
     ...lanes.map((lane) => ({ lane, z, len, vz })),
   ];
   if (all.length <= MAX_ABREAST) return true;
+  const gaps = all.map((t) => nearestBarrier(s, t.lane, t.z + t.len / 2).gap);
   const STEP = 0.05;
-  const life = (DESPAWN_Z - (z - len / 2)) / (s.speed + vz);
+  const life = (DESPAWN_Z - (z - len / 2)) / s.speed;
   for (let tau = 0; tau <= life; tau += STEP) {
     const live = all
-      .map((t) => ({ lane: t.lane, len: t.len, z: t.z + (s.speed + t.vz) * tau }))
+      .map((t, i) => ({
+        lane: t.lane,
+        len: t.len,
+        z: t.z + s.speed * tau + Math.min(t.vz * tau, gaps[i]!),
+      }))
       .filter((t) => t.z - t.len / 2 < DESPAWN_Z);
     for (const t of live) {
       const seen = new Set<number>();
@@ -302,8 +347,17 @@ function advance(s: SimState, dt: number): void {
   }
   if (s.slideT > 0 && s.y <= 0.001) s.slideT = Math.max(0, s.slideT - dt);
 
-  // world
-  for (const e of s.entities) e.z += (s.speed + e.vz) * dt;
+  // Move in track coordinates first. The common scroll then keeps a stopped train
+  // flush against the back of the nearest barrier, even on a long frame.
+  for (const train of s.entities) {
+    if (train.kind !== "train" || train.vz <= 0) continue;
+    const front = train.z + train.len / 2;
+    const { gap } = nearestBarrier(s, train.lane, front);
+    const travel = train.vz * dt;
+    train.z += Math.min(travel, gap);
+    if (travel >= gap) train.vz = 0;
+  }
+  for (const e of s.entities) e.z += s.speed * dt;
   s.entities = s.entities.filter((e) => e.z - e.len / 2 < DESPAWN_Z);
   s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
   // Sweep whole coin lines so a passing train cannot leave isolated coins behind.
@@ -311,7 +365,7 @@ function advance(s: SimState, dt: number): void {
   if (trains.length > 0) {
     const swept = new Set<number>();
     for (const e of s.entities) {
-      if (e.kind === "train") continue;
+      if (e.kind !== "coin") continue;
       if (
         trains.some((t) => t.lane === e.lane && Math.abs(t.z - e.z) < (t.len + e.len) / 2 + 0.5)
       ) {

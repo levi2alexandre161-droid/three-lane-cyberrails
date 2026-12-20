@@ -71,7 +71,7 @@ describe("sim", () => {
     expect(b.dead).toBe(false);
     expect(b.x).toBe(LANES[0]);
   });
-  it("spawns trains that move in both directions and never blocks all lanes", () => {
+  it("spawns only parked or oncoming trains and never blocks all lanes", () => {
     const s = createSim(7);
     const seen = new Set<string>();
     for (let i = 0; i < 60 * 240; i++) {
@@ -81,15 +81,53 @@ describe("sim", () => {
       const lanes = new Set<number>();
       for (const e of s.entities) {
         if (e.kind !== "train") continue;
-        seen.add(e.vz > 0 ? "oncoming" : e.vz < 0 ? "same" : "parked");
+        seen.add(e.vz > 0 ? "oncoming" : e.vz === 0 ? "parked" : "invalid");
         if (Math.abs(e.z) < e.len / 2 + 0.3) lanes.add(e.lane);
         expect(e.z).toBeGreaterThan(SPAWN_Z - 40);
       }
       expect(lanes.size).toBeLessThan(3);
     }
-    expect([...seen].sort()).toEqual(["oncoming", "parked", "same"]);
+    expect([...seen].sort()).toEqual(["oncoming", "parked"]);
     expect(TRAIN_MARGIN).toBeGreaterThan(0.4);
   });
+});
+
+describe("train movement", () => {
+  it("rolls roughly 80% parked and 20% approaching on open tracks", () => {
+    let moving = 0;
+    let groups = 0;
+    for (let seed = 1; seed <= 5000; seed++) {
+      const s = createSim(seed);
+      s.nextSpawnAt = 0;
+      step(s, 1 / 60);
+      const train = s.entities.find((e) => e.kind === "train");
+      if (!train) continue;
+      groups++;
+      if (train.vz > 0) moving++;
+    }
+    expect(groups).toBeGreaterThan(2000);
+    expect(moving / groups).toBeCloseTo(0.2, 1);
+  });
+
+  it.each(["bar", "barrier"] as const)(
+    "stops flush against the nearest %s in its own lane",
+    (kind) => {
+      const s = createSim();
+      s.nextSpawnAt = Infinity;
+      const left = { id: 1, kind: "train" as const, lane: 0, z: -35, len: 10, vz: 12, variant: 0 };
+      const right = { ...left, id: 2, lane: 2 };
+      const barrier = { id: 3, kind, lane: 0, z: -29.47, len: 0.4, vz: 0, variant: 0 };
+      s.entities.push(left, right, { ...barrier, id: 4, z: -22 }, barrier);
+      step(s, 0.05);
+      for (let i = 0; i < 30; i++) {
+        expect(s.entities).toContain(barrier);
+        expect(left.vz).toBe(0);
+        expect(left.z + left.len / 2).toBeCloseTo(barrier.z - barrier.len / 2);
+        expect(right.vz).toBe(12);
+        step(s, 1 / 60);
+      }
+    },
+  );
 });
 
 describe("impacts and recovery", () => {
@@ -185,10 +223,12 @@ describe("impacts and recovery", () => {
 
   it.each([0.7, 1, 1.6])("can land and jump again between two full coin blocks at %sx", (mul) => {
     // This seed rolls three coin lines twice in a row.
-    const s = createSim(2672, mul);
+    const s = createSim(4137, mul);
     s.nextSpawnAt = 0;
     s.time = 115;
-    while (s.nextId < 19 && s.time < 117) step(s, 1 / 60);
+    step(s, 1 / 60);
+    expect(s.entities).toHaveLength(9);
+    while (s.nextId === 10 && s.time < 117) step(s, 1 / 60);
     expect(s.entities).toHaveLength(18);
     expect(s.entities.every((e) => e.kind === "coin")).toBe(true);
     const first = s.entities[0]!;
@@ -246,11 +286,12 @@ describe("challenge spacing", () => {
     "keeps a clear second between obstacle groups at %sx",
     (mul) => {
       const s = createSim(7, mul);
-      let lastExit = -Infinity;
+      const passages: { group: number; time: number }[] = [];
+      const connected = new Map<number, number>();
       let rows = 0;
       let coinLines = 0;
       const groupById = new Map<number, number>();
-      let lastGroup = 0;
+
       for (let i = 0; i < 150 * 30; i++) {
         const firstId = s.nextId;
         step(s, 1 / 30);
@@ -270,12 +311,28 @@ describe("challenge spacing", () => {
           }
         }
         for (const e of s.entities) {
-          if (e.kind === "coin" || Math.abs(e.z) > e.len / 2 + 0.3) continue;
+          if (e.kind === "coin") continue;
           const group = groupById.get(e.id)!;
-          if (group !== lastGroup) expect(s.time - lastExit).toBeGreaterThanOrEqual(1);
-          lastGroup = group;
-          lastExit = s.time;
+          // A stopped train and the barrier it actually touches form one obstacle.
+          if (e.kind === "train" && e.vz === 0) {
+            const barrier = s.entities.find(
+              (b) =>
+                (b.kind === "bar" || b.kind === "barrier") &&
+                b.lane === e.lane &&
+                Math.abs(e.z + e.len / 2 - (b.z - b.len / 2)) < 0.0001,
+            );
+            if (barrier) connected.set(groupById.get(barrier.id)!, group);
+          }
+          if (Math.abs(e.z) <= e.len / 2 + 0.3) passages.push({ group, time: s.time });
         }
+      }
+      let lastExit = -Infinity;
+      let lastGroup = 0;
+      for (const passage of passages) {
+        const group = connected.get(passage.group) ?? passage.group;
+        if (group !== lastGroup) expect(passage.time - lastExit).toBeGreaterThanOrEqual(1);
+        lastGroup = group;
+        lastExit = passage.time;
       }
       expect(rows).toBeGreaterThan(30);
       expect(coinLines).toBeGreaterThan(50);

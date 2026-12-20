@@ -1,8 +1,25 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { Color, Object3D, type Group, type InstancedMesh, type Mesh } from "three";
+import {
+  Color,
+  Object3D,
+  type Group,
+  type InstancedMesh,
+  type Mesh,
+  type MeshBasicMaterial,
+  type PlaneGeometry,
+} from "three";
 import type { MapRow } from "@/lib/data";
-import { BAR_BOTTOM, BARRIER_H, COIN_R, COIN_Y, LANES, TRAIN_H, type SimState } from "../sim/sim";
+import {
+  BAR_BOTTOM,
+  BARRIER_H,
+  COIN_R,
+  COIN_Y,
+  LANES,
+  LANE_W,
+  TRAIN_H,
+  type SimState,
+} from "../sim/sim";
 import { hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
@@ -12,6 +29,7 @@ const COINS = 90;
 
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
 export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow }) {
+  const warnings = useRef<Group>(null);
   const trains = useRef<Group>(null);
   const barriers = useRef<Group>(null);
   const bars = useRef<Group>(null);
@@ -32,6 +50,15 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
 
   useFrame((state) => {
     const s = sim.current;
+    warnings.current?.children.forEach((child, lane) => {
+      const strip = child as Mesh<PlaneGeometry, MeshBasicMaterial>;
+      strip.visible =
+        !s.dead &&
+        s.entities.some(
+          (e) => e.kind === "train" && e.lane === lane && e.vz > 0 && e.z + e.len / 2 < 0,
+        );
+      if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
+    });
     let ti = 0;
     let bi = 0;
     let oi = 0;
@@ -51,8 +78,8 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         if (under) under.scale.z = e.len;
         const lights = g.children[2];
         if (lights) {
-          lights.visible = e.vz !== 0;
-          lights.position.z = (e.vz < 0 ? -1 : 1) * (e.len / 2 + 0.02);
+          lights.visible = e.vz > 0;
+          lights.position.z = e.len / 2 + 0.02;
         }
         if (body && Array.isArray(body.material)) {
           const c = trainColors[e.variant % trainColors.length];
@@ -97,6 +124,14 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
 
   return (
     <>
+      <group ref={warnings}>
+        {LANES.map((x) => (
+          <mesh key={x} visible={false} rotation-x={-Math.PI / 2} position={[x, 0.01, -53]}>
+            <planeGeometry args={[LANE_W - 0.12, 114]} />
+            <meshBasicMaterial color="#ff1010" transparent depthWrite={false} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
       <group ref={trains}>
         {Array.from({ length: TRAINS }, (_, i) => (
           <group key={i} visible={false}>
