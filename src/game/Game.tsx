@@ -20,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
+import { useGameAudio } from "./audio";
+import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, rewardFor } from "./sim/reward";
 import {
@@ -81,15 +83,20 @@ export function Game() {
   const actions = useRef<Action[]>([]);
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
+  const [settings, setSettings] = useState(readPreferences);
+  const { unlock, hit } = useGameAudio(phase === "running", settings);
+  const fps = useRef<HTMLSpanElement>(null);
+  const settingsButton = <GameSettings value={settings} onChange={setSettings} />;
   const [result, setResult] = useState<Result | null>(null);
   const timeEl = useRef<HTMLSpanElement>(null);
   const multEl = useRef<HTMLSpanElement>(null);
   const rewardEl = useRef<HTMLSpanElement>(null);
 
   const setPhase = useCallback((p: Phase) => {
+    if (p === "running") unlock();
     phaseRef.current = p;
     setPhaseState(p);
-  }, []);
+  }, [unlock]);
 
   const start = useCallback(() => {
     sim.current = createSim(Date.now(), Number(map.speed_mul) || 1);
@@ -118,6 +125,7 @@ export function Game() {
       };
       setResult(base);
       setPhase("over");
+      hit(base.cause);
       if (!user) return;
       void runId.current.then(async (id) => {
         if (!id) return setResult({ ...base, saved: "failed" });
@@ -137,7 +145,7 @@ export function Game() {
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase],
+    [user, queryClient, setPhase, hit],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
@@ -234,6 +242,8 @@ export function Game() {
     >
       <GameCanvas
         key={map.id}
+        settings={settings}
+        fps={fps}
         sim={sim}
         phase={phaseRef}
         actions={actions}
@@ -244,6 +254,10 @@ export function Game() {
         rank={me?.rank ?? null}
         map={map}
       />
+
+      {settings.showFps && (
+        <span ref={fps} className="panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
+      )}
 
       {/* HUD */}
       {(phase === "running" || phase === "paused") && (
@@ -386,6 +400,7 @@ export function Game() {
                   </Link>
                 </Button>
               </nav>
+              <div className="mt-2">{settingsButton}</div>
               {me?.isAdmin && (
                 <Button asChild variant="gold" className="mt-2 h-11 w-full">
                   <Link to="/admin">
@@ -420,13 +435,14 @@ export function Game() {
 
       {/* PAUSE */}
       {phase === "paused" && (
-        <div className="absolute inset-0 grid place-items-center bg-background/70 p-4 backdrop-blur-sm">
+        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/70 p-4 backdrop-blur-sm">
           <div className="rise-in panel w-full max-w-xs p-6 text-center">
             <h2 className="text-2xl font-bold">Pausado</h2>
             <div className="mt-5 grid gap-2">
               <Button variant="hero" size="lg" onClick={() => setPhase("running")}>
                 <Play /> Continuar
               </Button>
+              {settingsButton}
               <Button variant="secondary" size="lg" onClick={start}>
                 <RotateCcw /> Reiniciar
               </Button>

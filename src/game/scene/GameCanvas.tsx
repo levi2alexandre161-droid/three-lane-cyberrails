@@ -2,6 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import { PerspectiveCamera, Vector3, type Group } from "three";
 import type { MapRow } from "@/lib/data";
+import type { Preferences } from "../Settings";
 import { applyAction, step, type Action, type SimState } from "../sim/sim";
 import { Character, type Motion } from "./Character";
 import { Entities } from "./Entities";
@@ -92,21 +93,55 @@ function Stepper({
   );
 }
 
+interface Display {
+  settings: Preferences;
+  fps: { current: HTMLSpanElement | null };
+}
+
+// Only throttle drawing. Input, simulation and camera still run on every browser frame.
+function Renderer({ settings, fps }: Display) {
+  const next = useRef(0);
+  const sample = useRef({ start: 0, frames: 0 });
+  useEffect(() => {
+    next.current = 0;
+    sample.current = { start: performance.now(), frames: 0 };
+  }, [settings.limit, settings.showFps]);
+
+  useFrame(({ gl, scene, camera }) => {
+    const now = performance.now();
+    if (now + 0.5 < next.current) return;
+    const interval = 1000 / settings.limit;
+    next.current = Math.max(next.current + interval, now + interval * 0.5);
+    gl.render(scene, camera);
+    if (!fps.current) return;
+    const stats = sample.current;
+    stats.frames++;
+    const elapsed = now - stats.start;
+    if (elapsed >= 500) {
+      fps.current.textContent = Math.round(stats.frames * 1000 / elapsed) + " FPS";
+      sample.current = { start: now, frames: 0 };
+    }
+  }, 1);
+  return null;
+}
+
 export default function GameCanvas(
-  props: Shared & { skinId: string; trail: string | null; rank: number | null; map: MapRow },
+  props: Shared & Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow },
 ) {
+  const quality = props.settings.quality;
   const wrap = useRef<HTMLDivElement>(null);
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
-        dpr={[1, 1.75]}
+        dpr={quality === "Alta" ? [1, 1.75] : quality === "Média" ? [0.85, 1.25] : 0.7}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         onCreated={() => {
           requestAnimationFrame(() => wrap.current?.setAttribute("data-scene-ready", "true"));
         }}
       >
-        <World sim={props.sim} map={props.map} />
+        <Renderer settings={props.settings} fps={props.fps} />
+        <World quality={quality} sim={props.sim} map={props.map} />
         <Entities sim={props.sim} map={props.map} />
         <Stepper {...props} />
       </Canvas>

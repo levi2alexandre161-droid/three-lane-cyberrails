@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useRef } from "react";
+import type { DeathCause } from "./sim/sim";
+import type { Preferences } from "./Settings";
+
+// Soft electric piano over a descending bass, eight bars at 80 BPM.
+const chords = [
+  [146.83, 293.66, 369.99, 440, 554.37],
+  [110, 277.18, 329.63, 440, 493.88],
+  [123.47, 293.66, 369.99, 440, 493.88],
+  [98, 246.94, 293.66, 369.99, 440],
+] as const;
+const melody = [2, 3, 4, 3, 1, 3, 2, 4, 3, 2, 1, 2, 4, 2, 3, 1] as const;
+
+function tone(
+  bus: GainNode,
+  time: number,
+  hz: number,
+  length: number,
+  volume: number,
+  attack: number,
+  endHz = hz,
+  type: OscillatorType = "sine",
+) {
+  const ctx = bus.context;
+  const oscillator = ctx.createOscillator();
+  const envelope = ctx.createGain();
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(hz, time);
+  oscillator.frequency.exponentialRampToValueAtTime(endHz, time + length);
+  envelope.gain.setValueAtTime(0, time);
+  envelope.gain.linearRampToValueAtTime(volume, time + attack);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, time + length);
+  oscillator.connect(envelope).connect(bus);
+  oscillator.start(time);
+  oscillator.stop(time + length);
+}
+
+function createAudio() {
+  const context = new AudioContext();
+  const music = context.createGain();
+  const effects = context.createGain();
+  music.gain.value = 0;
+  music.connect(context.destination);
+  effects.connect(context.destination);
+  let beat = 0;
+  let next = 0;
+  let timer: number | undefined;
+  function schedule() {
+    const now = context.currentTime;
+    if (next < now) next = now;
+    while (next < now + 0.15) {
+      const chord = chords[Math.floor(beat / 4) % chords.length] ?? chords[0];
+      if (beat % 4 === 0) {
+        tone(music, next, chord[0], 3.6, 0.22, 0.1);
+        for (const note of chord.slice(1)) tone(music, next, note, 4, 0.075, 0.33);
+      }
+      if (beat % 2 === 0) tone(music, next, 105, 0.28, 0.12, 0.012, 48);
+      if (beat % 4 !== 3)
+        tone(music, next + 0.08, chord[melody[beat % melody.length] ?? 1] * 2, 1.8, 0.07, 0.025);
+      beat = (beat + 1) % 32;
+      next += 0.75;
+    }
+  }
+  return {
+    context,
+    update(running: boolean, settings: Preferences) {
+      music.gain.setTargetAtTime(running ? settings.music / 100 : 0, context.currentTime, 0.025);
+      effects.gain.value = settings.effects / 100;
+      if (running && settings.music && timer === undefined) {
+        next = context.currentTime;
+        schedule();
+        timer = window.setInterval(schedule, 100);
+      } else if (!running || !settings.music) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    },
+    hit(cause: DeathCause) {
+      const now = context.currentTime;
+      if (cause === "coin") {
+        tone(effects, now, 988, 0.2, 0.23, 0.005);
+        tone(effects, now + 0.085, 1480, 0.45, 0.19, 0.005);
+      } else {
+        tone(effects, now, 165, 0.32, 0.42, 0.004, 42, "triangle");
+        if (cause === "train") {
+          for (const hz of [220, 277, 593])
+            tone(effects, now, hz, 0.72, 0.12, 0.008, hz * 0.72, "triangle");
+        } else tone(effects, now, 460, 0.09, 0.15, 0.003, 95, "triangle");
+      }
+    },
+    dispose() {
+      window.clearInterval(timer);
+      void context.close();
+    },
+  };
+}
+
+export function useGameAudio(running: boolean, settings: Preferences) {
+  const audio = useRef<ReturnType<typeof createAudio> | null>(null);
+  const unlock = useCallback(() => {
+    try {
+      audio.current ??= createAudio();
+      void audio.current.context.resume().catch(() => {});
+    } catch {
+      /* Allow play on devices without audio support. */
+    }
+  }, []);
+  useEffect(() => {
+    audio.current?.update(running, settings);
+  }, [running, settings]);
+  useEffect(
+    () => () => {
+      audio.current?.dispose();
+      audio.current = null;
+    },
+    [],
+  );
+  const hit = useCallback((cause: DeathCause) => audio.current?.hit(cause), []);
+  return { unlock, hit };
+}

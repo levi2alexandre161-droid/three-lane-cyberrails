@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { Color, Object3D, type Group, type InstancedMesh } from "three";
 import type { MapRow } from "@/lib/data";
+import type { Preferences } from "../Settings";
 import { LANES, type SimState } from "../sim/sim";
 import { buildingTextures, trackTexture } from "./textures";
 
@@ -13,7 +14,7 @@ const GANTRIES = 7;
 const GANTRY_GAP = TRACK_LEN / GANTRIES;
 const SIDE_PROPS = 22;
 
-export function World({ sim, map }: { sim: { current: SimState }; map: MapRow }) {
+export function World({ sim, map, quality }: { sim: { current: SimState }; map: MapRow; quality: Preferences["quality"] }) {
   const isNatal = /natal|xmas|christmas|noel/i.test(map.name);
   const isDesert = !isNatal && /deserto|egito|piramide|pirâmide|areia/i.test(map.name);
 
@@ -128,16 +129,16 @@ export function World({ sim, map }: { sim: { current: SimState }; map: MapRow })
   return (
     <>
       <color attach="background" args={[map.sky_color]} />
-      <fog attach="fog" args={[map.fog_color, 35, 150]} />
+      <fog attach="fog" args={[map.fog_color, 35, quality === "Alta" ? 150 : quality === "Média" ? 125 : 100]} />
       <hemisphereLight args={[isNatal ? "#e0f2fe" : isDesert ? "#fef3c7" : "#b8a6ff", "#1a1040", 1.2]} />
       <directionalLight position={[6, 14, 8]} intensity={1.6} color={isDesert ? "#fde68a" : "#ffffff"} />
       <directionalLight position={[-8, 6, -12]} intensity={0.8} color={map.accent_color} />
-      <Environment>
+      {quality !== "Baixa" && <Environment>
         <Lightformer intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} color="#e0f2fe" />
         <Lightformer intensity={1.5} color={isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#60a5fa"} position={[-6, 2, -2]} rotation-y={Math.PI / 2} scale={[20, 2, 1]} />
         <Lightformer intensity={1.5} color={isNatal ? "#22c55e" : map.accent_color} position={[6, 2, -2]} rotation-y={-Math.PI / 2} scale={[20, 2, 1]} />
-      </Environment>
-      <Stars radius={160} depth={40} count={900} factor={5} saturation={0.6} fade speed={0.4} />
+      </Environment>}
+      {quality !== "Baixa" && <Stars radius={160} depth={40} count={quality === "Alta" ? 900 : 320} factor={5} saturation={0.6} fade speed={0.4} />}
 
       <mesh rotation-x={-Math.PI / 2} position={[0, 0, TRACK_Z]}>
         <planeGeometry args={[8, TRACK_LEN]} />
