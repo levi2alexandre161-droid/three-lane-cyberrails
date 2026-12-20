@@ -55,6 +55,7 @@ describe("sim", () => {
     applyAction(s, "slide");
     for (let i = 0; i < 30; i++) step(s, 1 / 60);
     expect(s.dead).toBe(false);
+    expect(s.dizzyUntil).toBe(0);
   });
   it("a train kills, changing lane avoids it", () => {
     const a = createSim(1);
@@ -89,4 +90,184 @@ describe("sim", () => {
     expect([...seen].sort()).toEqual(["oncoming", "parked", "same"]);
     expect(TRAIN_MARGIN).toBeGreaterThan(0.4);
   });
+});
+
+describe("impacts and recovery", () => {
+  function course() {
+    const s = createSim();
+    s.nextSpawnAt = Infinity;
+    return s;
+  }
+
+  function obstacle(
+    s: ReturnType<typeof createSim>,
+    kind: "bar" | "barrier" | "train" | "coin",
+    lane = 1,
+    z = -0.3,
+  ) {
+    s.entities.push({
+      id: s.nextId++,
+      kind,
+      lane,
+      z,
+      len: kind === "train" ? 16 : kind === "coin" ? 0.7 : 0.4,
+      vz: 0,
+      variant: 0,
+    });
+  }
+
+  it.each(["bar", "barrier"] as const)(
+    "counts a %s once, then ends the run on another impact",
+    (kind) => {
+      const s = course();
+      obstacle(s, kind);
+      step(s, 1 / 60);
+      expect(s.dizzyUntil - s.time).toBeCloseTo(3);
+      for (let i = 0; i < 178; i++) step(s, 1 / 60);
+      expect(s.dead).toBe(false);
+      obstacle(s, "bar");
+      step(s, 1 / 60);
+      expect(s.cause).toBe("obstacle");
+    },
+  );
+
+  it("recovers exactly three seconds after contact", () => {
+    const s = course();
+    obstacle(s, "bar");
+    for (let i = 0; i < 180; i++) step(s, 1 / 60);
+    obstacle(s, "barrier");
+    step(s, 1 / 60);
+    expect(s.dead).toBe(false);
+    expect(s.dizzyUntil - s.time).toBeCloseTo(3);
+  });
+
+  it("requires a slide at the high bar and grants no boost there", () => {
+    const s = course();
+    obstacle(s, "bar");
+    applyAction(s, "slide");
+    step(s, 1 / 30);
+    expect(s.dizzyUntil).toBe(0);
+    s.y = 1.9;
+    applyAction(s, "slide");
+    obstacle(s, "bar");
+    step(s, 1 / 60);
+    expect(s.dizzyUntil).toBeGreaterThan(s.time);
+    expect(s.boostUntil).toBe(0);
+  });
+
+  it.each([30, 60, 120])("rebounds from a dive onto a low barrier at %i FPS", (fps) => {
+    const s = course();
+    s.y = 1.05;
+    obstacle(s, "barrier");
+    applyAction(s, "slide");
+    step(s, 1 / fps);
+    expect(s.boostUntil).toBeGreaterThan(s.time);
+    for (let i = 0; i < fps * 0.1; i++) step(s, 1 / fps);
+    applyAction(s, "jump");
+    expect(s.vy).toBeCloseTo(11 * 1.25);
+    expect(s.dizzyUntil).toBe(0);
+    expect(s.boostUntil).toBe(0);
+  });
+
+  it("chains a jump, dive and rebound with normal movement controls", () => {
+    const s = course();
+    obstacle(s, "barrier", 1, -5.6);
+    applyAction(s, "jump");
+    for (let i = 0; i < 21; i++) step(s, 1 / 60);
+    applyAction(s, "slide");
+    for (let i = 0; i < 4; i++) step(s, 1 / 60);
+    applyAction(s, "jump");
+    for (let i = 0; i < 24; i++) step(s, 1 / 60);
+    expect(s.y).toBeGreaterThan(3);
+    expect(s.dizzyUntil).toBe(0);
+    expect(s.dead).toBe(false);
+  });
+
+  it("allows a jump over a full row and landing before the next jump", () => {
+    const s = course();
+    for (const lane of [0, 1, 2]) {
+      obstacle(s, "coin", lane, -5);
+      obstacle(s, "coin", lane, -21);
+    }
+    for (let row = 0; row < 2; row++) {
+      applyAction(s, "jump");
+      for (let i = 0; i < 68; i++) step(s, 1 / 60);
+      expect(s.y).toBe(0);
+      expect(s.dead).toBe(false);
+    }
+  });
+
+  it("counts a missed rebound as a hit", () => {
+    const s = course();
+    s.y = 1.05;
+    obstacle(s, "barrier");
+    applyAction(s, "slide");
+    for (let i = 0; i < 15; i++) step(s, 1 / 60);
+    expect(s.dizzyUntil).toBeGreaterThan(s.time);
+    expect(s.boostUntil).toBe(0);
+  });
+
+  it.each([30, 60, 120])("returns to the middle between trains at %i FPS", (fps) => {
+    const s = course();
+    obstacle(s, "train", 0, -4);
+    obstacle(s, "train", 2, -4);
+    applyAction(s, "left");
+    for (let i = 0; i < fps * 0.2; i++) step(s, 1 / fps);
+    expect(s.lane).toBe(1);
+    expect(s.x).toBe(0);
+    expect(s.dizzyUntil).toBeGreaterThan(s.time);
+    applyAction(s, "left");
+    for (let i = 0; i < fps * 0.2; i++) step(s, 1 / fps);
+    expect(s.dead).toBe(false);
+    applyAction(s, "right");
+    for (let i = 0; i < fps * 0.2; i++) step(s, 1 / fps);
+    expect(s.cause).toBe("train");
+  });
+
+  it("detects a thin obstacle even at top speed on a slow frame", () => {
+    const s = createSim(1, 1.6);
+    s.time = 110;
+    obstacle(s, "barrier", 1, -1.2);
+    step(s, 0.05);
+    expect(s.dizzyUntil).toBeGreaterThan(s.time);
+  });
+});
+
+describe("challenge spacing", () => {
+  it.each([0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6])(
+    "keeps a clear second between groups at %sx",
+    (mul) => {
+      const s = createSim(7, mul);
+      let lastExit = -Infinity;
+      let rows = 0;
+      let across = 0;
+      const groupById = new Map<number, number>();
+      let lastGroup = 0;
+      for (let i = 0; i < 150 * 30; i++) {
+        const firstId = s.nextId;
+        step(s, 1 / 30);
+        s.dead = false;
+        s.cause = null;
+        if (s.nextId > firstId) {
+          rows++;
+          const row = s.entities.filter((e) => e.id >= firstId);
+          for (const e of row) groupById.set(e.id, rows);
+          if (new Set(row.map((e) => e.lane)).size === 3) {
+            expect(row).toHaveLength(3);
+            expect(row.every((e) => e.kind === "coin" && e.z === row[0]?.z)).toBe(true);
+            across++;
+          }
+        }
+        for (const e of s.entities) {
+          if (Math.abs(e.z) > e.len / 2 + 0.3) continue;
+          const group = groupById.get(e.id)!;
+          if (group !== lastGroup) expect(s.time - lastExit).toBeGreaterThanOrEqual(1);
+          lastGroup = group;
+          lastExit = s.time;
+        }
+      }
+      expect(rows).toBeGreaterThan(30);
+      expect(across).toBeGreaterThan(0);
+    },
+  );
 });

@@ -17,13 +17,17 @@ export const PLAYER_HALF_W = 0.35;
 export const PLAYER_HALF_D = 0.3;
 export const SPAWN_Z = -110;
 export const DESPAWN_Z = 30;
-export const TRAIN_MARGIN = 0.75; // seconds with every lane train-free between train groups
+export const TRAIN_MARGIN = 1; // minimum clear seconds between challenges
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
 export const TRAIN_H = 3.1;
 export const BARRIER_H = 0.95;
 export const BAR_BOTTOM = 1.1;
 export const COIN_Y = 0.8;
 export const COIN_R = 0.35;
+const DIZZY_DURATION = 3;
+const BOOST_WINDOW = 0.2;
+const OBSTACLE_HALF_W = 0.95;
+const COIN_SPACING = 1.6;
 
 export type EntityKind = "train" | "barrier" | "bar" | "coin";
 export type DeathCause = "coin" | "train" | "obstacle";
@@ -37,6 +41,7 @@ export interface Entity {
   len: number; // size along z
   vz: number; // own world velocity (+ = toward the player, - = running away)
   variant: number;
+  contacted?: boolean;
 }
 
 export interface SimState {
@@ -52,8 +57,11 @@ export interface SimState {
   entities: Entity[];
   nextId: number;
   nextSpawnAt: number; // distance at which the next row spawns
-  // when a train group covers z = 0
-  trainWindows: { a: number; b: number; lanes: number[] }[];
+  rowsSinceTrio: number;
+  dizzyUntil: number;
+  boostUntil: number;
+  // Predicted occupancy at the player, including moving trains.
+  windows: { a: number; b: number; lanes: number[] }[];
   dead: boolean;
   cause: DeathCause | null;
   seed: number;
@@ -73,7 +81,10 @@ export function createSim(seed = 1, speedMul = 1): SimState {
     entities: [],
     nextId: 1,
     nextSpawnAt: 30,
-    trainWindows: [],
+    rowsSinceTrio: 0,
+    dizzyUntil: 0,
+    boostUntil: 0,
+    windows: [],
     dead: false,
     cause: null,
     seed: seed >>> 0 || 1,
@@ -94,7 +105,11 @@ export function applyAction(s: SimState, a: Action): void {
   if (a === "left") s.lane = Math.max(0, s.lane - 1);
   else if (a === "right") s.lane = Math.min(2, s.lane + 1);
   else if (a === "jump") {
-    if (s.y <= 0.001) {
+    if (s.boostUntil > 0 && s.time <= s.boostUntil + 1e-9) {
+      s.boostUntil = 0;
+      s.vy = JUMP_V * 1.25;
+      s.slideT = 0;
+    } else if (s.y <= 0.001) {
       s.vy = JUMP_V;
       s.slideT = 0;
     }
@@ -108,31 +123,63 @@ function add(s: SimState, kind: EntityKind, lane: number, z: number, len: number
   s.entities.push({ id: s.nextId++, kind, lane, z, len, vz, variant: Math.floor(rand(s) * 3) });
 }
 
-function spawnSoftRow(s: SimState): void {
+// Solve distance = v*t + a*t²/2, then coast at the map's speed cap.
+function arrival(s: SimState, distance: number, vz: number): number {
+  const acceleration = ACCEL * s.speedMul;
+  const speed = s.speed + vz;
+  const cap = MAX_SPEED * s.speedMul + vz;
+  const rampTime = (cap - speed) / acceleration;
+  const rampDistance = ((speed + cap) * rampTime) / 2;
+  if (distance >= rampDistance) return s.time + rampTime + (distance - rampDistance) / cap;
+  return s.time + (2 * distance) / (speed + Math.sqrt(speed * speed + 2 * acceleration * distance));
+}
+
+function availableWindow(s: SimState, front: number, back: number, vz = 0) {
+  const a = arrival(s, front - PLAYER_HALF_D, vz);
+  const b = arrival(s, back + PLAYER_HALF_D, vz);
+  // Allow two simulation ticks for rounding at the boundaries.
+  const margin = TRAIN_MARGIN + 2 / 60;
+  if (s.windows.some((w) => a < w.b + margin && b > w.a - margin)) return null;
+  return { a, b };
+}
+
+function spawnSoftRow(s: SimState): boolean {
+  const across = s.rowsSinceTrio >= 5 || rand(s) < 0.18;
+  // Reserve the full length of a possible three-coin line.
+  const window = availableWindow(
+    s,
+    -SPAWN_Z - COIN_R,
+    -SPAWN_Z + (across ? 0 : 2 * COIN_SPACING) + COIN_R,
+  );
+  if (!window) return false;
+  // Only the single jumpable coin row can occupy all three lanes.
+  const openLane = Math.floor(rand(s) * 3);
   for (let lane = 0; lane < 3; lane++) {
-    const r = rand(s);
-    if (r < 0.3) {
-      // coin line: touching any of them ends the run
-      for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * 1.6, COIN_R * 2);
-    } else if (r < 0.48) add(s, "barrier", lane, SPAWN_Z, 0.4);
-    else if (r < 0.62) add(s, "bar", lane, SPAWN_Z, 0.4);
+    if (across) {
+      add(s, "coin", lane, SPAWN_Z, COIN_R * 2);
+    } else if (lane !== openLane) {
+      const r = rand(s);
+      if (r < 0.48) {
+        for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * COIN_SPACING, COIN_R * 2);
+      } else add(s, r < 0.77 ? "barrier" : "bar", lane, SPAWN_Z, 0.4);
+    }
   }
+  s.rowsSinceTrio = across ? 0 : s.rowsSinceTrio + 1;
+  s.windows.push({ ...window, lanes: [] });
+  return true;
 }
 
 function spawnTrains(s: SimState): boolean {
   const len = [10, 13, 16][Math.floor(rand(s) * 3)] ?? 13;
   const r = rand(s);
-  // parked, oncoming, or running the same way as the player (slower, so it is caught up)
   const vz = r < 0.3 ? 0 : r < 0.72 ? 5 + rand(s) * 9 : -s.speed * (0.3 + rand(s) * 0.25);
-  const rel = s.speed + vz;
   const z = SPAWN_Z - len / 2;
-  const tEnter = s.time + (-(z + len / 2) - 1) / rel;
-  const tExit = s.time + (-(z - len / 2) + 1) / rel;
-  // Lanes of trains that were spawned earlier but arrive later: sharing one would mean driving through it.
+  const window = availableWindow(s, -SPAWN_Z, -SPAWN_Z + len, vz);
+  if (!window) return false;
+  // A faster train must not overtake a slower train on the same track.
   const taken = new Set<number>();
-  for (const w of s.trainWindows) {
-    if (tEnter < w.b + TRAIN_MARGIN && tExit > w.a - TRAIN_MARGIN) return false;
-    if (w.a > tEnter) for (const l of w.lanes) taken.add(l);
+  for (const w of s.windows) {
+    if (w.a > window.a) for (const lane of w.lanes) taken.add(lane);
   }
   const free = [0, 1, 2].filter((l) => !taken.has(l));
   if (free.length === 0) return false;
@@ -145,7 +192,7 @@ function spawnTrains(s: SimState): boolean {
   const lanes = options.find((o) => abreastOk(s, o, z, len, vz));
   if (!lanes) return false;
   for (const lane of lanes) add(s, "train", lane, z, len, vz);
-  s.trainWindows.push({ a: tEnter, b: tExit, lanes });
+  s.windows.push({ ...window, lanes });
   return true;
 }
 
@@ -176,21 +223,33 @@ function abreastOk(s: SimState, lanes: number[], z: number, len: number, vz: num
 
 function hits(s: SimState, e: Entity): boolean {
   const ex = LANES[e.lane] ?? 0;
-  const halfW = e.kind === "coin" ? COIN_R : 0.95;
+  const halfW = e.kind === "coin" ? COIN_R : OBSTACLE_HALF_W;
   if (Math.abs(s.x - ex) > halfW + PLAYER_HALF_W) return false;
   if (Math.abs(e.z) > e.len / 2 + PLAYER_HALF_D) return false;
   const bottom = s.y;
   const top = s.y + (s.slideT > 0 && s.y <= 0.001 ? SLIDE_H : PLAYER_H);
   if (e.kind === "train") return bottom < TRAIN_H;
   if (e.kind === "barrier") return bottom < BARRIER_H;
-  if (e.kind === "bar") return top > BAR_BOTTOM && bottom < BAR_BOTTOM + 0.5;
+  if (e.kind === "bar") return top > BAR_BOTTOM;
   return bottom < COIN_Y + COIN_R && top > COIN_Y - COIN_R;
 }
 
 export function step(s: SimState, dtRaw: number): void {
-  if (s.dead) return;
-  const dt = Math.min(dtRaw, 0.05);
+  // At 1.6x a long frame can skip an entire barrier.
+  const elapsed = Math.min(dtRaw, 0.05);
+  const ticks = Math.ceil(elapsed * 60);
+  for (let i = 0; i < ticks && !s.dead; i++) advance(s, elapsed / ticks);
+}
+
+function advance(s: SimState, dt: number): void {
+  const oldX = s.x;
+  const oldY = s.y;
+  const diving = s.slideT > 0 && s.vy < 0;
   s.time += dt;
+  if (s.boostUntil && s.time > s.boostUntil + 1e-9) {
+    s.dizzyUntil = s.boostUntil + DIZZY_DURATION;
+    s.boostUntil = 0;
+  }
   s.speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * s.time) * s.speedMul;
   s.distance += s.speed * dt;
 
@@ -212,7 +271,7 @@ export function step(s: SimState, dtRaw: number): void {
   // world
   for (const e of s.entities) e.z += (s.speed + e.vz) * dt;
   s.entities = s.entities.filter((e) => e.z - e.len / 2 < DESPAWN_Z);
-  s.trainWindows = s.trainWindows.filter((w) => w.b > s.time - 1);
+  s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
   // a train sweeps away whatever lies on its track
   const trains = s.entities.filter((e) => e.kind === "train");
   if (trains.length > 0) {
@@ -223,18 +282,40 @@ export function step(s: SimState, dtRaw: number): void {
     );
   }
 
-  // spawning: rows get closer together as the run speeds up
-  while (s.distance >= s.nextSpawnAt) {
-    const gap = Math.max(11, 20 - s.time * 0.08);
-    s.nextSpawnAt += gap;
-    if (!(rand(s) < 0.55 && spawnTrains(s))) spawnSoftRow(s);
+  if (s.distance >= s.nextSpawnAt) {
+    const spawned = (rand(s) < 0.55 && spawnTrains(s)) || spawnSoftRow(s);
+    // Retry rejected patterns soon enough to fill gaps between train groups.
+    s.nextSpawnAt = s.distance + (spawned ? Math.max(20 - s.time * 0.08, s.speed) : s.speed * 0.15);
   }
 
   for (const e of s.entities) {
-    if (hits(s, e)) {
+    if (!hits(s, e)) continue;
+    if (e.kind === "train") {
+      const center = LANES[e.lane] ?? 0;
+      const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;
+      if (alreadyAlongside && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) {
+        s.lane = e.lane + Math.sign(oldX - center);
+        s.x = oldX;
+        if (e.contacted) continue;
+      } else {
+        s.dead = true;
+        s.cause = "train";
+        return;
+      }
+    } else if (e.contacted) continue;
+
+    e.contacted = true;
+    if (e.kind === "coin" || s.time + 1e-9 < s.dizzyUntil || s.boostUntil > 0) {
       s.dead = true;
       s.cause = e.kind === "coin" ? "coin" : e.kind === "train" ? "train" : "obstacle";
       return;
+    }
+    if (e.kind === "barrier" && diving && oldY >= BARRIER_H) {
+      s.y = BARRIER_H;
+      s.vy = 0;
+      s.boostUntil = s.time + BOOST_WINDOW;
+    } else {
+      s.dizzyUntil = s.time + DIZZY_DURATION;
     }
   }
 }
