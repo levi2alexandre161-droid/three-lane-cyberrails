@@ -14,16 +14,20 @@ export function SiteShell({
   subtitle,
   children,
   wide = false,
+  clean = false,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   wide?: boolean;
+  clean?: boolean;
 }) {
   const { me } = useMe();
   return (
-    <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur-md">
+    <div className={clean ? "clean-game min-h-screen" : "min-h-screen"}>
+      <header
+        className={`sticky top-0 z-20 border-b border-border ${clean ? "bg-background/90" : "bg-background/80 backdrop-blur-md"}`}
+      >
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
           <Link to="/" aria-label="CYBER RAILS — início">
             <Logo />

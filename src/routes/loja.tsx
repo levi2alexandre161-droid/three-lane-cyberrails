@@ -15,13 +15,13 @@ export const Route = createFileRoute("/loja")({
   ssr: false,
   head: () => ({
     meta: [
-      { title: "Loja de personagens — Neon Rails" },
+      { title: "Loja de personagens — CYBER RAILS" },
       {
         name: "description",
         content:
-          "Compre e equipe os personagens do Neon Rails com as moedas que você ganha correndo.",
+          "Compre e equipe os personagens do CYBER RAILS com as moedas que você ganha correndo.",
       },
-      { property: "og:title", content: "Loja de personagens — Neon Rails" },
+      { property: "og:title", content: "Loja de personagens — CYBER RAILS" },
       {
         property: "og:description",
         content: "Personagens para comprar e equipar com moedas.",
@@ -110,9 +110,10 @@ function Shop() {
       title="Loja"
       subtitle="Treze personagens e três trilhas. Ganhe moedas sobrevivendo e escolha o seu."
       wide
+      clean
     >
       <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="panel overflow-hidden md:sticky md:top-32 md:self-start">
+        <div className="clear-panel overflow-hidden md:sticky md:top-32 md:self-start">
           <div
             className="h-72 bg-linear-to-b from-accent/60 to-transparent sm:h-96"
             data-testid="skin-preview"
@@ -183,7 +184,7 @@ function Shop() {
                     type="button"
                     onClick={() => setPicked(s.id)}
                     aria-pressed={s.id === selectedId}
-                    className={`panel grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left transition-colors hover:border-primary ${s.id === selectedId ? "border-primary shadow-glow" : ""}`}
+                    className={`clear-panel grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left transition-colors hover:border-primary ${s.id === selectedId ? "border-primary shadow-glow" : ""}`}
                   >
                     <span
                       className="size-12 shrink-0 rounded-xl border border-border"
@@ -223,7 +224,7 @@ function Shop() {
               return (
                 <div
                   key={t.id}
-                  className="panel grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3"
+                  className="clear-panel grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3"
                 >
                   <span
                     aria-hidden

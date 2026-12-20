@@ -234,7 +234,7 @@ export function Game() {
 
   return (
     <div
-      className="fixed inset-0 touch-none overflow-hidden select-none"
+      className="clean-game fixed inset-0 touch-none overflow-hidden select-none"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -256,13 +256,13 @@ export function Game() {
       />
 
       {settings.showFps && (
-        <span ref={fps} className="panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
+        <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
       )}
 
       {/* HUD */}
       {(phase === "running" || phase === "paused") && (
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5">
-          <div className="panel px-4 py-2">
+          <div className="clear-panel px-4 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
               Tempo
             </div>
@@ -275,7 +275,7 @@ export function Game() {
             </span>
           </div>
           <div className="flex items-start gap-2">
-            <div className="panel px-4 py-2 text-right">
+            <div className="clear-panel px-4 py-2 text-right">
               <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                 Multiplicador
               </div>
@@ -308,8 +308,8 @@ export function Game() {
 
       {/* MENU */}
       {phase === "menu" && (
-        <div className="absolute inset-0 touch-pan-y overflow-y-auto bg-linear-to-t from-background via-background/70 to-background/20">
-          <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-4 px-4 py-5">
+        <div className="absolute inset-0 touch-pan-y overflow-y-auto menu-shade">
+          <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-3 px-4 py-5">
             <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
               <Logo />
               {user ? (
@@ -325,9 +325,9 @@ export function Game() {
               )}
             </header>
 
-            <div className="flex-1" />
+            <div className="min-h-[28svh] flex-1" aria-hidden="true" />
 
-            <section className="rise-in panel p-5">
+            <section className="rise-in clear-panel p-5">
               <h1 className="text-3xl font-bold leading-tight">
                 Corra. Desvie. <span className="text-brand">Não pegue moedas.</span>
               </h1>
@@ -366,7 +366,7 @@ export function Game() {
                 <label className="mt-3 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Mapa
                   <select
-                    className="mt-1 block h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-medium normal-case tracking-normal text-foreground"
+                    className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
                     value={map.id}
                     onChange={(e) => void selectMap(e.target.value)}
                   >
@@ -415,7 +415,7 @@ export function Game() {
             </section>
 
             {announcements.length > 0 && (
-              <section className="rise-in panel p-4">
+              <section className="rise-in clear-panel p-4">
                 <h2 className="text-xs font-semibold uppercase tracking-widest text-gold">
                   Anúncios
                 </h2>
@@ -435,8 +435,8 @@ export function Game() {
 
       {/* PAUSE */}
       {phase === "paused" && (
-        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/70 p-4 backdrop-blur-sm">
-          <div className="rise-in panel w-full max-w-xs p-6 text-center">
+        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
+          <div className="rise-in clear-panel w-full max-w-xs p-6 text-center">
             <h2 className="text-2xl font-bold">Pausado</h2>
             <div className="mt-5 grid gap-2">
               <Button variant="hero" size="lg" onClick={() => setPhase("running")}>
@@ -456,8 +456,8 @@ export function Game() {
 
       {/* GAME OVER */}
       {phase === "over" && result && (
-        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/75 p-4 backdrop-blur-sm">
-          <div className="rise-in panel w-full max-w-sm p-6 text-center">
+        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
+          <div className="rise-in clear-panel w-full max-w-sm p-6 text-center">
             <p className="text-sm font-semibold uppercase tracking-widest text-destructive">
               Fim da corrida
             </p>

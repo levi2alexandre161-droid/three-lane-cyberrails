@@ -1,14 +1,16 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { PerspectiveCamera, Shape, Vector3, type Group } from "three";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
-import { applyAction, step, type Action, type SimState } from "../sim/sim";
+import { applyAction, step, LANES, COIN_Y, type Action, type SimState } from "../sim/sim";
 import { Character, type Motion } from "./Character";
 import { Entities } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
+import { RunnerEffects } from "./RunnerEffects";
+import { createEffectPool, emitSparks } from "./effectPool";
 
 export type Phase = "menu" | "running" | "paused" | "over";
 
@@ -49,6 +51,8 @@ function Stepper({
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
+  const menuTime = useRef(0);
+  const effects = useMemo(createEffectPool, []);
   const { camera, size } = useThree();
 
   useEffect(() => {
@@ -62,9 +66,17 @@ function Stepper({
     const dt = Math.min(deltaRaw, 0.05);
     const s = sim.current;
     if (phase.current === "running") {
-      for (const a of actions.current) applyAction(s, a);
+      for (const a of actions.current) {
+        const before = s.vy;
+        applyAction(s, a);
+        if (a === "jump" && s.vy > before && s.vy > 0) emitSparks(effects, s.x, 0.1, 0, false);
+      }
       actions.current.length = 0;
       step(s, dt);
+      if (s.dead && s.cause === "coin") {
+        const coin = s.entities.find((e) => e.kind === "coin" && e.contacted);
+        if (coin) emitSparks(effects, LANES[coin.lane] ?? s.x, COIN_Y, coin.z, true);
+      }
       onFrame(s);
       if (s.dead) onDeath(s);
     } else {
@@ -73,18 +85,19 @@ function Stepper({
     }
     const m = motion.current;
     m.speed = s.speed;
-    m.mode = s.dead
-      ? "dead"
-      : phase.current === "menu"
+    m.mode =
+      phase.current === "menu"
         ? "run"
-        : s.y > 0.02
-          ? "air"
-          : s.slideT > 0
-            ? "slide"
-            : phase.current === "paused"
-              ? "idle"
-              : "run";
-    if (player.current) player.current.position.set(s.x, s.y, 0);
+        : s.dead
+          ? "dead"
+          : s.y > 0.02
+            ? "air"
+            : s.slideT > 0
+              ? "slide"
+              : phase.current === "paused"
+                ? "idle"
+                : "run";
+    if (player.current) player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
 
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
@@ -97,6 +110,17 @@ function Stepper({
     }
 
     const portrait = size.width < size.height;
+    if (phase.current === "menu") {
+      menuTime.current += dt;
+      const angle = Math.sin(menuTime.current * 0.16) * 0.24;
+      const compactPortrait = portrait && size.height / size.width < 2.7;
+      const radius = compactPortrait ? 7.8 : 6.2;
+      camera.position.set(s.x + Math.sin(angle) * radius, portrait ? 2.9 : 2.6, Math.cos(angle) * radius);
+      LOOK.set(s.x, compactPortrait ? -1.25 : portrait ? -0.15 : 0.1, 0);
+      camera.lookAt(LOOK);
+      camX.current = s.x * 0.7;
+      return;
+    }
     camX.current += (s.x * 0.7 - camX.current) * (1 - Math.exp(-6 * dt));
     camera.position.set(camX.current, portrait ? 4.9 : 4.2, portrait ? 7.6 : 7);
     LOOK.set(camX.current * 0.85, 1.5, -9);
@@ -121,6 +145,7 @@ function Stepper({
         </mesh>
       </group>
       {trail && <MoneyTrail player={player} motion={motion} kind={trail} />}
+      <RunnerEffects pool={effects} sim={sim} phase={phase} />
     </>
   );
 }
@@ -150,7 +175,7 @@ function Renderer({ settings, fps }: Display) {
     stats.frames++;
     const elapsed = now - stats.start;
     if (elapsed >= 500) {
-      fps.current.textContent = Math.round(stats.frames * 1000 / elapsed) + " FPS";
+      fps.current.textContent = Math.round((stats.frames * 1000) / elapsed) + " FPS";
       sample.current = { start: now, frames: 0 };
     }
   }, 1);
@@ -158,14 +183,15 @@ function Renderer({ settings, fps }: Display) {
 }
 
 export default function GameCanvas(
-  props: Shared & Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow },
+  props: Shared &
+    Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow },
 ) {
   const quality = props.settings.quality;
   const wrap = useRef<HTMLDivElement>(null);
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
-        dpr={quality === "Alta" ? [1, 1.75] : quality === "Média" ? [0.85, 1.25] : 0.7}
+        dpr={quality === "Alta" ? [1, 1.5] : quality === "Média" ? [0.85, 1.25] : 0.7}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         onCreated={() => {

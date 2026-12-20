@@ -24,15 +24,9 @@ function Turntable({ skinId, trail }: { skinId: string; trail?: string | null })
   );
 }
 
-export default function SkinPreview({
-  skinId,
-  trail,
-}: {
-  skinId: string;
-  trail?: string | null;
-}) {
+export default function SkinPreview({ skinId, trail }: { skinId: string; trail?: string | null }) {
   return (
-    <Canvas dpr={[1, 1.75]} camera={{ fov: 35, position: [0, 0.35, 5.2] }}>
+    <Canvas dpr={[1, 1.5]} camera={{ fov: 35, position: [0, 0.35, 5.2] }}>
       <hemisphereLight args={["#c7b8ff", "#1a1040", 1.4]} />
       <directionalLight position={[3, 5, 4]} intensity={2.2} />
       <directionalLight position={[-4, 2, -3]} intensity={1.4} color="#7c3aed" />

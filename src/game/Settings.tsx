@@ -63,7 +63,7 @@ export function GameSettings({
       </DialogTrigger>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90dvh] w-[92vw] max-w-sm gap-5 overflow-y-auto rounded-2xl p-5"
+        className="clean-game clear-panel max-h-[90dvh] w-[92vw] max-w-sm gap-5 overflow-y-auto rounded-2xl p-5"
         onKeyDown={(e) => e.stopPropagation()}
       >
         <DialogTitle className="flex items-center gap-2 text-2xl">

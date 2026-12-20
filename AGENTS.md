@@ -37,3 +37,5 @@ use the editor.
 - One `onAuthStateChange` listener, in `src/lib/auth.tsx`. Signed-in data is read client-side with `useMe()` (`src/lib/data.ts`).
 - Routes that render a `<Canvas>` use `ssr: false`.
 - Block-bodied characters (`blocky`, `street` styles) share one torso/head/limb rig in `src/game/scene/Character.tsx`; a new block character adds a style and its own clothes, not a new rig. Why: keeps animations identical and the model light.
+
+- The game is built on three.js with the `3d-game` skill. Before any change to the game, its rendering or its performance, small fixes included, read that skill when it is in your skill list. Why: rendering and performance problems require scene-specific checks.

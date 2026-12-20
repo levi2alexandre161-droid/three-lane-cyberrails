@@ -8,3 +8,5 @@
 - [ ] Personagem DONA19 na loja.
 - [ ] Ranking TOP 10 com tags automáticas (lista, perfil e acima do personagem).
 - [ ] Trilha preta e branca de futebol na loja.
+
+- [x] Renovação visual mobile: cenário vivo, menus nítidos e partículas reutilizadas; regras e arquivos de segurança preservados.
