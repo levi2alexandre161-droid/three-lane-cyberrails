@@ -65,7 +65,10 @@ export function Game() {
   const maps = useQuery(mapsQuery).data ?? [];
   const announcements = useQuery(announcementsQuery).data ?? [];
 
-  const available = maps.filter((m) => m.is_free || me?.ownedMaps.includes(m.id));
+    const unlockedMaps = maps.filter((m) => m.is_free || me?.ownedMaps.includes(m.id));
+  const available = unlockedMaps.some((m) => m.id === DEFAULT_MAP.id)
+    ? unlockedMaps
+    : [DEFAULT_MAP, ...unlockedMaps];
   const map =
     available.find((m) => m.id === me?.profile.equipped_map) ??
     available.find((m) => m.is_free) ??
@@ -210,7 +213,8 @@ export function Game() {
 
   const selectMap = async (id: string) => {
     if (!user) return;
-    const { error } = await attempt(() => equipMap(user.id, id));
+       const targetId = id === DEFAULT_MAP.id ? "" : id;
+    const { error } = await attempt(() => equipMap(user.id, targetId));
     if (error) {
       toast.error(error.message);
       return;
