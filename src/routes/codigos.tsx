@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { SignInPrompt, SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { redeemCode } from "@/lib/api";
+import { attempt, redeemCode } from "@/lib/api";
 import { useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/codigos")({
