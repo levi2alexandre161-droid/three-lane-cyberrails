@@ -39,3 +39,4 @@ use the editor.
 - Block-bodied characters (`blocky`, `street` styles) share one torso/head/limb rig in `src/game/scene/Character.tsx`; a new block character adds a style and its own clothes, not a new rig. Why: keeps animations identical and the model light.
 
 - The game is built on three.js with the `3d-game` skill. Before any change to the game, its rendering or its performance, small fixes included, read that skill when it is in your skill list. Why: rendering and performance problems require scene-specific checks.
+- Social/duel code lives in `src/game/online/`; Firestore sidecars preserve existing profile rules, RTDB owns transient rooms, and live client scores never grant bonus coins. Why: isolate networking and avoid client-awarded currency.

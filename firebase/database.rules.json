@@ -1,0 +1,135 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "duels": {
+      "$code": {
+        ".read": "auth != null && auth.token.email_verified == true && $code.matches(/^[0-9]{4}$/)",
+        ".write": "auth != null && auth.token.email_verified == true && !data.exists() && newData.child('host').val() == auth.uid && !newData.child('guest').exists() && !newData.child('startAt').exists() && !newData.child('states').exists() && newData.child('players').hasChild(auth.uid) && !newData.child('result').exists() && !newData.child('settlements').exists()",
+        ".validate": "$code.matches(/^[0-9]{4}$/) && newData.hasChildren(['host','seed','map','createdAt','players'])",
+        "host": {
+          ".validate": "newData.isString() && (!data.exists() || newData.val() == data.val())"
+        },
+        "guest": {
+          ".write": "auth != null && auth.token.email_verified == true && !data.exists() && newData.val() == auth.uid && data.parent().child('host').val() != auth.uid && !data.parent().child('startAt').exists() && data.parent().child('createdAt').val() > now - 3600000",
+          ".validate": "newData.isString() && newData.val() != newData.parent().child('host').val()"
+        },
+        "seed": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000000000 && (!data.exists() || newData.val() == data.val())"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && ((!data.exists() && newData.val() == now) || newData.val() == data.val())"
+        },
+        "map": {
+          ".validate": "newData.hasChildren(['id','name','sky_color','fog_color','ground_color','accent_color','train_color','speed_mul','is_free','published','created_at'])",
+          "id": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 100"
+          },
+          "sky_color": {
+            ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+          },
+          "fog_color": {
+            ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+          },
+          "ground_color": {
+            ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+          },
+          "accent_color": {
+            ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+          },
+          "train_color": {
+            ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F]{6}$/)"
+          },
+          "speed_mul": {
+            ".validate": "newData.isNumber() && newData.val() >= 0.1 && newData.val() <= 5"
+          },
+          "is_free": {
+            ".validate": "newData.isBoolean()"
+          },
+          "published": {
+            ".validate": "newData.val() == true"
+          },
+          "created_at": {
+            ".validate": "newData.isString() && newData.val().length <= 100"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "startAt": {
+          ".write": "auth != null && auth.token.email_verified == true && auth.uid == data.parent().child('host').val() && !data.exists() && data.parent().child('guest').exists() && data.parent().child('players').child(auth.uid).child('ready').val() == true && data.parent().child('players').child(data.parent().child('guest').val()).child('ready').val() == true && data.parent().child('players').child(auth.uid).child('connected').val() == true && data.parent().child('players').child(data.parent().child('guest').val()).child('connected').val() == true",
+          ".validate": "newData.isNumber() && newData.val() >= now + 2000 && newData.val() <= now + 6000"
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && auth.token.email_verified == true && auth.uid == $uid && (root.child('duels').child($code).child('host').val() == auth.uid || root.child('duels').child($code).child('guest').val() == auth.uid) && newData.exists()",
+            ".validate": "newData.hasChildren(['name','skin','ready','connected']) && ($uid == newData.parent().parent().child('host').val() || $uid == newData.parent().parent().child('guest').val())",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24 && (!data.exists() || newData.val() == data.val())"
+            },
+            "skin": {
+              ".validate": "newData.isString() && newData.val().length <= 40 && (!data.exists() || newData.val() == data.val())"
+            },
+            "ready": {
+              ".validate": "newData.isBoolean() && (!data.exists() || !data.parent().parent().parent().child('startAt').exists() || newData.val() == data.val())"
+            },
+            "connected": {
+              ".validate": "newData.isBoolean()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "states": {
+          "$uid": {
+            ".write": "auth != null && auth.token.email_verified == true && auth.uid == $uid && root.child('duels').child($code).child('players').hasChild($uid) && root.child('duels').child($code).child('startAt').val() <= now && root.child('duels').child($code).child('startAt').exists() && newData.exists() && data.child('finished').val() != true",
+            ".validate": "newData.hasChildren(['lane','y','distance','score','mode','finished'])",
+            "lane": {
+              ".validate": "newData.isNumber() && (newData.val() == 0 || newData.val() == 1 || newData.val() == 2)"
+            },
+            "y": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 8"
+            },
+            "distance": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+            },
+            "score": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now - root.child('duels').child($code).child('startAt').val() + 10000 && (!data.exists() || newData.val() >= data.val())"
+            },
+            "mode": {
+              ".validate": "newData.val() == 'run' || newData.val() == 'air' || newData.val() == 'slide' || newData.val() == 'dead'"
+            },
+            "finished": {
+              ".validate": "newData.isBoolean() && (newData.val() == (newData.parent().child('mode').val() == 'dead'))"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        },
+        "settlements": {
+          "$uid": {
+            ".write": "auth != null && auth.token.email_verified == true && auth.uid == $uid && root.child('duels').child($code).child('players').hasChild($uid) && root.child('duels').child($code).child('states').child($uid).child('finished').val() == true && !data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['runId'])",
+            "runId": {
+              ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/)"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "result": {
+          ".write": false
+        }
+      }
+    }
+  }
+}

@@ -24,6 +24,12 @@ import { useGameAudio } from "./audio";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, rewardFor } from "./sim/reward";
+import { SocialPanel } from "./online/SocialPanel";
+import { useDuel } from "./online/useDuel";
+import { duelResult } from "./online/rules";
+import type { DuelRoom } from "./online/types";
+import type { MapRow } from "@/lib/types";
+import { skinRow } from "./catalog";
 import {
   applyAction,
   createSim,
@@ -66,12 +72,13 @@ export function Game() {
   const signOut = useSignOut();
   const maps = useQuery(mapsQuery).data ?? [];
   const announcements = useQuery(announcementsQuery).data ?? [];
+  const [duelMap, setDuelMap] = useState<MapRow | null>(null);
 
     const unlockedMaps = maps.filter((m) => m.is_free || me?.ownedMaps.includes(m.id));
   const available = unlockedMaps.some((m) => m.id === DEFAULT_MAP.id)
     ? unlockedMaps
     : [DEFAULT_MAP, ...unlockedMaps];
-  const map =
+  const map = duelMap ??
     available.find((m) => m.id === me?.profile.equipped_map) ??
     available.find((m) => m.is_free) ??
     available[0] ??
@@ -91,6 +98,7 @@ export function Game() {
   const timeEl = useRef<HTMLSpanElement>(null);
   const multEl = useRef<HTMLSpanElement>(null);
   const rewardEl = useRef<HTMLSpanElement>(null);
+  const duelTimeEl = useRef<HTMLSpanElement>(null);
 
   const setPhase = useCallback((p: Phase) => {
     if (p === "running") unlock();
@@ -98,23 +106,44 @@ export function Game() {
     setPhaseState(p);
   }, [unlock]);
 
+  const beginDuel = useCallback((room: DuelRoom) => {
+    setDuelMap(room.map);
+    sim.current = createSim(room.seed, room.map.speed_mul);
+    actions.current.length = 0;
+    setResult(null);
+    setPhase("running");
+    runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
+  }, [user, setPhase]);
+  const duel = useDuel(user?.id, beginDuel);
+  useEffect(() => {
+    if (duel.room?.result?.status === "paid") void queryClient.invalidateQueries({ queryKey: ["me"] });
+  }, [duel.room?.result?.status, queryClient]);
+  useEffect(() => {
+    if (!user && duel.code) { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); }
+  }, [user, duel.code, duel.leave, setPhase]);
+  const exitDuel = () => { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); };
+
   const start = useCallback(() => {
+    if (duel.code) return;
     sim.current = createSim(Date.now(), Number(map.speed_mul) || 1);
     actions.current.length = 0;
     setResult(null);
     setPhase("running");
     runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
-  }, [map.speed_mul, user, setPhase]);
+  }, [map.speed_mul, user, setPhase, duel.code]);
 
   const onFrame = useCallback((s: SimState) => {
+    duel.publish(s);
     const ms = s.time * 1000;
+    if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
     if (timeEl.current) timeEl.current.textContent = formatTime(ms);
     if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
     if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
-  }, []);
+  }, [duel.publish]);
 
   const onDeath = useCallback(
     (s: SimState) => {
+      duel.publish(s, true);
       const ms = Math.floor(s.time * 1000);
       const base: Result = {
         ms,
@@ -141,11 +170,12 @@ export function Game() {
           newRecord: data.new_record,
           saved: "saved",
         });
+        if (duel.code) void duel.settle(id).catch(() => toast.error("Não foi possível enviar a corrida para validar o bônus."));
         void queryClient.invalidateQueries({ queryKey: ["me"] });
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase, hit],
+    [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
@@ -169,6 +199,7 @@ export function Game() {
       const target = e.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       if (e.code === "KeyP" || e.code === "Escape") {
+        if (duel.code) return;
         if (phaseRef.current === "running") setPhase("paused");
         else if (phaseRef.current === "paused") setPhase("running");
         return;
@@ -189,7 +220,10 @@ export function Game() {
       }
     };
     const hidden = () => {
-      if (document.hidden && phaseRef.current === "running") setPhase("paused");
+      if (document.hidden && phaseRef.current === "running") {
+        if (duel.code) { sim.current.dead = true; sim.current.cause = "obstacle"; onDeath(sim.current); }
+        else setPhase("paused");
+      }
     };
     window.addEventListener("keydown", down);
     document.addEventListener("visibilitychange", hidden);
@@ -197,7 +231,7 @@ export function Game() {
       window.removeEventListener("keydown", down);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start]);
+  }, [setPhase, start, duel.code, onDeath]);
 
   // swipe
   const swipe = useRef<{ x: number; y: number; id: number; fired: boolean } | null>(null);
@@ -253,6 +287,7 @@ export function Game() {
         trail={me?.profile.equipped_trail ?? null}
         rank={me?.rank ?? null}
         map={map}
+        {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin } } : {})}
       />
 
       {settings.showFps && (
@@ -298,6 +333,7 @@ export function Game() {
               size="icon"
               className="pointer-events-auto size-12 rounded-xl"
               aria-label="Pausar"
+              disabled={!!duel.code}
               onClick={() => setPhase(phase === "running" ? "paused" : "running")}
             >
               {phase === "running" ? <Pause className="size-5!" /> : <Play className="size-5!" />}
@@ -382,6 +418,7 @@ export function Game() {
               <Button variant="hero" size="xl" className="mt-4 w-full" onClick={start}>
                 <Play /> Jogar
               </Button>
+              <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />
 
               <nav className="mt-3 grid grid-cols-3 gap-2">
                 <Button asChild variant="secondary" className="h-12">
@@ -434,6 +471,20 @@ export function Game() {
       )}
 
       {/* PAUSE */}
+      {duel.code && phase === "menu" && <div className="absolute inset-0 z-20 grid place-items-center bg-background/65 p-4 touch-pan-y">
+        <section className="clear-panel w-full max-w-sm space-y-4 p-6 text-center" aria-label="Lobby do duelo">
+          <h2 className="text-2xl font-bold">Sala {duel.code}</h2>
+          <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(duel.code!).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código da sala</Button>
+          <p className="text-sm text-muted-foreground">{duel.room?.map.name ?? "Conectando à sala..."}</p>
+          {duel.error && <p role="alert" className="text-sm text-destructive">{duel.error}</p>}
+          {Object.entries(duel.room?.players ?? {}).map(([id, p]) => <div key={id} className="rounded-xl border border-border p-3"><p className="font-semibold">{p.name}{id === user?.id ? " (você)" : ""}</p><p className="text-xs text-muted-foreground">{skinRow(p.skin)?.name ?? "VOLT"} · {!p.connected ? "Desconectado" : p.ready ? "Pronto" : "Aguardando"}</p></div>)}
+          {!duel.opponent && <p className="text-sm text-muted-foreground">Compartilhe o código e aguarde seu amigo.</p>}
+          {duel.count !== null ? <p role="status" className="font-display text-5xl font-bold text-azure">{duel.count === 0 ? "JÁ!" : Math.min(3, duel.count)}</p> : <Button className="w-full" variant="hero" disabled={!duel.room || !!duel.room.players[user?.id ?? ""]?.ready || !duel.room.players[user?.id ?? ""]?.connected} onClick={() => void duel.ready().catch(() => toast.error("Não foi possível marcar pronto."))}>Pronto</Button>}
+          <p className="text-xs text-muted-foreground">No duelo não há pausa. Sair da aba encerra sua corrida.</p>
+          <Button variant="ghost" className="w-full" onClick={exitDuel}>Sair da sala</Button>
+        </section>
+      </div>}
+      {duel.code && phase === "running" && <div className="clear-panel pointer-events-none absolute inset-x-4 top-32 mx-auto max-w-sm p-3 text-center text-sm" aria-live="off">Você: <span ref={duelTimeEl}>00:00.0</span> × {duel.opponent?.name ?? "Amigo"}: {formatTime(duel.opponentState?.score ?? 0)}{duel.opponent && !duel.opponent.connected && <p className="text-gold">Amigo desconectado</p>}{duel.error && <p className="text-destructive">{duel.error}</p>}</div>}
       {phase === "paused" && (
         <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
           <div className="rise-in clear-panel w-full max-w-xs p-6 text-center">
@@ -462,6 +513,12 @@ export function Game() {
               Fim da corrida
             </p>
             <h2 className="mt-1 text-2xl font-bold">{CAUSE_TEXT[result.cause]}</h2>
+            {duel.code && <div className="mt-3 rounded-xl border border-border p-3">
+              <h3 className="text-xl font-bold text-azure">{duel.opponent && !duel.opponent.connected ? "Duelo interrompido" : ({ waiting: "Aguardando seu amigo terminar...", win: "Vitória!", loss: "Derrota", draw: "Empate!" }[duelResult(result.ms, duel.opponentState?.score ?? 0, !!duel.opponentState?.finished)])}</h3>
+              <p className="mt-2 text-sm">Você {formatTime(result.ms)} × {formatTime(duel.opponentState?.score ?? 0)}</p>
+              <p className="mt-2 text-xs text-muted-foreground">{duel.room?.result?.status === "paid" ? duel.room.result.winner === user?.id ? "Bônus de vitória: +1.000 moedas creditadas!" : "Seu amigo recebeu o bônus de vitória." : duel.room?.result?.status === "draw" ? "Empate: sem bônus extra." : "Bônus de 1.000 moedas: aguardando validação do serviço Firebase. Se ele não estiver ativado, o bônus não será pago."}</p>
+              <Button variant="secondary" className="mt-3" onClick={exitDuel}>Voltar ao menu</Button>
+            </div>}
             {result.newRecord && (
               <p className="mx-auto mt-3 w-fit rounded-full bg-gold-gradient px-3 py-1 text-xs font-bold uppercase tracking-wider text-gold-foreground">
                 Novo recorde pessoal!
@@ -516,7 +573,7 @@ export function Game() {
                 `Recompensa salva. Você tem ${result.coins ?? 0} moedas.`}
               {result.saved === "failed" && "Não foi possível salvar esta corrida."}
             </p>
-            <div className="mt-4 grid gap-2">
+            <div className="mt-4 grid gap-2" hidden={!!duel.code}>
               <Button variant="hero" size="lg" onClick={start}>
                 <RotateCcw /> Jogar de novo
               </Button>

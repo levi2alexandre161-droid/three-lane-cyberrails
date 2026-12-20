@@ -10,3 +10,8 @@
 - [ ] Trilha preta e branca de futebol na loja.
 
 - [x] Renovação visual mobile: cenário vivo, menus nítidos e partículas reutilizadas; regras e arquivos de segurança preservados.
+
+- [ ] Amigos Firestore e duelos RTDB: interface, códigos, pedidos, convites, lobby e fantasma.
+- [ ] Publicar apenas regras das novas coleções e regras RTDB no Firebase do dono; aguarda acesso ao projeto Firebase.
+- [ ] Prêmio extra de 1000 moedas por vitória: aguarda serviço Firebase confiável para validar resultados e conceder prêmio sem mudar regras existentes.
+- [ ] Verificar duas contas Firebase em duelo real após publicação das novas regras.

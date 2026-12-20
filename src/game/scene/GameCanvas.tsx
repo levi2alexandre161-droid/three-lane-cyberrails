@@ -11,6 +11,8 @@ import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
 import { RunnerEffects } from "./RunnerEffects";
 import { createEffectPool, emitSparks } from "./effectPool";
+import { GhostRunner } from "./GhostRunner";
+import type { GhostState } from "../online/types";
 
 export type Phase = "menu" | "running" | "paused" | "over";
 
@@ -184,7 +186,7 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow },
+    Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
 ) {
   const quality = props.settings.quality;
   const wrap = useRef<HTMLDivElement>(null);
@@ -202,6 +204,7 @@ export default function GameCanvas(
         <World quality={quality} sim={props.sim} map={props.map} />
         <Entities sim={props.sim} map={props.map} />
         <Stepper {...props} />
+        {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} />}
       </Canvas>
     </div>
   );
