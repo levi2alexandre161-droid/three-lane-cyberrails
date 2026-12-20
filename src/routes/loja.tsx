@@ -77,7 +77,9 @@ function Shop() {
     if (!user) return;
     setBusy(true);
     const fn = kind === "buy" ? buySkin : equipSkin;
-    const { error } = await attempt(() => fn(user.id, selectedId));
+    const { error } = await attempt(async () => {
+      await fn(user.id, selectedId);
+    });
     setBusy(false);
     if (error) {
       toast.error(error.message);

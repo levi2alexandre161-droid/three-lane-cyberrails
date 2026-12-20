@@ -8,6 +8,13 @@
       "when": 1797691054264,
       "tag": "0000_restrict_profiles_read",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797781557015,
+      "tag": "0001_restrict_player_badges_read",
+      "breakpoints": true
     }
   ]
 }
