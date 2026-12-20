@@ -183,17 +183,25 @@ describe("impacts and recovery", () => {
     expect(s.dead).toBe(false);
   });
 
-  it("allows a jump over a full row and landing before the next jump", () => {
-    const s = course();
-    for (const lane of [0, 1, 2]) {
-      obstacle(s, "coin", lane, -5);
-      obstacle(s, "coin", lane, -21);
-    }
-    for (let row = 0; row < 2; row++) {
-      applyAction(s, "jump");
-      for (let i = 0; i < 68; i++) step(s, 1 / 60);
+  it.each([0.7, 1, 1.6])("can land and jump again between two full coin blocks at %sx", (mul) => {
+    // This seed rolls three coin lines twice in a row.
+    const s = createSim(2672, mul);
+    s.nextSpawnAt = 0;
+    s.time = 115;
+    while (s.nextId < 19 && s.time < 117) step(s, 1 / 60);
+    expect(s.entities).toHaveLength(18);
+    expect(s.entities.every((e) => e.kind === "coin")).toBe(true);
+    const first = s.entities[0]!;
+    const second = s.entities[9]!;
+    expect(first.z - second.z).toBeGreaterThanOrEqual(s.speed - 0.001);
+    s.nextSpawnAt = Infinity;
+    for (const block of [first, second]) {
+      while (!s.dead && block.z < -0.25 * s.speed) step(s, 1 / 60);
       expect(s.y).toBe(0);
+      applyAction(s, "jump");
+      for (let i = 0; i < 45; i++) step(s, 1 / 60);
       expect(s.dead).toBe(false);
+      expect(s.y).toBe(0);
     }
   });
 
@@ -235,12 +243,12 @@ describe("impacts and recovery", () => {
 
 describe("challenge spacing", () => {
   it.each([0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6])(
-    "keeps a clear second between groups at %sx",
+    "keeps a clear second between obstacle groups at %sx",
     (mul) => {
       const s = createSim(7, mul);
       let lastExit = -Infinity;
       let rows = 0;
-      let across = 0;
+      let coinLines = 0;
       const groupById = new Map<number, number>();
       let lastGroup = 0;
       for (let i = 0; i < 150 * 30; i++) {
@@ -252,14 +260,17 @@ describe("challenge spacing", () => {
           rows++;
           const row = s.entities.filter((e) => e.id >= firstId);
           for (const e of row) groupById.set(e.id, rows);
-          if (new Set(row.map((e) => e.lane)).size === 3) {
-            expect(row).toHaveLength(3);
-            expect(row.every((e) => e.kind === "coin" && e.z === row[0]?.z)).toBe(true);
-            across++;
+          for (const lane of [0, 1, 2]) {
+            const coins = row.filter((e) => e.kind === "coin" && e.lane === lane);
+            if (!coins.length) continue;
+            expect(coins).toHaveLength(3);
+            expect(coins[0]!.z - coins[1]!.z).toBeCloseTo(1.6);
+            expect(coins[1]!.z - coins[2]!.z).toBeCloseTo(1.6);
+            coinLines++;
           }
         }
         for (const e of s.entities) {
-          if (Math.abs(e.z) > e.len / 2 + 0.3) continue;
+          if (e.kind === "coin" || Math.abs(e.z) > e.len / 2 + 0.3) continue;
           const group = groupById.get(e.id)!;
           if (group !== lastGroup) expect(s.time - lastExit).toBeGreaterThanOrEqual(1);
           lastGroup = group;
@@ -267,7 +278,7 @@ describe("challenge spacing", () => {
         }
       }
       expect(rows).toBeGreaterThan(30);
-      expect(across).toBeGreaterThan(0);
+      expect(coinLines).toBeGreaterThan(50);
     },
   );
 });

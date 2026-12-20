@@ -17,7 +17,7 @@ export const PLAYER_HALF_W = 0.35;
 export const PLAYER_HALF_D = 0.3;
 export const SPAWN_Z = -110;
 export const DESPAWN_Z = 30;
-export const TRAIN_MARGIN = 1; // minimum clear seconds between challenges
+export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
 export const TRAIN_H = 3.1;
 export const BARRIER_H = 0.95;
@@ -42,6 +42,7 @@ export interface Entity {
   vz: number; // own world velocity (+ = toward the player, - = running away)
   variant: number;
   contacted?: boolean;
+  coinLine?: number | undefined;
 }
 
 export interface SimState {
@@ -57,7 +58,7 @@ export interface SimState {
   entities: Entity[];
   nextId: number;
   nextSpawnAt: number; // distance at which the next row spawns
-  rowsSinceTrio: number;
+  lastFullCoinsAt: number;
   dizzyUntil: number;
   boostUntil: number;
   // Predicted occupancy at the player, including moving trains.
@@ -81,7 +82,7 @@ export function createSim(seed = 1, speedMul = 1): SimState {
     entities: [],
     nextId: 1,
     nextSpawnAt: 30,
-    rowsSinceTrio: 0,
+    lastFullCoinsAt: -Infinity,
     dizzyUntil: 0,
     boostUntil: 0,
     windows: [],
@@ -119,8 +120,25 @@ export function applyAction(s: SimState, a: Action): void {
   }
 }
 
-function add(s: SimState, kind: EntityKind, lane: number, z: number, len: number, vz = 0): void {
-  s.entities.push({ id: s.nextId++, kind, lane, z, len, vz, variant: Math.floor(rand(s) * 3) });
+function add(
+  s: SimState,
+  kind: EntityKind,
+  lane: number,
+  z: number,
+  len: number,
+  vz = 0,
+  coinLine?: number,
+): void {
+  s.entities.push({
+    id: s.nextId++,
+    kind,
+    lane,
+    z,
+    len,
+    vz,
+    coinLine,
+    variant: Math.floor(rand(s) * 3),
+  });
 }
 
 // Solve distance = v*t + a*t²/2, then coast at the map's speed cap.
@@ -143,30 +161,46 @@ function availableWindow(s: SimState, front: number, back: number, vz = 0) {
   return { a, b };
 }
 
-function spawnSoftRow(s: SimState): boolean {
-  const across = s.rowsSinceTrio >= 5 || rand(s) < 0.18;
-  // Reserve the full length of a possible three-coin line.
-  const window = availableWindow(
-    s,
-    -SPAWN_Z - COIN_R,
-    -SPAWN_Z + (across ? 0 : 2 * COIN_SPACING) + COIN_R,
-  );
-  if (!window) return false;
-  // Only the single jumpable coin row can occupy all three lanes.
-  const openLane = Math.floor(rand(s) * 3);
-  for (let lane = 0; lane < 3; lane++) {
-    if (across) {
-      add(s, "coin", lane, SPAWN_Z, COIN_R * 2);
-    } else if (lane !== openLane) {
-      const r = rand(s);
-      if (r < 0.48) {
-        for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * COIN_SPACING, COIN_R * 2);
-      } else add(s, r < 0.77 ? "barrier" : "bar", lane, SPAWN_Z, 0.4);
-    }
+function spawnSoftRow(s: SimState): void {
+  // Each track rolls independently, as in the original generator.
+  const rolls = LANES.map(() => rand(s));
+  const coinLanes = rolls.filter((r) => r < 0.3).length;
+  let offset = 0;
+  if (coinLanes && Number.isFinite(s.lastFullCoinsAt)) {
+    // Give the player a full jump cycle plus time to land and jump again.
+    const eta = arrival(s, -SPAWN_Z, 0);
+    const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 1)) * s.speedMul;
+    const gap = s.distance - s.lastFullCoinsAt;
+    offset = Math.max(speed * 0.15, speed - gap);
+    s.nextSpawnAt += offset;
   }
-  s.rowsSinceTrio = across ? 0 : s.rowsSinceTrio + 1;
-  s.windows.push({ ...window, lanes: [] });
-  return true;
+  const z = SPAWN_Z - offset;
+
+  // Obstacles keep their safety margin. Ordinary coin lines follow the original cadence.
+  const window = availableWindow(s, -z - 0.2, -z + 0.2);
+  let hasBarrier = false;
+  rolls.forEach((r, lane) => {
+    if (r < 0.3) {
+      const coinLine = s.nextId;
+      for (let i = 0; i < 3; i++) {
+        add(s, "coin", lane, z - i * COIN_SPACING, COIN_R * 2, 0, coinLine);
+      }
+    } else if (window && r < 0.62) {
+      add(s, r < 0.48 ? "barrier" : "bar", lane, z, 0.4);
+      hasBarrier = true;
+    }
+  });
+  if (coinLanes || hasBarrier) {
+    s.lastFullCoinsAt = coinLanes === LANES.length ? s.distance + offset : -Infinity;
+  }
+  if (window && hasBarrier) s.windows.push({ ...window, lanes: [] });
+  if (coinLanes === LANES.length) {
+    s.windows.push({
+      a: arrival(s, -z - COIN_R - PLAYER_HALF_D, 0),
+      b: arrival(s, -z + 2 * COIN_SPACING + COIN_R + PLAYER_HALF_D, 0),
+      lanes: [],
+    });
+  }
 }
 
 function spawnTrains(s: SimState): boolean {
@@ -272,20 +306,25 @@ function advance(s: SimState, dt: number): void {
   for (const e of s.entities) e.z += (s.speed + e.vz) * dt;
   s.entities = s.entities.filter((e) => e.z - e.len / 2 < DESPAWN_Z);
   s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
-  // a train sweeps away whatever lies on its track
+  // Sweep whole coin lines so a passing train cannot leave isolated coins behind.
   const trains = s.entities.filter((e) => e.kind === "train");
   if (trains.length > 0) {
-    s.entities = s.entities.filter(
-      (e) =>
-        e.kind === "train" ||
-        !trains.some((t) => t.lane === e.lane && Math.abs(t.z - e.z) < t.len / 2 + e.len / 2 + 0.5),
-    );
+    const swept = new Set<number>();
+    for (const e of s.entities) {
+      if (e.kind === "train") continue;
+      if (
+        trains.some((t) => t.lane === e.lane && Math.abs(t.z - e.z) < (t.len + e.len) / 2 + 0.5)
+      ) {
+        swept.add(e.coinLine ?? e.id);
+      }
+    }
+    if (swept.size) s.entities = s.entities.filter((e) => !swept.has(e.coinLine ?? e.id));
   }
 
   if (s.distance >= s.nextSpawnAt) {
-    const spawned = (rand(s) < 0.55 && spawnTrains(s)) || spawnSoftRow(s);
-    // Retry rejected patterns soon enough to fill gaps between train groups.
-    s.nextSpawnAt = s.distance + (spawned ? Math.max(20 - s.time * 0.08, s.speed) : s.speed * 0.15);
+    s.nextSpawnAt += Math.max(11, 20 - s.time * 0.08);
+    if (rand(s) < 0.55 && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
+    else spawnSoftRow(s);
   }
 
   for (const e of s.entities) {
