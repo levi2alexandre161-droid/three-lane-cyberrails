@@ -48,5 +48,3 @@ export const settleCyberDuel = onValueWritten({
   // Retries re-publish the receipt without paying twice after a partial RTDB failure.
   if (result) await roomRef.child('result').set(result);
 });
-
-export { claimDailyMission } from './missions.js';

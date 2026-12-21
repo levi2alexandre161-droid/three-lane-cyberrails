@@ -14,7 +14,7 @@ import {
   LogIn,
   LogOut,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CoinIcon, PlayerName } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
@@ -23,8 +23,6 @@ import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
-import { dailyTracker } from "./daily";
-import { Missions } from "./Missions";
 import { useGameAudio } from "./audio";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -74,7 +72,6 @@ const KEYS: Record<string, Action> = {
 export function Game() {
   const { user, me } = useMe();
   const queryClient = useQueryClient();
-  const daily = useMemo(() => dailyTracker(user?.id), [user?.id]);
   const signOut = useSignOut();
   const maps = useQuery(mapsQuery).data ?? [];
   const announcements = useQuery(announcementsQuery).data ?? [];
@@ -128,11 +125,6 @@ export function Game() {
   }, [user, setPhase]);
   const duel = useDuel(user?.id, beginDuel);
   useEffect(() => {
-    if (duel.code && duel.room?.result?.status) {
-      daily.save({ ...daily.read(), duel: 1, room: duel.code });
-    }
-  }, [daily, duel.code, duel.room?.result?.status]);
-  useEffect(() => {
     if (duel.room?.result?.status === "paid") void queryClient.invalidateQueries({ queryKey: ["me"] });
   }, [duel.room?.result?.status, queryClient]);
   useEffect(() => {
@@ -150,7 +142,6 @@ export function Game() {
   }, [map.speed_mul, user, setPhase, duel.code]);
 
   const onFrame = useCallback((s: SimState) => {
-    daily.frame(s);
     soundFrame(s);
     duel.publish(s);
     const ms = s.time * 1000;
@@ -158,7 +149,7 @@ export function Game() {
     if (timeEl.current) timeEl.current.textContent = formatTime(ms);
     if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
     if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
-  }, [duel.publish, soundFrame, daily]);
+  }, [duel.publish, soundFrame]);
 
   const onDeath = useCallback(
     (s: SimState) => {
@@ -174,20 +165,13 @@ export function Game() {
       setResult(base);
       setPhase(duel.code || base.cause === "coin" ? "over" : "sinking");
       hit(base.cause);
-      daily.frame(s, true);
-      const day = daily.read().day;
-      const elapsedToday = Date.now() - Date.parse(day + "T00:00:00-03:00");
-      if (!user) {
-        daily.finish(day, base.reward);
-        return;
-      }
+      if (!user) return;
       void runId.current.then(async (id) => {
         if (!id) return setResult({ ...base, saved: "failed" });
         const { data, error } = await attempt(() => finishRun(user.id, id, ms));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
-        daily.finish(day, data.reward, id, Math.min(ms, elapsedToday));
         setResult({
           ...base,
           ms: data.duration_ms,
@@ -201,7 +185,7 @@ export function Game() {
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, daily, setPhase, hit, duel.publish, duel.code, duel.settle],
+    [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
@@ -465,9 +449,8 @@ export function Game() {
                   </Link>
                 </Button>
               </nav>
-              <div className="mt-2">{settingsButton}</div>
               <div className="mt-2 flex gap-2">
-                <Missions daily={daily} uid={user?.id} />
+                {settingsButton}
                 <Button
                   variant="secondary"
                   className="size-11 shrink-0"
