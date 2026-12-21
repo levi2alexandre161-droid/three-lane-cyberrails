@@ -9,12 +9,13 @@ import { Character, type Motion } from "./Character";
 import { Entities } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
+import { ShadowHands } from "./ShadowHands";
 import { RunnerEffects } from "./RunnerEffects";
 import { createEffectPool, emitSparks } from "./effectPool";
 import { GhostRunner } from "./GhostRunner";
 import type { GhostState } from "../online/types";
 
-export type Phase = "menu" | "running" | "paused" | "over";
+export type Phase = "menu" | "running" | "paused" | "sinking" | "over";
 
 interface Shared {
   sim: { current: SimState };
@@ -22,6 +23,7 @@ interface Shared {
   actions: { current: Action[] };
   onFrame: (s: SimState) => void;
   onDeath: (s: SimState) => void;
+  onSunk: (() => void) | undefined;
 }
 
 const LOOK = new Vector3();
@@ -43,6 +45,7 @@ function Stepper({
   actions,
   onFrame,
   onDeath,
+  onSunk,
   skinId,
   trail,
   rank,
@@ -54,6 +57,7 @@ function Stepper({
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
   const menuTime = useRef(0);
+  const deathTime = useRef(0);
   const effects = useMemo(createEffectPool, []);
   const { camera, size } = useThree();
 
@@ -64,7 +68,7 @@ function Stepper({
     }
   }, [camera, size.width, size.height]);
 
-  useFrame((_, deltaRaw) => {
+  useFrame(({ clock }, deltaRaw) => {
     const dt = Math.min(deltaRaw, 0.05);
     const s = sim.current;
     if (phase.current === "running") {
@@ -80,7 +84,10 @@ function Stepper({
         if (coin) emitSparks(effects, LANES[coin.lane] ?? s.x, COIN_Y, coin.z, true);
       }
       onFrame(s);
-      if (s.dead) onDeath(s);
+      if (s.dead) {
+        deathTime.current = clock.elapsedTime;
+        onDeath(s);
+      }
     } else {
       actions.current.length = 0;
       if (phase.current === "menu") s.distance += 9 * dt; // idle scenery scroll behind the menu
@@ -99,7 +106,11 @@ function Stepper({
               : phase.current === "paused"
                 ? "idle"
                 : "run";
-    if (player.current) player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
+    if (phase.current === "sinking") m.mode = "idle";
+    if (player.current && phase.current !== "sinking") {
+      if (phase.current !== "over") player.current.visible = true;
+      player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
+    }
 
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
@@ -146,6 +157,9 @@ function Stepper({
           <meshBasicMaterial color="#000" transparent opacity={0.45} />
         </mesh>
       </group>
+      {onSunk && (
+        <ShadowHands player={player} sim={sim} start={deathTime.current} onComplete={onSunk} />
+      )}
       {trail && <MoneyTrail player={player} motion={motion} kind={trail} />}
       <RunnerEffects pool={effects} sim={sim} phase={phase} />
     </>

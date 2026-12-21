@@ -154,7 +154,7 @@ export function Game() {
         newRecord: false,
       };
       setResult(base);
-      setPhase("over");
+      setPhase(duel.code || base.cause === "coin" ? "over" : "sinking");
       hit(base.cause);
       if (!user) return;
       void runId.current.then(async (id) => {
@@ -213,6 +213,7 @@ export function Game() {
       } else if (
         (e.code === "Space" || e.code === "Enter") &&
         phaseRef.current !== "paused" &&
+        phaseRef.current !== "sinking" &&
         target?.tagName !== "BUTTON" &&
         target?.tagName !== "A"
       ) {
@@ -284,6 +285,7 @@ export function Game() {
         actions={actions}
         onFrame={onFrame}
         onDeath={onDeath}
+        onSunk={phase === "sinking" ? () => setPhase("over") : undefined}
         skinId={skinId}
         trail={me?.profile.equipped_trail ?? null}
         rank={me?.rank ?? null}
