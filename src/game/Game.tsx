@@ -24,6 +24,7 @@ import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
+import { FullscreenButton, setFullscreen } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -382,8 +383,9 @@ export function Game() {
       {phase === "menu" && (
         <div className="absolute inset-0 touch-pan-y overflow-y-auto menu-shade motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
           <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-3 px-4 py-5">
-            <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <header className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 max-[380px]:[&>span>span]:text-base">
               <Logo />
+              <FullscreenButton />
               {user ? (
                 <Button variant="ghost" size="sm" onClick={() => void signOut()}>
                   <LogOut /> Sair
@@ -399,7 +401,7 @@ export function Game() {
 
             <div className="min-h-[28svh] flex-1" aria-hidden="true" />
 
-            <section className="rise-in clear-panel p-5">
+            <section className="rise-in clear-panel p-5 max-[360px]:[&>.grid-cols-2]:grid-cols-1">
               <h1 className="text-3xl font-bold leading-tight">
                 Corra. Desvie. <span className="text-brand">Não pegue moedas.</span>
               </h1>
@@ -451,7 +453,8 @@ export function Game() {
                 </label>
               )}
 
-              <Button variant="hero" size="xl" className="mt-4 w-full transition-transform active:scale-95" onClick={start}>
+              <Button variant="hero" size="xl" className="mt-4 w-full transition-transform active:scale-95"
+                onClick={() => { void setFullscreen(true); start(); }}>
                 <Play /> Jogar
               </Button>
               <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />

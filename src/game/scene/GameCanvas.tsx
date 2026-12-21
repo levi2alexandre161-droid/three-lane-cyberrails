@@ -263,9 +263,9 @@ export default function GameCanvas(
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
-        dpr={quality === "Alta" ? [1, 1.5] : quality === "Média" ? [0.85, 1.25] : 0.7}
+        dpr={[0.7, quality === "Alta" ? 1.6 : quality === "Média" ? 1.35 : 1]}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
+        gl={{ antialias: typeof window !== "undefined" && window.devicePixelRatio < 2, powerPreference: "high-performance" }}
         onCreated={() => {
           requestAnimationFrame(() => wrap.current?.setAttribute("data-scene-ready", "true"));
         }}

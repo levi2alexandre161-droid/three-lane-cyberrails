@@ -1,13 +1,11 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
-  Color,
+  BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
   Object3D,
   type Group,
   type InstancedMesh,
   type Mesh,
-  type MeshBasicMaterial,
-  type PlaneGeometry,
 } from "three";
 import type { MapRow } from "@/lib/data";
 import {
@@ -45,10 +43,35 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   }, []);
   useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
 
-  const trainColors = useMemo(
-    () => [new Color(map.train_color), new Color(map.accent_color), new Color("#d4a017")],
-    [map.train_color, map.accent_color],
-  );
+  // One set of faces per paint, shared by every train of that variant.
+  const parts = useMemo(() => {
+    const faces = [map.train_color, map.accent_color, "#d4a017"].map((color) => {
+      const side = new MeshStandardMaterial({ color, map: tex.side, emissiveMap: tex.sideE,
+        emissive: "#fff", emissiveIntensity: 1.2, metalness: 0.5, roughness: 0.35 });
+      const end = new MeshStandardMaterial({ color, map: tex.front, emissiveMap: tex.frontE,
+        emissive: "#fff", emissiveIntensity: 1.6, metalness: 0.4, roughness: 0.35 });
+      const roof = new MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.4 });
+      return [side, side, roof, roof, end, end];
+    });
+    return {
+      faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
+      sign: new PlaneGeometry(0.9, 0.5),
+      light: new MeshBasicMaterial({ color: "#fff7d6" }),
+      under: new MeshStandardMaterial({ color: "#0d0b1c", roughness: 0.9 }),
+      post: new MeshStandardMaterial({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
+      hazard: new MeshStandardMaterial({ map: tex.hazard, emissiveMap: tex.hazard,
+        emissive: "#fff", emissiveIntensity: 0.5, roughness: 0.5 }),
+      stripe: new MeshStandardMaterial({ map: tex.hazard, roughness: 0.5 }),
+      bar: new MeshStandardMaterial({ color: "#1d2a6b", metalness: 0.4, roughness: 0.5 }),
+      neon: new MeshStandardMaterial({ color: "#60a5fa", emissive: "#60a5fa", emissiveIntensity: 3 }),
+      arrow: new MeshBasicMaterial({ color: "#93c5fd" }),
+    };
+  }, [tex, map.train_color, map.accent_color]);
+  useEffect(() => () => {
+    const { faces, ...shared } = parts;
+    Object.values(shared).forEach((resource) => resource.dispose());
+    new Set(faces.flat()).forEach((material) => material.dispose());
+  }, [parts]);
 
   useFrame((state) => {
     const s = sim.current;
@@ -86,17 +109,14 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         const body = g.children[0] as Mesh | undefined;
         if (body) body.scale.z = e.len;
         const under = g.children[1];
-        if (under) under.scale.z = e.len;
+        if (under) under.scale.z = 0.96 * e.len;
         const lights = g.children[2];
         if (lights) {
           lights.visible = e.vz > 0;
           lights.position.z = e.len / 2 + 0.02;
         }
-        if (body && Array.isArray(body.material)) {
-          const c = trainColors[e.variant % trainColors.length];
-          for (const m of body.material)
-            if (c && "color" in m) (m as { color: Color }).color.copy(c);
-        }
+        const faces = parts.faces[e.variant % parts.faces.length];
+        if (body && faces) body.material = faces;
       } else if (e.kind === "barrier") {
         const g = barriers.current?.children[bi++];
         if (!g) continue;
@@ -154,58 +174,12 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       <group ref={trains}>
         {Array.from({ length: TRAINS }, (_, i) => (
           <group key={i} visible={false}>
-            <mesh position={[0, TRAIN_H / 2 + 0.25, 0]}>
-              <boxGeometry args={[1.95, TRAIN_H - 0.3, 1]} />
-              <meshStandardMaterial
-                attach="material-0"
-                map={tex.side}
-                emissiveMap={tex.sideE}
-                emissive="#fff"
-                emissiveIntensity={1.2}
-                metalness={0.5}
-                roughness={0.35}
-              />
-              <meshStandardMaterial
-                attach="material-1"
-                map={tex.side}
-                emissiveMap={tex.sideE}
-                emissive="#fff"
-                emissiveIntensity={1.2}
-                metalness={0.5}
-                roughness={0.35}
-              />
-              <meshStandardMaterial attach="material-2" metalness={0.6} roughness={0.4} />
-              <meshStandardMaterial attach="material-3" metalness={0.6} roughness={0.4} />
-              <meshStandardMaterial
-                attach="material-4"
-                map={tex.front}
-                emissiveMap={tex.frontE}
-                emissive="#fff"
-                emissiveIntensity={1.6}
-                metalness={0.4}
-                roughness={0.35}
-              />
-              <meshStandardMaterial
-                attach="material-5"
-                map={tex.front}
-                emissiveMap={tex.frontE}
-                emissive="#fff"
-                emissiveIntensity={1.6}
-                metalness={0.4}
-                roughness={0.35}
-              />
-            </mesh>
-            <mesh position={[0, 0.3, 0]}>
-              <boxGeometry args={[1.6, 0.4, 0.96]} />
-              <meshStandardMaterial color="#0d0b1c" roughness={0.9} />
-            </mesh>
+            <mesh position={[0, TRAIN_H / 2 + 0.25, 0]} geometry={parts.box} material={parts.faces[0]!} scale={[1.95, TRAIN_H - 0.3, 1]} />
+            <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.under} scale={[1.6, 0.4, 0.96]} />
             {/* headlight glow, only on trains that are moving */}
             <group>
               {([-0.62, 0.62] as const).map((x) => (
-                <mesh key={x} position={[x, 0.95, 0]}>
-                  <sphereGeometry args={[0.2, 12, 10]} />
-                  <meshBasicMaterial color="#fff7d6" />
-                </mesh>
+                <mesh key={x} position={[x, 0.95, 0]} geometry={parts.lamp} material={parts.light} />
               ))}
             </group>
           </group>
@@ -216,25 +190,10 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         {Array.from({ length: BARRIERS }, (_, i) => (
           <group key={i} visible={false}>
             {([-0.85, 0.85] as const).map((x) => (
-              <mesh key={x} position={[x, BARRIER_H / 2, 0]}>
-                <boxGeometry args={[0.14, BARRIER_H, 0.14]} />
-                <meshStandardMaterial color="#3a3560" metalness={0.5} roughness={0.5} />
-              </mesh>
+              <mesh key={x} position={[x, BARRIER_H / 2, 0]} geometry={parts.box} material={parts.post} scale={[0.14, BARRIER_H, 0.14]} />
             ))}
-            <mesh position={[0, BARRIER_H - 0.2, 0]}>
-              <boxGeometry args={[1.9, 0.4, 0.12]} />
-              <meshStandardMaterial
-                map={tex.hazard}
-                emissiveMap={tex.hazard}
-                emissive="#fff"
-                emissiveIntensity={0.5}
-                roughness={0.5}
-              />
-            </mesh>
-            <mesh position={[0, 0.3, 0]}>
-              <boxGeometry args={[1.9, 0.14, 0.1]} />
-              <meshStandardMaterial map={tex.hazard} roughness={0.5} />
-            </mesh>
+            <mesh position={[0, BARRIER_H - 0.2, 0]} geometry={parts.box} material={parts.hazard} scale={[1.9, 0.4, 0.12]} />
+            <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.stripe} scale={[1.9, 0.14, 0.1]} />
           </group>
         ))}
       </group>
@@ -243,23 +202,11 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         {Array.from({ length: BARS }, (_, i) => (
           <group key={i} visible={false}>
             {([-1, 1] as const).map((x) => (
-              <mesh key={x} position={[x, 1.2, 0]}>
-                <boxGeometry args={[0.14, 2.4, 0.14]} />
-                <meshStandardMaterial color="#3a3560" metalness={0.5} roughness={0.5} />
-              </mesh>
+              <mesh key={x} position={[x, 1.2, 0]} geometry={parts.box} material={parts.post} scale={[0.14, 2.4, 0.14]} />
             ))}
-            <mesh position={[0, BAR_BOTTOM + 0.5, 0]}>
-              <boxGeometry args={[2.14, 1, 0.16]} />
-              <meshStandardMaterial color="#1d2a6b" metalness={0.4} roughness={0.5} />
-            </mesh>
-            <mesh position={[0, BAR_BOTTOM + 0.04, 0]}>
-              <boxGeometry args={[2.14, 0.08, 0.2]} />
-              <meshStandardMaterial color="#60a5fa" emissive="#60a5fa" emissiveIntensity={3} />
-            </mesh>
-            <mesh position={[0, BAR_BOTTOM + 0.55, 0.09]}>
-              <planeGeometry args={[0.9, 0.5]} />
-              <meshBasicMaterial color="#93c5fd" />
-            </mesh>
+            <mesh position={[0, BAR_BOTTOM + 0.5, 0]} geometry={parts.box} material={parts.bar} scale={[2.14, 1, 0.16]} />
+            <mesh position={[0, BAR_BOTTOM + 0.04, 0]} geometry={parts.box} material={parts.neon} scale={[2.14, 0.08, 0.2]} />
+            <mesh position={[0, BAR_BOTTOM + 0.55, 0.09]} geometry={parts.sign} material={parts.arrow} />
           </group>
         ))}
       </group>

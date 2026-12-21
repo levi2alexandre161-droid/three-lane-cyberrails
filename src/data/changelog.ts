@@ -1,20 +1,26 @@
 // Adicione cada atualização no início da lista. A primeira recebe o selo MAIS RECENTE.
 export const changelog = [
   {
-    title: "Rampas neon e corridas nos tetos",
+    title: "Tela cheia, eventos dinâmicos e rampas neon",
     date: "21/12/2026",
     added: [
+      "Ative a Tela Cheia pelo ícone no topo do menu. Ao tocar em Jogar, o jogo também tenta ativá-la automaticamente.",
+      "Eventos Dinâmicos trazem patrulhas de drones, um expresso lateral e efeitos de clima neon durante a corrida.",
       "Siga as setas neon nos trens parados para subir a rampa, correr pelo teto e saltar para outro trem.",
       "Nove formações misturam trens, barreiras e moedas. Cuidado com os arcos de moedas sobre as barreiras!",
-      "O pouso espalha energia neon e o deslize deixa um rastro de faíscas.",
-      "Com o sistema de Amigos, você pode enviar pedidos e convidar alguém para um Duelo Online 1v1 no mesmo mapa.",
+      "Ao aterrissar de um pulo, o impacto espalha energia neon e o deslize deixa um rastro de faíscas.",
+      "Envie pedidos de amizade e veja sua lista de Amigos.",
+      "Convide um amigo para o Duelo Online (1v1) no mesmo mapa.",
     ],
     fixed: [
       "A conta volta a carregar automaticamente ao retornar do login.",
+      "As ondas clássicas voltaram a aparecer junto das nove novas formações.",
+      "Otimizamos o uso da GPU para reduzir quedas de FPS no celular.",
       "O intervalo entre os conjuntos cresce com a velocidade e inclui o espaço das rampas.",
     ],
     changed: [
-      "O menu reúne Novidades, Configurações e o controle de som.",
+      "A tela inicial ganhou um atalho para tela cheia ao lado do acesso à conta.",
+      "Cada nível de qualidade gráfica agora limita a resolução para equilibrar nitidez e desempenho.",
       "O cronômetro muda de cor durante a corrida solo e o painel de pausa mostra seu tempo.",
     ],
   },
