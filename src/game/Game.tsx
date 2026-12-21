@@ -142,14 +142,14 @@ export function Game() {
   }, [map.speed_mul, user, setPhase, duel.code]);
 
   const onFrame = useCallback((s: SimState) => {
-    soundFrame(s);
+    soundFrame(s, !duel.code);
     duel.publish(s);
     const ms = s.time * 1000;
     if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
     if (timeEl.current) timeEl.current.textContent = formatTime(ms);
     if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
     if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
-  }, [duel.publish, soundFrame]);
+  }, [duel.publish, duel.code, soundFrame]);
 
   const onDeath = useCallback(
     (s: SimState) => {
@@ -165,6 +165,7 @@ export function Game() {
       setResult(base);
       setPhase(duel.code || base.cause === "coin" ? "over" : "sinking");
       hit(base.cause);
+      if (!duel.code && base.cause === "coin") shadow();
       if (!user) return;
       void runId.current.then(async (id) => {
         if (!id) return setResult({ ...base, saved: "failed" });
@@ -185,7 +186,7 @@ export function Game() {
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle],
+    [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")

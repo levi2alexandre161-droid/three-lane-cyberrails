@@ -62,6 +62,7 @@ function createAudio() {
     }
   }
   let run: SimState | undefined;
+  let lane = 1;
   let rising = false;
   let sliding = false;
   return {
@@ -79,14 +80,19 @@ function createAudio() {
         timer = undefined;
       }
     },
-    frame(s: SimState) {
+    frame(s: SimState, solo: boolean) {
       const now = context.currentTime;
       if (run !== s) {
         run = s;
+        lane = s.lane;
         rising = sliding = false;
         tone(effects, now, 392, 0.17, 0.15, 0.01);
         tone(effects, now + 0.09, 587, 0.28, 0.14, 0.01);
       }
+      if (solo && s.lane !== lane && !s.dead && effects.gain.value > 0) {
+        tone(effects, now, 375, 0.105, 0.085, 0.008, s.lane > lane ? 590 : 235, "triangle");
+      }
+      lane = s.lane;
       if (s.vy > 0 && !rising) tone(effects, now, 290, 0.19, 0.14, 0.01, 760);
       if (s.slideT > 0 && !sliding)
         tone(effects, now, 230, 0.22, 0.12, 0.015, 62, "triangle");
@@ -157,7 +163,7 @@ export function useGameAudio(running: boolean, settings: Preferences) {
     [],
   );
   const hit = useCallback((cause: DeathCause) => audio.current?.hit(cause), []);
-  const soundFrame = useCallback((s: SimState) => audio.current?.frame(s), []);
+  const soundFrame = useCallback((s: SimState, solo: boolean) => audio.current?.frame(s, solo), []);
   const shadow = useCallback(() => audio.current?.shadow(), []);
   return { unlock, hit, soundFrame, shadow, muted, toggleSound };
 }
