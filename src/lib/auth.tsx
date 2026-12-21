@@ -4,6 +4,7 @@ import { getRedirectResult, onAuthStateChanged, signOut } from "firebase/auth";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ensureAccount } from "./api";
+import { forgetProfile, useOnline } from "./offline";
 import { auth } from "./firebase";
 
 export interface AuthUser {
@@ -22,18 +23,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ user: null, ready: false });
   const router = useRouter();
   const queryClient = useQueryClient();
+  const online = useOnline();
   const last = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
+    if (!online || !navigator.onLine) return;
     void getRedirectResult(auth()).catch((e) => {
       console.error(e);
     });
 
     return onAuthStateChanged(auth(), async (fb) => {
+      if (!navigator.onLine) return;
+      if (!fb) forgetProfile();
       if (fb) {
         try {
           await ensureAccount(fb);
         } catch (e) {
+          if (!navigator.onLine) return;
           console.error(e);
           toast.error("Não foi possível carregar a sua conta. Tente de novo em instantes.");
         }
@@ -46,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void router.invalidate();
       if (id) void queryClient.invalidateQueries();
     });
-  }, [router, queryClient]);
+  }, [router, queryClient, online]);
 
   return <AuthContext.Provider value={state}>{children}</AuthContext.Provider>;
 }
@@ -62,6 +68,7 @@ export function useSignOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
     await signOut(auth());
+    forgetProfile();
     await router.navigate({ to: "/", replace: true });
   };
 }

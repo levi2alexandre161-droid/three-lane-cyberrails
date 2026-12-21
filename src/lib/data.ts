@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 import { SKIN_CATALOG } from "@/game/catalog";
 import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
+import { useOnline } from "./offline";
 import { useAuth } from "./auth";
 import { db } from "./firebase";
 import type { MapRow } from "./types";
@@ -83,7 +84,8 @@ export const meQuery = (userId: string) =>
 
 export function useMe() {
   const { user, ready } = useAuth();
-  const q = useQuery({ ...meQuery(user?.id ?? "none"), enabled: !!user });
+  const online = useOnline();
+  const q = useQuery({ ...meQuery(user?.id ?? "none"), enabled: online && !!user });
   return { user, ready, me: user ? q.data : undefined, loading: !ready || (!!user && q.isLoading) };
 }
 
