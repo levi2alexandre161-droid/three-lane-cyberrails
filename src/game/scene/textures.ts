@@ -49,7 +49,7 @@ export function trackTexture(ground: string): CanvasTexture {
 }
 
 // Train side: tinted body with a row of lit windows. Returns [colour map, emissive map].
-export function trainSideTextures(): [CanvasTexture, CanvasTexture] {
+export function trainSideTextures(natal = false): [CanvasTexture, CanvasTexture] {
   const [c, g] = canvas(512, 128);
   const [e, eg] = canvas(512, 128);
   g.fillStyle = "#e5e7eb";
@@ -72,11 +72,23 @@ export function trainSideTextures(): [CanvasTexture, CanvasTexture] {
     eg.fillStyle = "#3b3470";
     eg.fillRect(x + 88, 26, 24, 36);
   }
+  if (natal) {
+    eg.fillStyle = "#ffbf34";
+    eg.fillRect(0, 84, 512, 6);
+    eg.fillStyle = "#eaf7ff";
+    eg.fillRect(0, 0, 512, 4);
+    for (let i = 0; i < 40; i++) {
+      eg.fillStyle = ["#ff2135", "#ffc933", "#11ed88", "#fffbe4"][i % 4]!;
+      eg.beginPath();
+      eg.arc(6 + i * 12.8, 9 + 7 * Math.abs(Math.sin(i * Math.PI / 10)), 3.7, 0, Math.PI * 2);
+      eg.fill();
+    }
+  }
   return [finish(c), finish(e)];
 }
 
 // Train front: windshield, destination strip and headlights.
-export function trainFrontTextures(): [CanvasTexture, CanvasTexture] {
+export function trainFrontTextures(natal = false): [CanvasTexture, CanvasTexture] {
   const [c, g] = canvas(256, 256);
   const [e, eg] = canvas(256, 256);
   g.fillStyle = "#e5e7eb";
@@ -102,6 +114,14 @@ export function trainFrontTextures(): [CanvasTexture, CanvasTexture] {
     g.beginPath();
     g.arc(x, 176, 22, 0, Math.PI * 2);
     g.fill();
+  }
+  if (natal) {
+    eg.fillStyle = "#eaf7ff";
+    eg.fillRect(0, 0, 256, 9);
+    eg.fillStyle = "#ffbd34";
+    eg.fillRect(0, 208, 256, 5);
+    starPath(eg, 128, 174, 28);
+    eg.fill();
   }
   return [finish(c), finish(e)];
 }
@@ -589,15 +609,15 @@ export function ballTexture(): CanvasTexture {
 }
 
 // One shared strip. The top of the canvas points toward the roof.
-export function rampTexture(): CanvasTexture {
+export function rampTexture(natal = false): CanvasTexture {
   const [c, g] = canvas(128, 512);
-  g.fillStyle = "#101930";
+  g.fillStyle = natal ? "#600e22" : "#101930";
   g.fillRect(0, 0, 128, 512);
-  g.fillStyle = "#233458";
+  g.fillStyle = natal ? "#b12030" : "#233458";
   for (let y = 0; y < 512; y += 16) g.fillRect(8, y, 112, 2);
-  g.shadowColor = "#00deff";
+  g.shadowColor = natal ? "#ff4314" : "#00deff";
   g.shadowBlur = 12;
-  g.fillStyle = "#66faff";
+  g.fillStyle = natal ? "#ffdc48" : "#66faff";
   for (const x of [3, 120]) g.fillRect(x, 0, 5, 512);
   for (let y = 18; y < 512; y += 84) {
     g.beginPath();
@@ -610,4 +630,37 @@ export function rampTexture(): CanvasTexture {
     g.fill();
   }
   return finish(c);
+}
+
+export function holidayTextures() {
+  const [candy, g] = canvas(128, 128);
+  g.fillStyle = "#fffaf4";
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = "#e41132";
+  g.lineWidth = 20;
+  for (let i = -128; i <= 128; i += 64) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 128, 128); g.stroke();
+  }
+  const [gift, box] = canvas(256, 128);
+  box.fillStyle = "#eb103d";
+  box.fillRect(0, 0, 256, 128);
+  box.fillStyle = "#008553";
+  box.fillRect(0, 0, 256, 24);
+  box.fillStyle = "#ffcd38";
+  box.fillRect(0, 56, 256, 16);
+  box.fillRect(114, 0, 28, 128);
+  for (const x of [40, 216]) {
+    starPath(box, x, 95, 14); box.fill();
+  }
+  const [bow, ribbon] = canvas(256, 96);
+  ribbon.strokeStyle = "#ffcb24";
+  ribbon.lineWidth = 18;
+  for (const side of [-1, 1]) {
+    ribbon.beginPath();
+    ribbon.ellipse(128 + side * 52, 49, 55, 25, -side * 0.43, 0, Math.PI * 2);
+    ribbon.stroke();
+  }
+  ribbon.fillStyle = "#fff095";
+  ribbon.fillRect(109, 48, 38, 46);
+  return { candy: finish(candy), gift: finish(gift), bow: finish(bow) };
 }

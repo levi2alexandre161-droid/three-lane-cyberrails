@@ -311,5 +311,19 @@ service cloud.firestore {
       allow update: if involved() && validInvite(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code','createdAt']);
     }
+
+    // Casual offline results never grant official ranks, rewards or profile changes.
+    match /offlineRanking/{uid} {
+      function validOfflineBest(d) {
+        return d.keys().hasOnly(['display_name', 'best_time_ms'])
+          && d.best_time_ms is int && d.best_time_ms > 0
+          && d.display_name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name;
+      }
+      allow read: if true;
+      allow create: if isSelf(uid) && validOfflineBest(request.resource.data);
+      allow update: if isSelf(uid) && validOfflineBest(request.resource.data)
+        && request.resource.data.best_time_ms > resource.data.best_time_ms;
+      allow delete: if false;
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Crown } from "lucide-react";
@@ -6,7 +7,7 @@ import { PlayerName, RankTag } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
-import { leaderboardQuery, useMe } from "@/lib/data";
+import { offlineLeaderboardQuery, leaderboardQuery, useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
@@ -45,12 +46,19 @@ export async function shareRecord(timeInSeconds: number) {
 
 function Ranking() {
   const { user, me } = useMe();
-  const { data, isLoading, error } = useQuery(leaderboardQuery);
+  const [offline, setOffline] = useState(false);
+  const official = useQuery({ ...leaderboardQuery, enabled: !offline });
+  const casual = useQuery({ ...offlineLeaderboardQuery, enabled: offline });
+  const { data, isLoading, error } = offline ? casual : official;
   return (
     <SiteShell
       title="Ranking TOP 10"
-      subtitle="Os dez maiores tempos de sobrevivência. Cada posição tem uma tag, que troca de dono sozinha."
+      subtitle={offline ? "Recordes de partidas sem conexão. Os tempos são informados pelos aparelhos, sem validação oficial. Não valem tags nem moedas." : "Os dez maiores tempos de sobrevivência. Cada posição tem uma tag, que troca de dono sozinha."}
     >
+      <div className="mb-4 grid grid-cols-2 gap-2">
+        <Button aria-pressed={!offline} variant={offline ? "secondary" : "hero"} onClick={() => setOffline(false)}>Top Oficial</Button>
+        <Button aria-pressed={offline} variant={offline ? "hero" : "secondary"} onClick={() => setOffline(true)}>Ranking Offline</Button>
+      </div>
       {isLoading && <p className="text-muted-foreground">Carregando...</p>}
       {error && <p className="text-destructive">Não foi possível carregar o ranking.</p>}
       {data && data.length === 0 && (
@@ -81,7 +89,7 @@ function Ranking() {
                 <PlayerName
                   name={p.display_name}
                   badges={p.badges}
-                  rank={p.position}
+                  rank={offline ? null : p.position}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
                 />
@@ -95,7 +103,7 @@ function Ranking() {
           );
         })}
       </ol>
-      {user && me && (
+      {!offline && user && me && (
         <div
           data-testid="my-rank"
           className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"

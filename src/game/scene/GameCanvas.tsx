@@ -155,9 +155,9 @@ function Stepper({
       menuTime.current += dt;
       const angle = Math.sin(menuTime.current * 0.16) * 0.24;
       const compactPortrait = portrait && size.height / size.width < 2.7;
-      const radius = compactPortrait ? 7.8 : 6.2;
+      const radius = compactPortrait ? 5.4 : 5.9;
       camera.position.set(s.x + Math.sin(angle) * radius, portrait ? 2.9 : 2.6, Math.cos(angle) * radius);
-      LOOK.set(s.x, compactPortrait ? -1.25 : portrait ? -0.15 : 0.1, 0);
+      LOOK.set(s.x, portrait ? 0.72 : 0.85, 0);
       camera.lookAt(LOOK);
       camX.current = s.x * 0.7;
       return;

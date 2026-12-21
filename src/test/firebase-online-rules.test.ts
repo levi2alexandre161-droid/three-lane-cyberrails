@@ -41,6 +41,19 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     await assertFails(getDoc(doc(context('bob').firestore(),'profiles','alice')));
     await assertFails(setDoc(doc(context('bob').firestore(),'friendCodes','CR0001'),{uid:'bob'}));
   });
+  it('isolates casual times from official rewards and rejects impersonation', async () => {
+    await seedSocial();
+    const alice = context('alice').firestore();
+    const target = doc(alice, 'offlineRanking', 'alice');
+    const score = {display_name:'alice', best_time_ms:310000};
+    await assertFails(setDoc(doc(context('bob').firestore(),'offlineRanking','alice'), score));
+    await assertFails(setDoc(target, {...score, coins:100}));
+    await assertFails(setDoc(target, {...score, display_name:'bob'}));
+    await assertSucceeds(setDoc(target, score));
+    await assertFails(updateDoc(target, {best_time_ms:100}));
+    await assertSucceeds(updateDoc(target, {best_time_ms:320000}));
+    await assertFails(updateDoc(doc(alice,'profiles','alice'),{best_time_ms:320000}));
+  });
   it('only the recipient accepts a friendship request', async () => {
     await seedSocial();
     await assertSucceeds(setDoc(doc(context('alice').firestore(),'friendRequests','alice_bob'),{from:'alice',to:'bob',members:['alice','bob'],status:'pending'}));

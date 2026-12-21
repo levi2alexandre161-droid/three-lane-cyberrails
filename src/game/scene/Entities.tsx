@@ -19,7 +19,7 @@ import {
   TRAIN_H,
   type SimState,
 } from "../sim/sim";
-import { rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
+import { holidayTextures, rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
@@ -36,22 +36,43 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const coins = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
 
+  const natal = map.name.trim().toLowerCase() === "natal";
   const tex = useMemo(() => {
-    const [side, sideE] = trainSideTextures();
-    const [front, frontE] = trainFrontTextures();
-    return { side, sideE, front, frontE, hazard: hazardTexture(), ramp: rampTexture() };
-  }, []);
+    const [side, sideE] = trainSideTextures(natal);
+    const [front, frontE] = trainFrontTextures(natal);
+    return { side, sideE, front, frontE, hazard: hazardTexture(), ramp: rampTexture(natal) };
+  }, [natal]);
   useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
+
+  const holiday = useMemo(() => {
+    if (!natal) return null;
+    const maps = holidayTextures();
+    const poleMap = maps.candy.clone();
+    poleMap.repeat.set(0.5, 5);
+    return {
+      ...maps, poleMap,
+      pole: new MeshBasicMaterial({ map: poleMap }),
+      ribbon: new MeshBasicMaterial({ map: maps.bow, alphaTest: 0.4 }),
+      present: new MeshStandardMaterial({ map: maps.gift, emissiveMap: maps.gift, emissive: "#fff", emissiveIntensity: 0.35 }),
+      stripes: new MeshStandardMaterial({ map: maps.candy, emissiveMap: maps.candy, emissive: "#fff", emissiveIntensity: 0.4 }),
+      gold: new MeshStandardMaterial({ color: "#ffc438", emissive: "#ffab17", emissiveIntensity: 1.2 }),
+    };
+  }, [natal]);
+  useEffect(() => () => {
+    if (holiday) Object.values(holiday).forEach(resource => resource.dispose());
+  }, [holiday]);
 
   // One set of faces per paint, shared by every train of that variant.
   const parts = useMemo(() => {
-    const faces = [map.train_color, map.accent_color, "#d4a017"].map((color) => {
+    const paint = natal ? ["#ff1435", "#00884b", "#d50e2a"] : [map.train_color, map.accent_color, "#d4a017"];
+    const faces = paint.map((color) => {
       const side = new MeshStandardMaterial({ color, map: tex.side, emissiveMap: tex.sideE,
         emissive: "#fff", emissiveIntensity: 1.2, metalness: 0.5, roughness: 0.35 });
       const end = new MeshStandardMaterial({ color, map: tex.front, emissiveMap: tex.frontE,
         emissive: "#fff", emissiveIntensity: 1.6, metalness: 0.4, roughness: 0.35 });
       const roof = new MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.4 });
-      return [side, side, roof, roof, end, end];
+      const top = natal ? new MeshStandardMaterial({ color: "#f6fbff", roughness: 1, emissive: "#788ea6" }) : roof;
+      return [side, side, top, roof, end, end];
     });
     return {
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
@@ -66,7 +87,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       neon: new MeshStandardMaterial({ color: "#60a5fa", emissive: "#60a5fa", emissiveIntensity: 3 }),
       arrow: new MeshBasicMaterial({ color: "#93c5fd" }),
     };
-  }, [tex, map.train_color, map.accent_color]);
+  }, [tex, natal, map.train_color, map.accent_color]);
   useEffect(() => () => {
     const { faces, ...shared } = parts;
     Object.values(shared).forEach((resource) => resource.dispose());
@@ -189,11 +210,16 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       <group ref={barriers}>
         {Array.from({ length: BARRIERS }, (_, i) => (
           <group key={i} visible={false}>
+            {holiday ? <>
+              <mesh geometry={parts.box} material={holiday.present} position={[0, BARRIER_H * 0.39, 0]} scale={[1.9, BARRIER_H * 0.78, 0.42]} />
+              <mesh geometry={parts.sign} material={holiday.ribbon} position={[0, BARRIER_H * 0.88, 0.04]} scale={[0.88, BARRIER_H * 0.48, 1]} />
+            </> : <>
             {([-0.85, 0.85] as const).map((x) => (
               <mesh key={x} position={[x, BARRIER_H / 2, 0]} geometry={parts.box} material={parts.post} scale={[0.14, BARRIER_H, 0.14]} />
             ))}
             <mesh position={[0, BARRIER_H - 0.2, 0]} geometry={parts.box} material={parts.hazard} scale={[1.9, 0.4, 0.12]} />
             <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.stripe} scale={[1.9, 0.14, 0.1]} />
+            </>}
           </group>
         ))}
       </group>
@@ -202,11 +228,13 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         {Array.from({ length: BARS }, (_, i) => (
           <group key={i} visible={false}>
             {([-1, 1] as const).map((x) => (
-              <mesh key={x} position={[x, 1.2, 0]} geometry={parts.box} material={parts.post} scale={[0.14, 2.4, 0.14]} />
+              <mesh key={x} position={[x, 1.2, 0]} geometry={parts.box} material={holiday?.pole ?? parts.post} scale={[0.14, 2.4, 0.14]} />
             ))}
-            <mesh position={[0, BAR_BOTTOM + 0.5, 0]} geometry={parts.box} material={parts.bar} scale={[2.14, 1, 0.16]} />
-            <mesh position={[0, BAR_BOTTOM + 0.04, 0]} geometry={parts.box} material={parts.neon} scale={[2.14, 0.08, 0.2]} />
-            <mesh position={[0, BAR_BOTTOM + 0.55, 0.09]} geometry={parts.sign} material={parts.arrow} />
+            <mesh position={[0, BAR_BOTTOM + 0.5, 0]} geometry={parts.box} material={holiday?.stripes ?? parts.bar} scale={[2.14, 1, 0.16]} />
+            <mesh position={[0, BAR_BOTTOM + 0.04, 0]} geometry={parts.box} material={holiday?.gold ?? parts.neon} scale={[2.14, 0.08, 0.2]} />
+            {holiday ? [-0.7, 0, 0.7].map(x => (
+              <mesh key={x} geometry={parts.lamp} material={holiday.gold} position={[x, BAR_BOTTOM + 0.84, 0.11]} scale={0.72} />
+            )) : <mesh position={[0, BAR_BOTTOM + 0.55, 0.09]} geometry={parts.sign} material={parts.arrow} />}
           </group>
         ))}
       </group>
