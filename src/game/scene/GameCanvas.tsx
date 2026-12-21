@@ -4,7 +4,7 @@ import { PerspectiveCamera, Quaternion, Shape, Vector3, type Group } from "three
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
-import { applyAction, step, LANES, COIN_Y, type Action, type SimState } from "../sim/sim";
+import { applyAction, grounded, step, LANES, COIN_Y, type Action, type SimState } from "../sim/sim";
 import { Character, type Motion } from "./Character";
 import { Entities } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
@@ -58,6 +58,8 @@ function Stepper({
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
+  const camLift = useRef(0);
+  const slideLift = useRef(0);
   const menuTime = useRef(0);
   const launch = useMemo(() => ({
     start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
@@ -83,7 +85,19 @@ function Stepper({
         if (a === "jump" && s.vy > before && s.vy > 0) emitSparks(effects, s.x, (s.solo ? s.y : 0) + 0.1, 0, false);
       }
       actions.current.length = 0;
+      const airborne = !grounded(s);
       step(s, dt);
+      if (s.solo && !s.dead && grounded(s)) {
+        const y = s.y + (s.solo.roof ? 0.16 : 0.06);
+        if (airborne) emitSparks(effects, s.x, y, 0, false, "land");
+        if (s.slideT > 0) {
+          effects.slideDelay -= dt;
+          if (effects.slideDelay <= 0) {
+            emitSparks(effects, s.x, y, 0.12, false, "slide");
+            effects.slideDelay += 0.045;
+          }
+        } else effects.slideDelay = 0;
+      }
       if (s.dead && s.cause === "coin") {
         const coin = s.entities.find((e) => e.kind === "coin" && e.contacted);
         if (coin) emitSparks(effects, LANES[coin.lane] ?? s.x, coin.y ?? COIN_Y, coin.z, true);
@@ -104,7 +118,7 @@ function Stepper({
         ? "run"
         : s.dead
           ? "dead"
-          : s.y > 0.02 && !s.solo?.roof
+          : s.y > 0.02 && !grounded(s)
             ? "air"
             : s.slideT > 0
               ? "slide"
@@ -114,12 +128,18 @@ function Stepper({
     if (phase.current === "sinking") m.mode = "idle";
     if (player.current && phase.current !== "sinking") {
       if (phase.current !== "over") player.current.visible = true;
-      if (phase.current !== "launch") player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
+      if (phase.current !== "launch") {
+        // Match the pose easing so the sliding torso stays above the surface.
+        const slide = s.solo && m.mode === "slide" ? 0.55 : 0;
+        slideLift.current += (slide - slideLift.current) * (1 - Math.exp(-14 * dt));
+        const lift = s.solo ? slideLift.current + (s.solo.roof ? 0.1 : 0) : 0;
+        player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y + lift, 0);
+      }
     }
 
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
-      stars.current.position.y = s.slideT > 0 && (s.y === 0 || s.solo?.roof) ? 1.45 : starHeight;
+      stars.current.position.y = s.slideT > 0 && grounded(s) ? 1.45 : starHeight;
       stars.current.children.forEach((spark, index) => {
         const angle = s.time * 5 + (index * Math.PI * 2) / 3;
         spark.position.set(Math.cos(angle) * 0.64, Math.sin(angle) * 0.12, Math.sin(angle) * 0.48);
@@ -129,6 +149,7 @@ function Stepper({
 
     const portrait = size.width < size.height;
     if (phase.current === "menu") {
+      camLift.current = 0;
       menuTime.current += dt;
       const angle = Math.sin(menuTime.current * 0.16) * 0.24;
       const compactPortrait = portrait && size.height / size.width < 2.7;
@@ -148,8 +169,13 @@ function Stepper({
       camX.current = 0;
     }
     camX.current += (s.x * 0.7 - camX.current) * (1 - Math.exp(-6 * dt));
-    camera.position.set(camX.current, portrait ? 4.9 : 4.2, portrait ? 7.6 : 7);
-    LOOK.set(camX.current * 0.85, 1.5, -9);
+    if (!s.solo || s.time === 0) camLift.current = 0;
+    else if (phase.current === "running") {
+      const lift = Math.max(0, Math.min(2.1, s.y - 2));
+      camLift.current += (lift - camLift.current) * (1 - Math.exp(-10 * dt));
+    }
+    camera.position.set(camX.current, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
+    LOOK.set(camX.current * 0.85, 1.5 + camLift.current, -9);
     camera.lookAt(LOOK);
     if (launching) {
       const t = Math.min(1, (clock.elapsedTime - launch.start) / 0.8);

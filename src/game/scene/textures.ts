@@ -587,3 +587,27 @@ export function ballTexture(): CanvasTexture {
   g.stroke();
   return plain(c);
 }
+
+// One shared strip. The top of the canvas points toward the roof.
+export function rampTexture(): CanvasTexture {
+  const [c, g] = canvas(128, 512);
+  g.fillStyle = "#101930";
+  g.fillRect(0, 0, 128, 512);
+  g.fillStyle = "#233458";
+  for (let y = 0; y < 512; y += 16) g.fillRect(8, y, 112, 2);
+  g.shadowColor = "#00deff";
+  g.shadowBlur = 12;
+  g.fillStyle = "#66faff";
+  for (const x of [3, 120]) g.fillRect(x, 0, 5, 512);
+  for (let y = 18; y < 512; y += 84) {
+    g.beginPath();
+    g.moveTo(22, y + 30);
+    g.lineTo(64, y);
+    g.lineTo(106, y + 30);
+    g.lineTo(106, y + 49);
+    g.lineTo(64, y + 19);
+    g.lineTo(22, y + 49);
+    g.fill();
+  }
+  return finish(c);
+}

@@ -180,9 +180,9 @@ describe("solo formations", () => {
         }
       }
       for (const e of s.entities) {
-        if (Math.abs(e.z) > e.len / 2 + 0.3) continue;
+        if (e.z + e.len / 2 + (e.ramp ?? 0) < -0.3 || e.z - e.len / 2 > 0.3) continue;
         const current = groups.get(e.id)!;
-        if (previous !== current) expect(s.time - last).toBeGreaterThan(1.1);
+        if (previous !== current) expect(s.time - last).toBeGreaterThan(1.3);
         previous = current;
         last = s.time;
       }
@@ -191,5 +191,46 @@ describe("solo formations", () => {
       s.cause = null;
     }
     expect(group).toBeGreaterThan(30);
+  });
+});
+
+describe("solo neon ramps", () => {
+  it.each([0.7, 1, 1.6])("climbs and jumps between parked trains at %sx", (mul) => {
+    // 25 has adjacent trains. 180 has two successive roofs in the center lane.
+    for (const seed of [25, 180]) {
+      for (const time of [0, 110]) {
+        const s = createSoloSim(seed, mul);
+        s.time = time;
+        s.nextSpawnAt = 0;
+        step(s, 1 / 30);
+        s.nextSpawnAt = Infinity;
+        const [first, second] = s.entities;
+        expect(first!.ramp).toBeGreaterThan(0);
+        expect(first!.vz).toBe(0);
+        let climbed = false;
+        for (let i = 0; i < 600 && !s.solo?.roof && !s.dead; i++) {
+          const old = s.y;
+          step(s, 1 / 30);
+          if (s.solo?.slope) {
+            climbed = true;
+            expect(s.y).toBeGreaterThan(old);
+            expect(s.y - old).toBeLessThan(0.35);
+          }
+        }
+        expect(climbed).toBe(true);
+        expect(s.y).toBe(TRAIN_H);
+        if (seed === 180) {
+          while (!s.dead && first!.len / 2 - first!.z > s.speed * 0.14) step(s, 1 / 30);
+        } else applyAction(s, "right");
+        applyAction(s, "jump");
+        ticks(s, 15);
+        expect(s.y).toBeGreaterThan(TRAIN_H);
+        ticks(s, 31);
+        expect(s.dead).toBe(false);
+        expect(s.solo?.roof).toBe(true);
+        expect(s.x).toBe(LANES[second!.lane]);
+        expect(Math.abs(second!.z)).toBeLessThanOrEqual(second!.len / 2 + 0.3);
+      }
+    }
   });
 });
