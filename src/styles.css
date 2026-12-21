@@ -386,3 +386,31 @@
 @media (orientation:portrait) {
   .rail-menu:has(.rail-dock>button:nth-of-type(2)) .rail-side {bottom:calc(var(--bottom) + 175px)}
 }
+
+/* Keep the signed-in profile wide and let its contents determine its height. */
+.rail-header:has(.account-profile) > div:first-child { flex-shrink: 0 }
+.rail-header .account-profile {
+  width: min(440px, 51%);
+  min-width: 0;
+  margin-left: 6px;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+.account-details {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+}
+.account-details > span > span:first-child {
+  white-space: normal;
+  text-overflow: clip;
+}
+.account-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.account-stats > span { white-space: nowrap }
