@@ -37,6 +37,7 @@ import { skinRow } from "./catalog";
 import {
   applyAction,
   createSim,
+  createSoloSim,
   step,
   type Action,
   type DeathCause,
@@ -135,7 +136,7 @@ export function Game() {
 
   const start = useCallback(() => {
     if (duel.code || phaseRef.current === "launch") return;
-    sim.current = createSim(Date.now(), Number(map.speed_mul) || 1);
+    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1);
     actions.current.length = 0;
     setResult(null);
     const animate = phaseRef.current === "menu" &&

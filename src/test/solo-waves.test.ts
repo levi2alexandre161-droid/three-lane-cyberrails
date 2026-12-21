@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+import { applyAction, createSoloSim, LANES, ROOF_H, step, type SimState } from "../game/sim/sim";
+
+function course() {
+  const s = createSoloSim(1);
+  s.nextSpawnAt = Infinity;
+  return s;
+}
+
+function train(s: SimState, lane: number, front: number, vz = 0) {
+  s.entities.push({ id: s.nextId++, kind: "train", lane, z: front - 8, len: 16, vz, variant: 0 });
+}
+
+function ticks(s: SimState, n: number) {
+  for (let i = 0; i < n; i++) step(s, 1 / 60);
+}
+
+describe("solo train roofs", () => {
+  it.each([0, 10])("lands from the front, runs and falls off at vz=%s", (vz) => {
+    const s = course();
+    train(s, 1, -(s.speed + vz) * 0.37, vz);
+    applyAction(s, "jump");
+    ticks(s, 32);
+    expect(s.solo?.roof).toBe(true);
+    expect(s.y).toBe(ROOF_H);
+    ticks(s, 95);
+    expect(s.y).toBe(0);
+    expect(s.dead).toBe(false);
+  });
+
+  it("accepts a side jump, then a second jump onto an adjacent train", () => {
+    const s = course();
+    s.x = LANES[0];
+    s.lane = 0;
+    train(s, 1, 0);
+    train(s, 2, -6);
+    applyAction(s, "right");
+    applyAction(s, "jump");
+    ticks(s, 32);
+    expect(s.solo?.roof).toBe(true);
+    applyAction(s, "jump");
+    applyAction(s, "right");
+    ticks(s, 12);
+    expect(s.y).toBeGreaterThan(ROOF_H);
+    ticks(s, 35);
+    expect(s.x).toBe(LANES[2]);
+    expect(s.solo?.roof).toBe(true);
+    expect(s.dizzyUntil).toBe(0);
+    expect(s.dead).toBe(false);
+  });
+
+  it("uses the existing low-barrier rebound to land on a roof", () => {
+    const s = course();
+    s.entities.push({
+      id: s.nextId++,
+      kind: "barrier",
+      lane: 1,
+      z: -0.3,
+      len: 0.4,
+      vz: 0,
+      variant: 0,
+    });
+    train(s, 1, -9);
+    s.y = 1.1;
+    applyAction(s, "slide");
+    ticks(s, 1);
+    expect(s.boostUntil).toBeGreaterThan(s.time);
+    applyAction(s, "jump");
+    ticks(s, 55);
+    expect(s.solo?.roof).toBe(true);
+    expect(s.dead).toBe(false);
+  });
+
+  it("keeps a head-on collision fatal", () => {
+    const s = course();
+    train(s, 1, -1);
+    ticks(s, 10);
+    expect(s.cause).toBe("train");
+  });
+});
+
+function firstWave(seed: number, speed = 1) {
+  const s = createSoloSim(seed, speed);
+  s.nextSpawnAt = 0;
+  step(s, 1 / 60);
+  return s;
+}
+
+describe("solo formations", () => {
+  it.each([
+    [22, "M1", "c t c", ""],
+    [24, "M2", "- bc -", ""],
+    [26, "T1", "- t -", ""],
+    [6, "T2", "t c t", ""],
+    [18, "T3", "- t t", ""],
+    [20, "T4", "- t -", "20"],
+    [14, "C1", "b t t", ""],
+    [23, "C2", "b bc bc", ""],
+    [67, "C3", "b - -", "0"],
+    [63, "original", "c c c", ""],
+  ] as const)("seed %i produces %s", (seed, _, pattern, follow) => {
+    const s = firstWave(seed);
+    const lanes = LANES.map((_, i) => {
+      const kinds = s.entities.filter((e) => e.lane === i).map((e) => e.kind[0]);
+      return [...new Set(kinds)].sort().join("") || "-";
+    });
+    expect(lanes.join(" ")).toBe(pattern);
+    expect(s.solo?.follow.join("")).toBe(follow);
+  });
+
+  it.each([0.7, 1.6])("offers a safe route through every pattern at %sx", (mul) => {
+    // M1/T2 use a roof, C1/C2 jump the clear barrier, M2/T1/T3/T4/C3 use an open lane.
+    for (const [seed, lane, jump] of [
+      [22, 1, true],
+      [24, 0, false],
+      [26, 0, false],
+      [6, 0, true],
+      [18, 0, false],
+      [20, 0, false],
+      [14, 0, true],
+      [23, 0, true],
+      [67, 2, false],
+    ] as const) {
+      const s = firstWave(seed, mul);
+      s.nextSpawnAt = Infinity;
+      s.lane = lane;
+      s.x = LANES[lane];
+      const target = s.entities.find((e) => e.lane === lane);
+      let jumped = false;
+      while (!s.dead && s.entities.length) {
+        if (
+          jump &&
+          target &&
+          !jumped &&
+          target.z + target.len / 2 >= -0.36 * (s.speed + target.vz)
+        ) {
+          applyAction(s, "jump");
+          jumped = true;
+        }
+        step(s, 1 / 60);
+      }
+      expect(s.dead).toBe(false);
+      expect(s.dizzyUntil).toBe(0);
+    }
+  });
+
+  it("places a lethal arc above the low barrier", () => {
+    const s = firstWave(24);
+    const [a, b, c] = s.entities;
+    expect(b!.y).toBeGreaterThan(a!.y!);
+    expect(c!.y).toBe(a!.y);
+    s.nextSpawnAt = Infinity;
+    while (!s.dead && b!.z < -0.36 * s.speed) step(s, 1 / 60);
+    applyAction(s, "jump");
+    ticks(s, 30);
+    expect(s.cause).toBe("coin");
+  });
+
+  it.each([0.7, 1, 1.6])("keeps trios and a clear reaction interval at %sx", (mul) => {
+    const s = firstWave(22, mul);
+    const groups = new Map<number, number>();
+    let group = 0,
+      next = 1,
+      previous = 0,
+      last = -Infinity;
+    for (let i = 0; i < 3600; i++) {
+      if (next !== s.nextId) {
+        const row = s.entities.filter((e) => e.id >= next);
+        next = s.nextId;
+        group++;
+        for (const e of row) groups.set(e.id, group);
+        for (let lane = 0; lane < 3; lane++) {
+          const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
+          if (!coins.length) continue;
+          expect(coins).toHaveLength(3);
+          for (let j = 1; j < 3; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);
+        }
+      }
+      for (const e of s.entities) {
+        if (Math.abs(e.z) > e.len / 2 + 0.3) continue;
+        const current = groups.get(e.id)!;
+        if (previous !== current) expect(s.time - last).toBeGreaterThan(1.1);
+        previous = current;
+        last = s.time;
+      }
+      step(s, 1 / 30);
+      s.dead = false;
+      s.cause = null;
+    }
+    expect(group).toBeGreaterThan(30);
+  });
+});

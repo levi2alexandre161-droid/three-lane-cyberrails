@@ -13,18 +13,20 @@ import type { MapRow } from "@/lib/data";
 import {
   BAR_BOTTOM,
   BARRIER_H,
+  BARRIER_POOL,
   COIN_R,
   COIN_Y,
   LANES,
   LANE_W,
   TRAIN_H,
+  ROOF_H,
   type SimState,
 } from "../sim/sim";
 import { hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
-const BARRIERS = 14;
-const BARS = 14;
+const BARRIERS = BARRIER_POOL;
+const BARS = BARRIER_POOL;
 const COINS = 90;
 
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
@@ -72,6 +74,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         if (!g) continue;
         g.visible = true;
         g.position.set(x, 0, e.z);
+        g.scale.y = s.solo ? ROOF_H / (TRAIN_H + 0.1) : 1;
         const body = g.children[0] as Mesh | undefined;
         if (body) body.scale.z = e.len;
         const under = g.children[1];
@@ -97,7 +100,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         g.visible = true;
         g.position.set(x, 0, e.z);
       } else if (coinMesh && ci < COINS) {
-        dummy.position.set(x, COIN_Y + Math.sin(spin * 0.5 + e.id) * 0.06, e.z);
+        dummy.position.set(x, e.y ?? COIN_Y + Math.sin(spin * 0.5 + e.id) * 0.06, e.z);
         dummy.rotation.set(Math.PI / 2, 0, spin + e.id);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
