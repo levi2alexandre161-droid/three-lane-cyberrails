@@ -20,7 +20,6 @@ export const DESPAWN_Z = 30;
 export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
 export const TRAIN_H = 3.1;
-export const ROOF_H = 1.75; // below the 1.925 m apex at 60 Hz
 export const BARRIER_H = 0.95;
 export const BAR_BOTTOM = 1.1;
 export const COIN_Y = 0.8;
@@ -438,7 +437,7 @@ function hits(s: SimState, e: Entity): boolean {
   if (!overlaps(s, e)) return false;
   const bottom = s.y;
   const top = s.y + (s.slideT > 0 && s.y <= 0.001 ? SLIDE_H : PLAYER_H);
-  if (e.kind === "train") return bottom < (s.solo ? ROOF_H : TRAIN_H);
+  if (e.kind === "train") return bottom < TRAIN_H;
   if (e.kind === "barrier") return bottom < BARRIER_H;
   if (e.kind === "bar") return top > BAR_BOTTOM;
   const y = e.y ?? COIN_Y;
@@ -493,11 +492,11 @@ function advance(s: SimState, dt: number): void {
   if (!s.solo) {
     sweepLegacyRows(s);
   } else {
-    s.solo.roof = oldY >= ROOF_H && s.y <= ROOF_H && s.vy <= 0 && s.entities.some(
+    s.solo.roof = oldY >= TRAIN_H && s.y <= TRAIN_H && s.vy <= 0 && s.entities.some(
       (e) => e.kind === "train" && overlaps(s, e),
     );
     if (s.solo.roof) {
-      s.y = ROOF_H;
+      s.y = TRAIN_H;
       s.vy = 0;
     }
   }
