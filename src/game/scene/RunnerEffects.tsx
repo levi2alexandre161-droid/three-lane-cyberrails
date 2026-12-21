@@ -8,7 +8,7 @@ import {
   type Mesh,
   type MeshBasicMaterial,
 } from "three";
-import type { SimState } from "../sim/sim";
+import { grounded, type SimState } from "../sim/sim";
 import type { Phase } from "./GameCanvas";
 import { EFFECT_CAPACITY, type EffectPool } from "./effectPool";
 
@@ -68,12 +68,17 @@ export function RunnerEffects({
     const ground = slide.current;
     if (ground) {
       const s = sim.current;
-      const active = phase.current === "running" && !s.dead && s.slideT > 0 && s.y < 0.01;
+      const active = phase.current === "running" && !s.dead && s.slideT > 0 && (s.solo ? grounded(s) : s.y < 0.01);
       const material = ground.material as MeshBasicMaterial;
       if (phase.current !== "paused")
         material.opacity += ((active ? 0.18 : 0) - material.opacity) * (1 - Math.exp(-14 * dt));
       ground.visible = material.opacity > 0.005;
       ground.position.x = s.x;
+      if (active) {
+        const slope = s.solo?.slope ?? 0;
+        ground.position.y = (s.solo ? s.y : 0) + (s.solo?.roof ? 0.145 : 0.045) - slope * 0.65;
+        ground.rotation.x = -Math.PI / 2 + Math.atan(slope);
+      }
       if (warmFrames.current < 2) {
         material.opacity = 0.001;
         ground.visible = true;

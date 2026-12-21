@@ -10,6 +10,20 @@ describe("bounded visual effects", () => {
     pool.sparks.forEach((spark, i) => expect(spark).toBe(objects[i]));
     expect(pool.cursor).toBe(1000 % EFFECT_CAPACITY);
   });
+  it("spreads landing sparks and trails slide pairs from the same pool", () => {
+    const pool = createEffectPool();
+    const first = pool.sparks[0];
+    emitSparks(pool, 0, 3.26, 0, false, "land");
+    expect(pool.cursor).toBe(12);
+    expect(first?.vx).toBeGreaterThan(0);
+    expect(pool.sparks[6]?.vx).toBeLessThan(0);
+    for (let i = 0; i < 20; i++) emitSparks(pool, 0, 0.06, 0, false, "slide");
+    expect(pool.sparks[0]).toBe(first);
+    expect(first?.vz).toBeGreaterThan(0);
+    expect(first?.x).toBeGreaterThan(0);
+    expect(pool.sparks[1]?.x).toBeLessThan(0);
+  });
+
   it("creates a small jump burst and a gold contact burst at their origins", () => {
     const pool = createEffectPool();
     emitSparks(pool, -2.3, 0.1, 0, false);

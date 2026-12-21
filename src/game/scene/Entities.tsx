@@ -21,7 +21,7 @@ import {
   TRAIN_H,
   type SimState,
 } from "../sim/sim";
-import { hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
+import { rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
@@ -34,13 +34,14 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const trains = useRef<Group>(null);
   const barriers = useRef<Group>(null);
   const bars = useRef<Group>(null);
+  const ramps = useRef<InstancedMesh>(null);
   const coins = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
 
   const tex = useMemo(() => {
     const [side, sideE] = trainSideTextures();
     const [front, frontE] = trainFrontTextures();
-    return { side, sideE, front, frontE, hazard: hazardTexture() };
+    return { side, sideE, front, frontE, hazard: hazardTexture(), ramp: rampTexture() };
   }, []);
   useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
 
@@ -60,6 +61,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         );
       if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
     });
+    let ri = 0;
     let ti = 0;
     let bi = 0;
     let oi = 0;
@@ -73,6 +75,14 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         if (!g) continue;
         g.visible = true;
         g.position.set(x, 0, e.z);
+        if (e.ramp && ramps.current) {
+          const height = TRAIN_H + 0.1; // top of the existing body mesh
+          dummy.position.set(x, height / 2, e.z + (e.len + e.ramp) / 2);
+          dummy.rotation.set(-Math.atan2(e.ramp, height), 0, 0);
+          dummy.scale.set(1.95, Math.hypot(e.ramp, height), 1);
+          dummy.updateMatrix();
+          ramps.current.setMatrixAt(ri++, dummy.matrix);
+        }
         const body = g.children[0] as Mesh | undefined;
         if (body) body.scale.z = e.len;
         const under = g.children[1];
@@ -117,6 +127,10 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       const g = bars.current?.children[oi];
       if (g) g.visible = false;
     }
+    if (ramps.current) {
+      ramps.current.count = ri;
+      if (ri) ramps.current.instanceMatrix.needsUpdate = true;
+    }
     if (coinMesh) {
       coinMesh.count = ci;
       coinMesh.instanceMatrix.needsUpdate = true;
@@ -133,6 +147,10 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
           </mesh>
         ))}
       </group>
+      <instancedMesh ref={ramps} args={[undefined, undefined, TRAINS]} frustumCulled={false}>
+        <planeGeometry />
+        <meshBasicMaterial map={tex.ramp} toneMapped={false} />
+      </instancedMesh>
       <group ref={trains}>
         {Array.from({ length: TRAINS }, (_, i) => (
           <group key={i} visible={false}>
