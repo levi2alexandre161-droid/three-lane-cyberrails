@@ -8,14 +8,15 @@ service cloud.firestore {
 
     // ---------- who is asking ----------
     function signedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null;
     }
     function isSelf(uid) {
       return signedIn() && request.auth.uid == uid;
     }
     // The owner of the game. Mirrored in src/lib/rules.ts (OWNER_EMAIL).
     function isOwnerEmail() {
-      return signedIn() && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
+      return signedIn() && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
     }
     function isAdmin() {
       return signedIn()
@@ -232,6 +233,83 @@ service cloud.firestore {
     match /announcements/{id} {
       allow read: if resource.data.active == true || isAdmin();
       allow write: if isAdmin();
+    }
+
+    // ---------- friends and casual duel invitations (rooms use RTDB) ----------
+    match /friendCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && code.matches('^CR[A-Z0-9]{4}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/socialProfiles/$(request.auth.uid)).data.code == code;
+      // A reservation may only be released together with its social profile.
+      allow update: if false;
+      allow delete: if isSelf(resource.data.uid)
+        && !existsAfter(/databases/$(database)/documents/socialProfiles/$(request.auth.uid));
+    }
+
+    match /socialProfiles/{uid} {
+      function related(pair) {
+        let path = /databases/$(database)/documents/friendRequests/$(pair);
+        return exists(path) && get(path).data.members.hasAll([request.auth.uid, uid]);
+      }
+      allow get: if signedIn() && (isSelf(uid) || related(uid + '_' + request.auth.uid)
+        || related(request.auth.uid + '_' + uid));
+      allow list: if false;
+      allow delete: if isSelf(uid)
+        && !existsAfter(/databases/$(database)/documents/friendCodes/$(resource.data.code));
+      allow create, update: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(['uid','code','name','skin','best'])
+        && request.resource.data.uid == uid
+        && request.resource.data.code.matches('^CR[A-Z0-9]{4}$')
+        && (!exists(/databases/$(database)/documents/socialProfiles/$(uid)) || request.resource.data.code == resource.data.code)
+        && getAfter(/databases/$(database)/documents/friendCodes/$(request.resource.data.code)).data.uid == uid
+        && request.resource.data.name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.skin == get(/databases/$(database)/documents/profiles/$(uid)).data.equipped_skin
+        && request.resource.data.best == get(/databases/$(database)/documents/profiles/$(uid)).data.best_time_ms;
+    }
+
+    match /friendRequests/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      // A missing pair can be checked before sending without allowing document enumeration.
+      allow get: if signedIn() && !exists(/databases/$(database)/documents/friendRequests/$(id));
+      function validRequest(d) {
+        return d.keys().hasOnly(['from','to','members','status'])
+          && d.from is string && d.to is string && d.from != d.to
+          && d.members is list && d.members.size() == 2 && d.members.hasAll([d.from,d.to])
+          && id == d.members[0] + '_' + d.members[1]
+          && exists(/databases/$(database)/documents/socialProfiles/$(d.from))
+          && exists(/databases/$(database)/documents/socialProfiles/$(d.to));
+      }
+      allow create: if signedIn() && validRequest(request.resource.data)
+        && request.resource.data.from == request.auth.uid && request.resource.data.status == 'pending';
+      allow update: if signedIn() && validRequest(request.resource.data) && (
+        (resource.data.status == 'pending' && resource.data.to == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['accepted','declined']) ||
+        (resource.data.status == 'declined' && request.resource.data.from == request.auth.uid
+          && request.resource.data.members.toSet() == resource.data.members.toSet()
+          && request.resource.data.status == 'pending'));
+      allow delete: if signedIn() && request.auth.uid in resource.data.members;
+    }
+
+    match /duelInvites/{id} {
+      function involved() {
+        return signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      }
+      function validInvite(d) {
+        let pair = /databases/$(database)/documents/friendRequests/$(d.friendship);
+        return d.keys().hasOnly(['from','to','code','friendship','createdAt'])
+          && d.from == request.auth.uid && d.to is string && d.to != d.from
+          && d.code is string && d.code.matches('^[0-9]{4}$') && d.createdAt == request.time
+          && (d.friendship == d.from + '_' + d.to || d.friendship == d.to + '_' + d.from)
+          && get(pair).data.status == 'accepted' && get(pair).data.members.hasAll([d.from,d.to]);
+      }
+      allow read, delete: if involved();
+      allow create: if signedIn() && validInvite(request.resource.data);
+      allow update: if involved() && validInvite(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code','createdAt']);
     }
   }
 }
