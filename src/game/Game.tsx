@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  Volume2,
+  VolumeX,
   Pause,
   Play,
   RotateCcw,
@@ -12,7 +14,7 @@ import {
   LogIn,
   LogOut,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CoinIcon, PlayerName } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
@@ -21,6 +23,8 @@ import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
+import { dailyTracker } from "./daily";
+import { Missions } from "./Missions";
 import { useGameAudio } from "./audio";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -70,6 +74,7 @@ const KEYS: Record<string, Action> = {
 export function Game() {
   const { user, me } = useMe();
   const queryClient = useQueryClient();
+  const daily = useMemo(() => dailyTracker(user?.id), [user?.id]);
   const signOut = useSignOut();
   const maps = useQuery(mapsQuery).data ?? [];
   const announcements = useQuery(announcementsQuery).data ?? [];
@@ -92,7 +97,13 @@ export function Game() {
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
   const [settings, setSettings] = useState(readPreferences);
-  const { unlock, hit } = useGameAudio(phase === "running", settings);
+  const { unlock, hit, soundFrame, shadow, muted, toggleSound } = useGameAudio(
+    phase === "running",
+    settings,
+  );
+  useEffect(() => {
+    if (phase === "sinking") shadow();
+  }, [phase, shadow]);
   const fps = useRef<HTMLSpanElement>(null);
   const settingsButton = <GameSettings value={settings} onChange={setSettings} />;
   const [result, setResult] = useState<Result | null>(null);
@@ -117,6 +128,11 @@ export function Game() {
   }, [user, setPhase]);
   const duel = useDuel(user?.id, beginDuel);
   useEffect(() => {
+    if (duel.code && duel.room?.result?.status) {
+      daily.save({ ...daily.read(), duel: 1, room: duel.code });
+    }
+  }, [daily, duel.code, duel.room?.result?.status]);
+  useEffect(() => {
     if (duel.room?.result?.status === "paid") void queryClient.invalidateQueries({ queryKey: ["me"] });
   }, [duel.room?.result?.status, queryClient]);
   useEffect(() => {
@@ -134,13 +150,15 @@ export function Game() {
   }, [map.speed_mul, user, setPhase, duel.code]);
 
   const onFrame = useCallback((s: SimState) => {
+    daily.frame(s);
+    soundFrame(s);
     duel.publish(s);
     const ms = s.time * 1000;
     if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
     if (timeEl.current) timeEl.current.textContent = formatTime(ms);
     if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
     if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
-  }, [duel.publish]);
+  }, [duel.publish, soundFrame, daily]);
 
   const onDeath = useCallback(
     (s: SimState) => {
@@ -156,13 +174,20 @@ export function Game() {
       setResult(base);
       setPhase(duel.code || base.cause === "coin" ? "over" : "sinking");
       hit(base.cause);
-      if (!user) return;
+      daily.frame(s, true);
+      const day = daily.read().day;
+      const elapsedToday = Date.now() - Date.parse(day + "T00:00:00-03:00");
+      if (!user) {
+        daily.finish(day, base.reward);
+        return;
+      }
       void runId.current.then(async (id) => {
         if (!id) return setResult({ ...base, saved: "failed" });
         const { data, error } = await attempt(() => finishRun(user.id, id, ms));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
+        daily.finish(day, data.reward, id, Math.min(ms, elapsedToday));
         setResult({
           ...base,
           ms: data.duration_ms,
@@ -176,7 +201,7 @@ export function Game() {
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle],
+    [user, queryClient, daily, setPhase, hit, duel.publish, duel.code, duel.settle],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
@@ -441,6 +466,17 @@ export function Game() {
                 </Button>
               </nav>
               <div className="mt-2">{settingsButton}</div>
+              <div className="mt-2 flex gap-2">
+                <Missions daily={daily} uid={user?.id} />
+                <Button
+                  variant="secondary"
+                  className="size-11 shrink-0"
+                  aria-label={muted ? "Ativar som" : "Silenciar som"}
+                  onClick={toggleSound}
+                >
+                  {muted ? <VolumeX /> : <Volume2 />}
+                </Button>
+              </div>
               {me?.isAdmin && (
                 <Button asChild variant="gold" className="mt-2 h-11 w-full">
                   <Link to="/admin">

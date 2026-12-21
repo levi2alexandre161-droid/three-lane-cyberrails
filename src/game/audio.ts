@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef } from "react";
-import type { DeathCause } from "./sim/sim";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DeathCause, SimState } from "./sim/sim";
 import type { Preferences } from "./Settings";
 
 // Soft electric piano over a descending bass, eight bars at 80 BPM.
@@ -61,11 +61,15 @@ function createAudio() {
       next += 0.75;
     }
   }
+  let run: SimState | undefined;
+  let rising = false;
+  let sliding = false;
   return {
     context,
-    update(running: boolean, settings: Preferences) {
+    update(running: boolean, settings: Preferences, muted: boolean) {
+      running = running && !muted;
       music.gain.setTargetAtTime(running ? settings.music / 100 : 0, context.currentTime, 0.025);
-      effects.gain.value = settings.effects / 100;
+      effects.gain.value = muted ? 0 : settings.effects / 100;
       if (running && settings.music && timer === undefined) {
         next = context.currentTime;
         schedule();
@@ -74,6 +78,25 @@ function createAudio() {
         window.clearInterval(timer);
         timer = undefined;
       }
+    },
+    frame(s: SimState) {
+      const now = context.currentTime;
+      if (run !== s) {
+        run = s;
+        rising = sliding = false;
+        tone(effects, now, 392, 0.17, 0.15, 0.01);
+        tone(effects, now + 0.09, 587, 0.28, 0.14, 0.01);
+      }
+      if (s.vy > 0 && !rising) tone(effects, now, 290, 0.19, 0.14, 0.01, 760);
+      if (s.slideT > 0 && !sliding)
+        tone(effects, now, 230, 0.22, 0.12, 0.015, 62, "triangle");
+      rising = s.vy > 0;
+      sliding = s.slideT > 0;
+    },
+    shadow() {
+      const now = context.currentTime;
+      tone(effects, now, 110, 0.78, 0.17, 0.28, 196);
+      tone(effects, now + 0.48, 155, 0.98, 0.23, 0.19, 42, "triangle");
     },
     hit(cause: DeathCause) {
       const now = context.currentTime;
@@ -96,18 +119,36 @@ function createAudio() {
 }
 
 export function useGameAudio(running: boolean, settings: Preferences) {
+  const [muted, setMuted] = useState(() => {
+    try {
+      return localStorage.getItem("cyberrails.muted") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleSound() {
+    setMuted(!muted);
+    try {
+      localStorage.setItem("cyberrails.muted", muted ? "0" : "1");
+    } catch {
+      // Keep the session preference.
+    }
+  }
   const audio = useRef<ReturnType<typeof createAudio> | null>(null);
   const unlock = useCallback(() => {
     try {
-      audio.current ??= createAudio();
+      if (!audio.current) {
+        audio.current = createAudio();
+        audio.current.update(false, settings, muted);
+      }
       void audio.current.context.resume().catch(() => {});
     } catch {
       /* Allow play on devices without audio support. */
     }
-  }, []);
+  }, [settings, muted]);
   useEffect(() => {
-    audio.current?.update(running, settings);
-  }, [running, settings]);
+    audio.current?.update(running, settings, muted);
+  }, [running, settings, muted]);
   useEffect(
     () => () => {
       audio.current?.dispose();
@@ -116,5 +157,7 @@ export function useGameAudio(running: boolean, settings: Preferences) {
     [],
   );
   const hit = useCallback((cause: DeathCause) => audio.current?.hit(cause), []);
-  return { unlock, hit };
+  const soundFrame = useCallback((s: SimState) => audio.current?.frame(s), []);
+  const shadow = useCallback(() => audio.current?.shadow(), []);
+  return { unlock, hit, soundFrame, shadow, muted, toggleSound };
 }
