@@ -14,6 +14,8 @@ import { RunnerEffects } from "./RunnerEffects";
 import { createEffectPool, emitSparks } from "./effectPool";
 import { GhostRunner } from "./GhostRunner";
 import type { GhostState } from "../online/types";
+import { createEventClock } from "../sim/dynamicEvents";
+import { DynamicEvents } from "./DynamicEvents";
 
 export type Phase = "menu" | "launch" | "running" | "paused" | "sinking" | "over";
 
@@ -253,10 +255,11 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { skinId: string; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
+    Display & { eventBanner: { current: HTMLDivElement | null }; skinId: string; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
 ) {
   const quality = props.settings.quality;
   const wrap = useRef<HTMLDivElement>(null);
+  const eventClock = useMemo(() => createEventClock(1), []);
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
@@ -268,9 +271,10 @@ export default function GameCanvas(
         }}
       >
         <Renderer settings={props.settings} fps={props.fps} />
-        <World quality={quality} sim={props.sim} map={props.map} />
+        <World quality={quality} sim={props.sim} map={props.map} eventClock={eventClock} />
         <Entities sim={props.sim} map={props.map} />
         <Stepper {...props} />
+        <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} low={quality === "Baixa"} />
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} />}
       </Canvas>
     </div>

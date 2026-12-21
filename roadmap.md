@@ -1,5 +1,7 @@
 # Roadmap
 
+- [x] Eventos dinâmicos visuais: drones, expresso lateral e clima temático; intervalos, pausa e cenário verificados. Fluidez a 60 FPS depende de conferência em celular real.
+
 - [ ] Domínio próprio para o jogo. Aguarda o dono passar para um plano pago e comprar o domínio em Project Settings → Domains.
 
 - [ ] Passe VIP (gamepass) que libera o ECLIPSE. Aguarda o dono definir: pago com dinheiro real ou com moedas, e o preço.

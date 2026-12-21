@@ -1,7 +1,8 @@
 import { Environment, Lightformer, Stars } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { Color, Object3D, type Group, type InstancedMesh } from "three";
+import { Color, Object3D, type Group, type InstancedMesh, type MeshStandardMaterial } from "three";
+import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { LANES, type SimState } from "../sim/sim";
@@ -14,7 +15,7 @@ const GANTRIES = 7;
 const GANTRY_GAP = TRACK_LEN / GANTRIES;
 const SIDE_PROPS = 22;
 
-export function World({ sim, map, quality }: { sim: { current: SimState }; map: MapRow; quality: Preferences["quality"] }) {
+export function World({ sim, map, quality, eventClock }: { sim: { current: SimState }; map: MapRow; quality: Preferences["quality"]; eventClock: EventClock }) {
   const isNatal = /natal|xmas|christmas|noel/i.test(map.name);
   const isDesert = !isNatal && /deserto|egito|piramide|pirâmide|areia/i.test(map.name);
 
@@ -90,6 +91,8 @@ export function World({ sim, map, quality }: { sim: { current: SimState }; map: 
     const mesh = buildings.current;
     const rMesh = roofs.current;
     if (mesh) {
+      (mesh.material as MeshStandardMaterial).emissiveIntensity = (isDesert ? 0.35 : 1.3) *
+        (1 + (eventClock.kind === "weather" ? eventClock.intensity * (0.3 + 0.25 * Math.sin(sim.current.time * 2)) : 0));
       layout.forEach((b, i) => {
         const z = ((b.z + d) % TRACK_LEN) - TRACK_LEN + 30;
         dummy.position.set(b.x, b.h / 2 - 0.5, z);

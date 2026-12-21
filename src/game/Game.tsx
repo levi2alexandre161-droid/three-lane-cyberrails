@@ -110,6 +110,7 @@ export function Game() {
   const multEl = useRef<HTMLSpanElement>(null);
   const rewardEl = useRef<HTMLSpanElement>(null);
   const duelTimeEl = useRef<HTMLSpanElement>(null);
+  const eventBanner = useRef<HTMLDivElement>(null);
 
   const setPhase = useCallback((p: Phase) => {
     if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
@@ -300,6 +301,7 @@ export function Game() {
         key={map.id}
         settings={settings}
         fps={fps}
+        eventBanner={eventBanner}
         sim={sim}
         phase={phaseRef}
         actions={actions}
@@ -372,6 +374,9 @@ export function Game() {
           </div>
         </div>
       )}
+
+      <div ref={eventBanner} hidden data-testid="event-banner" role="status" aria-live="polite"
+        className={`clear-panel pointer-events-none absolute inset-x-5 ${duel.code ? "top-52" : "top-28"} z-10 mx-auto max-w-xs px-3 py-2 text-center font-display text-xs font-semibold tracking-wider text-azure`} />
 
       {/* MENU */}
       {phase === "menu" && (
