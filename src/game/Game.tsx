@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CoinIcon, PlayerName } from "@/components/Badges";
+import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
@@ -427,7 +427,7 @@ export function Game() {
               <Logo />
               <div className="credit">Criado por <strong>Levi</strong> — Criador Original</div>
             </div>
-            <div className="account">
+            <div className={me && !stats ? "account account-profile" : "account"}>
               <div className="flex items-center justify-end gap-2">
                 <span role="status" className={online ? "text-emerald-300" : "text-orange-300"}>
                   ● {online ? "Online" : "Offline"}
@@ -445,11 +445,18 @@ export function Game() {
               )}
               </div>
               {stats ? <span>{formatTime(stats.best)} · {stats.coins} moedas locais</span> :
-                me ? <div className="flex flex-wrap justify-end gap-x-2">
-                  <PlayerName name={me.profile.display_name} badges={me.badges} rank={me.rank} showTitle={false} />
-                  <span>Recorde {formatTime(best)}</span>
-                  <span className="flex items-center gap-1 text-gold"><CoinIcon className="size-3" />{me.profile.coins}</span>
-                </div> : <span>Visitante</span>}
+                me ? (
+                  <div className="account-details">
+                    <PlayerName name={me.profile.display_name} badges={me.badges} showTitle={false} />
+                    <div className="account-stats">
+                      <span>Recorde {formatTime(best)}</span>
+                      <span className="flex items-center gap-1 text-gold" aria-label={`${me.profile.coins} moedas`}>
+                        <CoinIcon className="size-3" />{me.profile.coins}
+                      </span>
+                      <RankTag rank={me.rank} />
+                    </div>
+                  </div>
+                ) : <span>Visitante</span>}
             </div>
           </header>
           <nav className="rail-side rail-left" aria-label="Menu principal">
