@@ -80,8 +80,20 @@ export function saveLocalRun(key: string, ms: number) {
   const next = { best: Math.max(ms, old.best), coins: old.coins + rewardFor(ms) };
   try {
     localStorage.setItem("offline_stats", JSON.stringify({ ...readAll(), [key]: next }));
+    if (ms > old.best && key.startsWith("uid:")) window.dispatchEvent(new Event("offline-best"));
     return { ...next, newRecord: ms > old.best };
   } catch {
     return null;
   }
+}
+
+// The local best remains pending until Firestore confirms it for this same account.
+export function pendingBest(uid: string) {
+  const best = readStats("uid:" + uid).best;
+  try {
+    return best > Number(localStorage.getItem("offline_published:" + uid) || 0) ? best : 0;
+  } catch { return 0; }
+}
+export function markPublished(uid: string, ms: number) {
+  localStorage.setItem("offline_published:" + uid, String(ms));
 }

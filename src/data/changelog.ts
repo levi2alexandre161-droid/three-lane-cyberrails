@@ -1,12 +1,13 @@
 // Adicione cada atualização no início da lista. A primeira recebe o selo MAIS RECENTE.
 export const changelog = [
   {
-    title: "CYBER RAILS offline e suporte oficial",
+    title: "Natal nos trilhos e Ranking Offline",
     date: "21/12/2026",
     added: [
-      "Modo Offline (PWA instalável) — abra o jogo com internet uma vez e aguarde o download. Depois, jogue solo sem conexão. As moedas e o recorde offline ficam neste dispositivo, separados da conta e do ranking.",
-      "Créditos e suporte oficial no topo do menu — siga @fmt.levi00 no TikTok ou envie sugestões e denúncias por e-mail.",
-      "Ative a Tela Cheia pelo ícone no topo do menu. Ao tocar em Jogar, o jogo também tenta ativá-la automaticamente.",
+      "Modo Offline (PWA instalável) — abra o jogo com internet uma vez e aguarde o download. Depois, jogue solo sem conexão. O melhor tempo offline da sua conta vai para o Ranking Offline quando a conexão voltar. O Top Oficial fica separado e as moedas offline continuam no aparelho.",
+      "Trens com neve e luzes, rampas douradas, presentes e arcos de bastão de doce no mapa Natal.",
+      "Créditos e suporte oficial nas laterais do menu — siga @fmt.levi00 no TikTok ou envie sugestões e denúncias por e-mail.",
+      "Ative a Tela Cheia pelo ícone na lateral direita. Ao tocar em Jogar, o jogo também tenta ativá-la automaticamente.",
       "Eventos Dinâmicos trazem patrulhas de drones, um expresso lateral e efeitos de clima neon durante a corrida.",
       "Siga as setas neon nos trens parados para subir a rampa, correr pelo teto e saltar para outro trem.",
       "Nove formações misturam trens, barreiras e moedas. Cuidado com os arcos de moedas sobre as barreiras!",
@@ -21,7 +22,7 @@ export const changelog = [
       "O intervalo entre os conjuntos cresce com a velocidade e inclui o espaço das rampas.",
     ],
     changed: [
-      "A tela inicial ganhou um atalho para tela cheia ao lado do acesso à conta.",
+      "Os atalhos ficam nas laterais e os botões de partida ficam embaixo, com o personagem em destaque.",
       "Cada nível de qualidade gráfica agora limita a resolução para equilibrar nitidez e desempenho.",
       "O cronômetro muda de cor durante a corrida solo e o painel de pausa mostra seu tempo.",
     ],

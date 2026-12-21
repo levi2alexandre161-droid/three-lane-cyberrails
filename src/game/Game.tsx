@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Users, Swords,
+  Users, Swords, CircleHelp,
   Volume2,
   VolumeX,
   Pause,
@@ -25,6 +25,7 @@ import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CreatorBar } from "./CreatorBar";
 import { offlineMessage, readProfile, readStats, rememberProfile, saveLocalRun, useOnline, type Loadout } from "@/lib/offline";
 import { FullscreenButton, setFullscreen } from "./Fullscreen";
@@ -55,6 +56,7 @@ interface Result {
   saved: "offline" | "guest" | "saving" | "saved" | "failed";
   newRecord: boolean;
   coins?: number;
+  offlineAccount?: boolean;
 }
 
 const CAUSE_TEXT: Record<DeathCause, string> = {
@@ -139,6 +141,7 @@ export function Game() {
 
   const setPhase = useCallback((p: Phase) => {
     if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
+    if (p === "menu") sim.current = createSim(1);
     phaseRef.current = p;
     setPhaseState(p);
   }, [unlock]);
@@ -210,7 +213,7 @@ export function Game() {
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
         const local = saveLocalRun(run.key, ms);
-        setResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
+        setResult(local ? { ...base, saved: "offline", offlineAccount: run.key.startsWith("uid:"), coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
       }
@@ -418,11 +421,17 @@ export function Game() {
 
       {/* MENU */}
       {phase === "menu" && (
-        <div className="absolute inset-0 touch-pan-y overflow-y-auto menu-shade motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
-          <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-3 px-4 py-5">
-            <header className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 max-[380px]:[&>span>span]:text-base">
+        <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
+          <header className="rail-header">
+            <div>
               <Logo />
-              <FullscreenButton />
+              <div className="credit">Criado por <strong>Levi</strong> — Criador Original</div>
+            </div>
+            <div className="account">
+              <div className="flex items-center justify-end gap-2">
+                <span role="status" className={online ? "text-emerald-300" : "text-orange-300"}>
+                  ● {online ? "Online" : "Offline"}
+                </span>
               {!online ? null : user ? (
                 <Button variant="ghost" size="sm" onClick={() => void signOut()}>
                   <LogOut /> Sair
@@ -434,122 +443,39 @@ export function Game() {
                   </Link>
                 </Button>
               )}
-            </header>
-
-            <div className="min-h-[28svh] flex-1">
-              <CreatorBar online={online} />
+              </div>
+              {stats ? <span>{formatTime(stats.best)} · {stats.coins} moedas locais</span> :
+                me ? <div className="flex flex-wrap justify-end gap-x-2">
+                  <PlayerName name={me.profile.display_name} badges={me.badges} rank={me.rank} showTitle={false} />
+                  <span>Recorde {formatTime(best)}</span>
+                  <span className="flex items-center gap-1 text-gold"><CoinIcon className="size-3" />{me.profile.coins}</span>
+                </div> : <span>Visitante</span>}
             </div>
-
-            <section className="rise-in clear-panel p-5 max-[380px]:[&>.grid-cols-2>button]:px-1 max-[380px]:[&>.grid-cols-2>button]:text-xs max-[360px]:[&>.grid-cols-2]:grid-cols-1">
-              <h1 className="text-3xl font-bold leading-tight">
+          </header>
+          <nav className="rail-side rail-left" aria-label="Menu principal">
+            <Link to="/loja"><ShoppingBag />Loja</Link>
+            <Link to="/ranking"><Trophy className="text-gold" />Ranking</Link>
+            <Link to="/codigos"><Ticket />Códigos</Link>
+            <NewsDialog />
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button variant="secondary"><CircleHelp />{announcements.length ? "Avisos" : "Ajuda"}</Button>
+              </DialogTrigger>
+              <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto touch-pan-y" onKeyDown={e => e.stopPropagation()}>
+                <DialogTitle>Como jogar</DialogTitle>
+              <h3 className="text-3xl font-bold leading-tight">
                 Corra. Desvie. <span className="text-brand">Não pegue moedas.</span>
-              </h1>
+              </h3>
               <p className="mt-2 text-sm text-muted-foreground">
                 Uma moeda encerra a corrida. Quanto mais tempo você sobreviver sem tocar em nenhuma,
                 maior a recompensa.
               </p>
 
-              {stats ? (
-                <div className="mt-4 rounded-xl bg-muted/60 p-3 text-sm">
-                  <strong className="text-orange-300">Neste dispositivo · Offline</strong>
-                  <div>Recorde {formatTime(stats.best)} · {stats.coins} moedas</div>
-                </div>
-              ) : me ? (
-                <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-muted/60 p-3">
-                  <div className="min-w-0">
-                    <PlayerName name={me.profile.display_name} badges={me.badges} rank={me.rank} />
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      Recorde:{" "}
-                      <span className="font-semibold text-foreground">{formatTime(best)}</span>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5 font-display text-xl font-bold text-gold">
-                    <CoinIcon /> {me.profile.coins}
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-4 rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
-                  Você está jogando como visitante.{" "}
-                  <Link
-                    to="/auth"
-                    className="font-semibold text-azure underline-offset-4 hover:underline"
-                  >
-                    Entre
-                  </Link>{" "}
-                  para guardar moedas e o seu recorde.
-                </p>
-              )}
-
-              {online && available.length > 1 && me && (
-                <label className="mt-3 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Mapa
-                  <select
-                    className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
-                    value={map.id}
-                    onChange={(e) => void selectMap(e.target.value)}
-                  >
-                    {available.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              <Button variant="hero" size="xl" className="mt-4 w-full transition-transform active:scale-95"
-                onClick={() => { void setFullscreen(true); start(); }}>
-                <Play /> Jogar
-              </Button>
-              {!online ? (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Users /> Amigos</Button>
-                  <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Swords /> Jogar Online (1v1)</Button>
-                </div>
-              ) : <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />}
-
-              <nav className="mt-3 grid grid-cols-3 gap-2 max-[390px]:[&>a]:gap-1 max-[390px]:[&>a]:px-0 max-[390px]:[&>a]:text-xs max-[350px]:[&>a]:text-[11px] [&>a]:transition-transform [&>a]:active:scale-95">
-                <Button asChild variant="secondary" className="h-12">
-                  <Link to="/loja">
-                    <ShoppingBag /> Loja
-                  </Link>
-                </Button>
-                <Button asChild variant="secondary" className="h-12">
-                  <Link to="/codigos">
-                    <Ticket /> Códigos
-                  </Link>
-                </Button>
-                <Button asChild variant="secondary" className="h-12">
-                  <Link to="/ranking">
-                    <Trophy /> Ranking
-                  </Link>
-                </Button>
-              </nav>
-              <div className="mt-2 grid grid-cols-[1fr_auto] gap-2 min-[360px]:grid-cols-[1.15fr_1fr_auto] max-[448px]:[&>button]:gap-1 max-[448px]:[&>button]:px-1 max-[448px]:[&>button]:text-xs">
-                {settingsButton}
-                <NewsDialog />
-                <Button
-                  variant="secondary"
-                  className="col-start-2 row-start-1 size-11 min-[360px]:col-start-3"
-                  aria-label={muted ? "Ativar som" : "Silenciar som"}
-                  onClick={toggleSound}
-                >
-                  {muted ? <VolumeX /> : <Volume2 />}
-                </Button>
-              </div>
-              {online && me?.isAdmin && (
-                <Button asChild variant="gold" className="mt-2 h-11 w-full">
-                  <Link to="/admin">
-                    <Shield /> Painel Admin
-                  </Link>
-                </Button>
-              )}
               <p className="mt-4 text-center text-xs text-muted-foreground">
                 Celular: deslize para os lados, para cima (pular) e para baixo (deslizar). PC: setas
                 ou WASD, espaço pula, P pausa.
               </p>
-            </section>
-
+                {!user && online && <Link to="/auth" className="text-cyan-300">Entre para guardar moedas e seu recorde.</Link>}
             {announcements.length > 0 && (
               <section className="rise-in clear-panel p-4">
                 <h2 className="text-xs font-semibold uppercase tracking-widest text-gold">
@@ -565,7 +491,54 @@ export function Game() {
                 </ul>
               </section>
             )}
-          </div>
+              </DialogContent>
+            </Dialog>
+              {online && me?.isAdmin && (
+                <Button asChild variant="gold" className="mt-2 h-11 w-full">
+                  <Link to="/admin">
+                    <Shield /> Admin
+                  </Link>
+                </Button>
+              )}
+          </nav>
+          <nav className="rail-side rail-right" aria-label="Contato e preferências">
+            <CreatorBar />
+            {settingsButton}
+            <Button variant="secondary" aria-label={muted ? "Ativar som" : "Silenciar som"} onClick={toggleSound}>
+              {muted ? <VolumeX /> : <Volume2 />} {muted ? "Sem som" : "Som"}
+            </Button>
+            <FullscreenButton />
+          </nav>
+          <footer className="rail-dock">
+              {online && available.length > 1 && me && (
+                <label className="menu-map">
+                  <span className="sr-only">Mapa</span>
+                  <select
+                    className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
+                    value={map.id}
+                    onChange={(e) => void selectMap(e.target.value)}
+                  >
+                    {available.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <Button variant="hero" size="xl" className="w-full transition-transform active:scale-95"
+                onClick={() => { void setFullscreen(true); start(); }}>
+                <Play /> Jogar
+              </Button>
+              {!online ? (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Users /> Amigos</Button>
+                  <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Swords /> Jogar Online (1v1)</Button>
+                </div>
+              ) : <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />}
+
+          </footer>
         </div>
       )}
 
@@ -677,6 +650,7 @@ export function Game() {
                 </>
               )}
               {result.saved === "offline" && `Corrida offline salva neste dispositivo. Saldo offline de ${result.coins} moedas.`}
+              {result.offlineAccount && result.newRecord && <span className="block text-cyan-300">🏆 Novo recorde offline! Envio automático ao Ranking Offline quando houver conexão com sua conta.</span>}
               {result.saved === "saving" && "Salvando recompensa..."}
               {result.saved === "saved" &&
                 `Recompensa salva. Você tem ${result.coins ?? 0} moedas.`}

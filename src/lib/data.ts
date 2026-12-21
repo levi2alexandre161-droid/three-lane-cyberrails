@@ -35,9 +35,9 @@ export const DEFAULT_MAP: MapRow = {
 };
 
 // The ten best players, one owner per position.
-async function topTen() {
+async function topTen(board: "ranking" | "offlineRanking" = "ranking") {
   const snap = await getDocs(
-    query(collection(db(), "ranking"), orderBy("best_time_ms", "desc"), limit(10)),
+    query(collection(db(), board), orderBy("best_time_ms", "desc"), limit(10)),
   );
   return snap.docs.map((d, i) => ({
     id: d.id,
@@ -124,4 +124,9 @@ export const leaderboardQuery = queryOptions({
     const rows = await topTen();
     return Promise.all(rows.map(async (r) => ({ ...r, badges: await readBadges(r.id) })));
   },
+});
+
+export const offlineLeaderboardQuery = queryOptions({
+  queryKey: ["offlineRanking"],
+  queryFn: async () => (await topTen("offlineRanking")).map(row => ({ ...row, badges: [] })),
 });
