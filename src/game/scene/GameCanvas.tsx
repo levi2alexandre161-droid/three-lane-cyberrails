@@ -80,13 +80,13 @@ function Stepper({
       for (const a of actions.current) {
         const before = s.vy;
         applyAction(s, a);
-        if (a === "jump" && s.vy > before && s.vy > 0) emitSparks(effects, s.x, 0.1, 0, false);
+        if (a === "jump" && s.vy > before && s.vy > 0) emitSparks(effects, s.x, (s.solo ? s.y : 0) + 0.1, 0, false);
       }
       actions.current.length = 0;
       step(s, dt);
       if (s.dead && s.cause === "coin") {
         const coin = s.entities.find((e) => e.kind === "coin" && e.contacted);
-        if (coin) emitSparks(effects, LANES[coin.lane] ?? s.x, COIN_Y, coin.z, true);
+        if (coin) emitSparks(effects, LANES[coin.lane] ?? s.x, coin.y ?? COIN_Y, coin.z, true);
       }
       onFrame(s);
       if (s.dead) {
@@ -104,7 +104,7 @@ function Stepper({
         ? "run"
         : s.dead
           ? "dead"
-          : s.y > 0.02
+          : s.y > 0.02 && !s.solo?.roof
             ? "air"
             : s.slideT > 0
               ? "slide"
@@ -119,7 +119,7 @@ function Stepper({
 
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
-      stars.current.position.y = s.slideT > 0 && s.y === 0 ? 1.45 : starHeight;
+      stars.current.position.y = s.slideT > 0 && (s.y === 0 || s.solo?.roof) ? 1.45 : starHeight;
       stars.current.children.forEach((spark, index) => {
         const angle = s.time * 5 + (index * Math.PI * 2) / 3;
         spark.position.set(Math.cos(angle) * 0.64, Math.sin(angle) * 0.12, Math.sin(angle) * 0.48);
