@@ -1,7 +1,7 @@
 import { Environment, Lightformer, Stars } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { Color, Object3D, type Group, type InstancedMesh, type MeshStandardMaterial } from "three";
+import { BoxGeometry, MeshStandardMaterial, Color, Object3D, type Group, type InstancedMesh } from "three";
 import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
@@ -129,6 +129,18 @@ export function World({ sim, map, quality, eventClock }: { sim: { current: SimSt
   });
 
   const accent = useMemo(() => new Color(map.accent_color), [map.accent_color]);
+  const portals = useMemo(() => {
+    const metal = (color: string) => new MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.4 });
+    const neon = (color: string | Color) => new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 3 });
+    return {
+      box: new BoxGeometry(),
+      pillar: metal(isNatal ? "#14532d" : isDesert ? "#92400e" : "#2a2550"),
+      beam: metal(isNatal ? "#7f1d1d" : isDesert ? "#b45309" : "#2a2550"),
+      odd: neon(isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#3b82f6"),
+      even: neon(isNatal ? "#22c55e" : isDesert ? "#f59e0b" : accent),
+    };
+  }, [isNatal, isDesert, accent]);
+  useEffect(() => () => Object.values(portals).forEach((part) => part.dispose()), [portals]);
   return (
     <>
       <color attach="background" args={[map.sky_color]} />
@@ -277,23 +289,10 @@ export function World({ sim, map, quality, eventClock }: { sim: { current: SimSt
         {Array.from({ length: GANTRIES }, (_, i) => (
           <group key={i}>
             {([-1, 1] as const).map((side) => (
-              <mesh key={side} position={[side * 4.6, 3.6, 0]}>
-                <boxGeometry args={[0.3, 6.2, 0.3]} />
-                <meshStandardMaterial color={isNatal ? "#14532d" : isDesert ? "#92400e" : "#2a2550"} metalness={0.6} roughness={0.4} />
-              </mesh>
+              <mesh key={side} position={[side * 4.6, 3.6, 0]} geometry={portals.box} material={portals.pillar} scale={[0.3, 6.2, 0.3]} />
             ))}
-            <mesh position={[0, 6.6, 0]}>
-              <boxGeometry args={[9.5, 0.35, 0.35]} />
-              <meshStandardMaterial color={isNatal ? "#7f1d1d" : isDesert ? "#b45309" : "#2a2550"} metalness={0.6} roughness={0.4} />
-            </mesh>
-            <mesh position={[0, 6.38, 0]}>
-              <boxGeometry args={[9, 0.08, 0.12]} />
-              <meshStandardMaterial
-                color={isNatal ? (i % 2 ? "#ef4444" : "#22c55e") : isDesert ? "#f59e0b" : i % 2 ? "#3b82f6" : accent}
-                emissive={isNatal ? (i % 2 ? "#ef4444" : "#22c55e") : isDesert ? "#f59e0b" : i % 2 ? "#3b82f6" : accent}
-                emissiveIntensity={3}
-              />
-            </mesh>
+            <mesh position={[0, 6.6, 0]} geometry={portals.box} material={portals.beam} scale={[9.5, 0.35, 0.35]} />
+            <mesh position={[0, 6.38, 0]} geometry={portals.box} material={i % 2 ? portals.odd : portals.even} scale={[9, 0.08, 0.12]} />
           </group>
         ))}
       </group>

@@ -63,8 +63,10 @@ export function RunnerEffects({
       mesh.setColorAt(0, glow);
       mesh.count = Math.max(live, 1);
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (mesh.count) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
     const ground = slide.current;
     if (ground) {
       const s = sim.current;

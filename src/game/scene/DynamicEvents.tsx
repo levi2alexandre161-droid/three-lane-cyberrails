@@ -1,5 +1,5 @@
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Color, DynamicDrawUsage, Object3D, type InstancedMesh, type MeshBasicMaterial } from "three";
 import type { MapRow } from "@/lib/types";
 import type { SimState } from "../sim/sim";
@@ -25,6 +25,11 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
   }, [dummy]);
   const climate = mapClimate(map.name);
   const tint = useMemo(() => new Color(climate === "desert" ? "#fbd477" : climate === "snow" ? "#d8f4ff" : map.accent_color), [climate, map.accent_color]);
+  const batches = useRef<InstancedMesh[]>([]);
+  useLayoutEffect(() => {
+    batches.current = [bodies.current!, trims.current!, beams.current!, particles.current!];
+    for (const mesh of batches.current) mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  }, []);
   useFrame(() => {
     const s = sim.current;
     if (previous.current !== s) {
@@ -47,10 +52,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
     }
     const body = bodies.current, trim = trims.current, beam = beams.current, particle = particles.current;
     if (!body || !trim || !beam || !particle) return;
-    if (warm.current === 0) {
-      for (const mesh of [body, trim, beam, particle]) mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      for (let i = 0; i < EFFECT_CAPACITY; i++) particle.setColorAt(i, tint);
-    }
+    if (!kind && warm.current >= 2 && !body.count && !particle.count) return;
     body.count = trim.count = beam.count = particle.count = 0;
     if (kind === "drones") {
       for (let i = 0; i < 3; i++) {
@@ -65,7 +67,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
     }
     if (kind === "express") {
       for (let side = -1; side <= 1; side += 2) {
-        for (const offset of [-0.65, 0.65]) place(trim, side * 7.4 + offset, 0.55, -60, 0.07, 0.08, 160);
+        for (let offset = -0.65; offset <= 0.65; offset += 1.3) place(trim, side * 7.4 + offset, 0.55, -60, 0.07, 0.08, 160);
         const z = ((age * 58 + (side + 1) * 60) % 210) - 165;
         for (let car = 0; car < 3; car++) {
           // Inner edge is x=6.3: the playable track ends at x=4.
@@ -89,13 +91,13 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
       }
     }
     // Warm the actual instanced shaders on the first rendered frames.
-    if (warm.current < 2) for (const mesh of [body, trim, beam, particle]) place(mesh, 0, 0.2, -2, 0.005, 0.005, 0.005);
-    for (const mesh of [body, trim, beam, particle]) {
+    if (warm.current < 2) for (const mesh of batches.current) place(mesh, 0, 0.2, -2, 0.005, 0.005, 0.005);
+    for (const mesh of batches.current) {
+      if (!mesh.count) continue;
       mesh.instanceMatrix.needsUpdate = true;
       const material = mesh.material as MeshBasicMaterial;
       material.opacity = warm.current < 2 ? 0.001 : clock.intensity * (mesh === beam ? 0.065 : mesh === particle ? 0.55 : 1);
     }
-    if (particle.instanceColor) particle.instanceColor.needsUpdate = true;
     warm.current++;
   });
   return <group name="dynamic-events">
@@ -109,7 +111,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
       <coneGeometry args={[1, 1, 8, 1, true]} /><meshBasicMaterial color={tint} transparent depthWrite={false} toneMapped={false} />
     </instancedMesh>
     <instancedMesh ref={particles} name="event-particles" args={[undefined, undefined, EFFECT_CAPACITY]} frustumCulled={false}>
-      <sphereGeometry args={[1, 6, 4]} /><meshBasicMaterial transparent depthWrite={false} toneMapped={false} />
+      <sphereGeometry args={[1, 6, 4]} /><meshBasicMaterial color={tint} transparent depthWrite={false} toneMapped={false} />
     </instancedMesh>
   </group>;
 }
