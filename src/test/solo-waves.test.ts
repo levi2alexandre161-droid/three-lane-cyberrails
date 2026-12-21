@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, createSoloSim, LANES, ROOF_H, step, type SimState } from "../game/sim/sim";
+import { applyAction, createSoloSim, LANES, TRAIN_H, step, type SimState } from "../game/sim/sim";
 
 function course() {
   const s = createSoloSim(1);
@@ -16,32 +16,32 @@ function ticks(s: SimState, n: number) {
 }
 
 describe("solo train roofs", () => {
-  it.each([0, 10])("lands from the front, runs and falls off at vz=%s", (vz) => {
+  it.each([0, 10])("cannot clear the original train height with a normal jump at vz=%s", (vz) => {
     const s = course();
     train(s, 1, -(s.speed + vz) * 0.37, vz);
     applyAction(s, "jump");
     ticks(s, 32);
-    expect(s.solo?.roof).toBe(true);
-    expect(s.y).toBe(ROOF_H);
-    ticks(s, 95);
-    expect(s.y).toBe(0);
-    expect(s.dead).toBe(false);
+    expect(s.solo?.roof).toBe(false);
+    expect(s.cause).toBe("train");
   });
 
-  it("accepts a side jump, then a second jump onto an adjacent train", () => {
+  it("accepts a boosted side jump, then a second jump onto an adjacent train", () => {
     const s = course();
+    s.y = 0.95;
+    s.boostUntil = 0.2;
     s.x = LANES[0];
     s.lane = 0;
     train(s, 1, 0);
     train(s, 2, -6);
     applyAction(s, "right");
     applyAction(s, "jump");
-    ticks(s, 32);
+    ticks(s, 43);
     expect(s.solo?.roof).toBe(true);
+    expect(s.y).toBe(TRAIN_H);
     applyAction(s, "jump");
     applyAction(s, "right");
     ticks(s, 12);
-    expect(s.y).toBeGreaterThan(ROOF_H);
+    expect(s.y).toBeGreaterThan(TRAIN_H);
     ticks(s, 35);
     expect(s.x).toBe(LANES[2]);
     expect(s.solo?.roof).toBe(true);
@@ -68,6 +68,8 @@ describe("solo train roofs", () => {
     applyAction(s, "jump");
     ticks(s, 55);
     expect(s.solo?.roof).toBe(true);
+    ticks(s, 85);
+    expect(s.y).toBe(0);
     expect(s.dead).toBe(false);
   });
 
@@ -109,12 +111,12 @@ describe("solo formations", () => {
   });
 
   it.each([0.7, 1.6])("offers a safe route through every pattern at %sx", (mul) => {
-    // M1/T2 use a roof, C1/C2 jump the clear barrier, M2/T1/T3/T4/C3 use an open lane.
+    // M1/T2 jump the coin line, C1/C2 jump the clear barrier, M2/T1/T3/T4/C3 use an open lane.
     for (const [seed, lane, jump] of [
-      [22, 1, true],
+      [22, 0, true],
       [24, 0, false],
       [26, 0, false],
-      [6, 0, true],
+      [6, 1, true],
       [18, 0, false],
       [20, 0, false],
       [14, 0, true],
@@ -125,7 +127,8 @@ describe("solo formations", () => {
       s.nextSpawnAt = Infinity;
       s.lane = lane;
       s.x = LANES[lane];
-      const target = s.entities.find((e) => e.lane === lane);
+      const row = s.entities.filter((e) => e.lane === lane);
+      const target = row[1] ?? row[0];
       let jumped = false;
       while (!s.dead && s.entities.length) {
         if (

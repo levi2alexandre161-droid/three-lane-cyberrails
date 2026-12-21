@@ -19,7 +19,6 @@ import {
   LANES,
   LANE_W,
   TRAIN_H,
-  ROOF_H,
   type SimState,
 } from "../sim/sim";
 import { hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
@@ -74,7 +73,6 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         if (!g) continue;
         g.visible = true;
         g.position.set(x, 0, e.z);
-        g.scale.y = s.solo ? ROOF_H / (TRAIN_H + 0.1) : 1;
         const body = g.children[0] as Mesh | undefined;
         if (body) body.scale.z = e.len;
         const under = g.children[1];
