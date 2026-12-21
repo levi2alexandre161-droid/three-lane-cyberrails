@@ -93,7 +93,6 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
             <Button variant="hero" disabled={busy} onClick={() => void act(() => create())}>Criar Sala</Button>
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void act(() => enter(roomCode)); }}><Input aria-label="Código da sala" placeholder="4 dígitos" inputMode="numeric" maxLength={4} value={roomCode} onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ""))} /><Button type="submit" disabled={busy}>Entrar na Sala</Button></form>
             {invites.map((i) => <div key={i.id} className="rounded-xl border border-border p-3"><p>{people[i.from]?.name ?? "Um amigo"} convidou você · Sala {i.code}</p><div className="mt-2 flex gap-2"><Button disabled={busy} onClick={() => void act(async () => { await enter(i.code); await deleteDoc(doc(db(), "duelInvites", i.id)); })}>Entrar no duelo</Button><Button disabled={busy} variant="secondary" onClick={() => void act(async () => { await deleteDoc(doc(db(), "duelInvites", i.id)); })}>Recusar convite</Button></div></div>)}
-            <p className="text-xs text-muted-foreground">Prêmio extra previsto: 1.000 moedas. Pagamento indisponível até ativar a validação segura no Firebase.</p>
           </>}
         </>}
       </DialogContent>

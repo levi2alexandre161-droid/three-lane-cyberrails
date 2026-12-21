@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, afterAll, describe, it } from 'vitest';
 import { initializeTestEnvironment, assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { doc, setDoc, getDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, writeBatch, collection, getDocs, query, where, deleteDoc } from 'firebase/firestore';
 import { ref, set, update, get, serverTimestamp as realtimeTimestamp } from 'firebase/database';
 import { DEFAULT_MAP } from '../lib/data';
 
@@ -11,12 +11,9 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
   const token = (id: string) => ({ email: `${id}@example.test`, email_verified: true });
   const context = (uid: string) => env.authenticatedContext(uid, token(uid));
   beforeAll(async () => {
-    const original = readFileSync('firestore.rules','utf8');
-    const end = original.lastIndexOf('  }');
-    const combined = original.slice(0,end) + readFileSync('firebase/social.rules.fragment','utf8') + original.slice(end);
     env = await initializeTestEnvironment({ projectId: 'demo-cyber-rails',
       database: { host:'127.0.0.1', port:9000, rules:readFileSync('firebase/database.rules.json','utf8') },
-      firestore: { host:'127.0.0.1', port:8085, rules:combined },
+      firestore: { host:'127.0.0.1', port:8085, rules:readFileSync('firestore.rules','utf8') },
     });
   });
   beforeEach(async () => { await env.clearDatabase(); await env.clearFirestore(); });
@@ -34,7 +31,10 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
   };
   it('creates a social profile and unique code without modifying existing profiles', async () => {
     await env.withSecurityRulesDisabled(async (admin) => { await setDoc(doc(admin.firestore(),'profiles','alice'),{ display_name:'alice',equipped_skin:'volt',best_time_ms:0 }); });
-    const db=context('alice').firestore(); const batch=writeBatch(db);
+    const db=env.authenticatedContext('alice',{email_verified:false}).firestore();
+    await assertSucceeds(getDoc(doc(db,'socialProfiles','alice')));
+    await assertSucceeds(getDoc(doc(db,'friendCodes','CR0001')));
+    const batch=writeBatch(db);
     batch.set(doc(db,'socialProfiles','alice'),{ uid:'alice',code:'CR0001',name:'alice',skin:'volt',best:0 });
     batch.set(doc(db,'friendCodes','CR0001'),{uid:'alice'});
     await assertSucceeds(batch.commit());
@@ -44,6 +44,11 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
   it('only the recipient accepts a friendship request', async () => {
     await seedSocial();
     await assertSucceeds(setDoc(doc(context('alice').firestore(),'friendRequests','alice_bob'),{from:'alice',to:'bob',members:['alice','bob'],status:'pending'}));
+    const db = context('bob').firestore();
+    await assertSucceeds(getDocs(query(collection(db,'friendRequests'),where('members','array-contains','bob'))));
+    await assertSucceeds(getDoc(doc(db,'socialProfiles','alice')));
+    await assertFails(getDocs(collection(db,'friendCodes')));
+    await assertFails(getDoc(doc(context('eve').firestore(),'socialProfiles','alice')));
     await assertFails(updateDoc(doc(context('alice').firestore(),'friendRequests','alice_bob'),{status:'accepted'}));
     await assertFails(getDoc(doc(context('eve').firestore(),'friendRequests','alice_bob')));
     await assertSucceeds(updateDoc(doc(context('bob').firestore(),'friendRequests','alice_bob'),{status:'accepted'}));
@@ -55,6 +60,10 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     await assertFails(setDoc(doc(context('alice').firestore(),'duelInvites','invite'),invite));
     await env.withSecurityRulesDisabled(async (admin) => { await setDoc(doc(admin.firestore(),'friendRequests','alice_bob'),{from:'alice',to:'bob',members:['alice','bob'],status:'accepted'}); });
     await assertSucceeds(setDoc(doc(context('alice').firestore(),'duelInvites','invite'),invite));
+    const db = context('bob').firestore();
+    await assertSucceeds(getDocs(query(collection(db,'duelInvites'),where('to','==','bob'))));
+    await assertFails(deleteDoc(doc(context('eve').firestore(),'duelInvites','invite')));
+    await assertSucceeds(deleteDoc(doc(db,'duelInvites','invite')));
   });
   it('denies visitors, unverified accounts and forged room results', async () => {
     await seedRoom();
