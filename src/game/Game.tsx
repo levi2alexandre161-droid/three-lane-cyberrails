@@ -24,6 +24,7 @@ import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
+import { NewsDialog } from "./NewsDialog";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, rewardFor } from "./sim/reward";
@@ -466,11 +467,12 @@ export function Game() {
                   </Link>
                 </Button>
               </nav>
-              <div className="mt-2 flex gap-2">
+              <div className="mt-2 grid grid-cols-[1fr_auto] gap-2 min-[360px]:grid-cols-[1.15fr_1fr_auto] max-[448px]:[&>button]:gap-1 max-[448px]:[&>button]:px-1 max-[448px]:[&>button]:text-xs">
                 {settingsButton}
+                <NewsDialog />
                 <Button
                   variant="secondary"
-                  className="size-11 shrink-0"
+                  className="col-start-2 row-start-1 size-11 min-[360px]:col-start-3"
                   aria-label={muted ? "Ativar som" : "Silenciar som"}
                   onClick={toggleSound}
                 >
