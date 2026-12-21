@@ -110,7 +110,7 @@ export function Game() {
   const duelTimeEl = useRef<HTMLSpanElement>(null);
 
   const setPhase = useCallback((p: Phase) => {
-    if (p === "running") unlock();
+    if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
     phaseRef.current = p;
     setPhaseState(p);
   }, [unlock]);
@@ -133,11 +133,13 @@ export function Game() {
   const exitDuel = () => { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); };
 
   const start = useCallback(() => {
-    if (duel.code) return;
+    if (duel.code || phaseRef.current === "launch") return;
     sim.current = createSim(Date.now(), Number(map.speed_mul) || 1);
     actions.current.length = 0;
     setResult(null);
-    setPhase("running");
+    const animate = phaseRef.current === "menu" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setPhase(animate ? "launch" : "running");
     runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [map.speed_mul, user, setPhase, duel.code]);
 
@@ -146,7 +148,13 @@ export function Game() {
     duel.publish(s);
     const ms = s.time * 1000;
     if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
-    if (timeEl.current) timeEl.current.textContent = formatTime(ms);
+    if (timeEl.current) {
+      timeEl.current.textContent = formatTime(ms);
+      if (!duel.code) {
+        const tier = ms >= 180000 ? "gold" : ms >= 60000 ? "violet" : "cyan";
+        if (timeEl.current.dataset["tier"] !== tier) timeEl.current.dataset["tier"] = tier;
+      }
+    }
     if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
     if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
   }, [duel.publish, duel.code, soundFrame]);
@@ -294,6 +302,7 @@ export function Game() {
         phase={phaseRef}
         actions={actions}
         onFrame={onFrame}
+        onLaunched={() => setPhase(document.hidden ? "paused" : "running")}
         onDeath={onDeath}
         onSunk={phase === "sinking" ? () => setPhase("over") : undefined}
         skinId={skinId}
@@ -309,22 +318,27 @@ export function Game() {
 
       {/* HUD */}
       {(phase === "running" || phase === "paused") && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5">
-          <div className="clear-panel px-4 py-2">
-            <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+        <div className={duel.code
+          ? "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5"
+          : "solo-hud pointer-events-none absolute inset-x-0 top-0 grid items-start px-3 sm:px-5"
+        }>
+          <div className={duel.code ? "clear-panel px-4 py-2" : "contents"}>
+            <div className={duel.code ? "text-[10px] font-semibold uppercase tracking-widest text-muted-foreground" : "sr-only"}>
               Tempo
             </div>
             <span
               ref={timeEl}
               data-testid="hud-time"
-              className="font-display text-3xl font-bold tabular-nums sm:text-4xl"
+              className={duel.code
+                ? "font-display text-3xl font-bold tabular-nums sm:text-4xl"
+                : "solo-clock font-display font-bold tabular-nums"}
             >
               00:00.0
             </span>
           </div>
-          <div className="flex items-start gap-2">
-            <div className="clear-panel px-4 py-2 text-right">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+          <div className={duel.code ? "flex items-start gap-2" : "contents"}>
+            <div className={duel.code ? "clear-panel px-4 py-2 text-right" : "solo-stats"}>
+              <div className={duel.code ? "text-[10px] font-semibold uppercase tracking-widest text-muted-foreground" : "sr-only"}>
                 Multiplicador
               </div>
               <span
@@ -344,8 +358,10 @@ export function Game() {
             <Button
               variant="secondary"
               size="icon"
-              className="pointer-events-auto size-12 rounded-xl"
+              className={duel.code ? "pointer-events-auto size-12 rounded-xl"
+                : "pointer-events-auto col-start-3 row-start-1 size-11 justify-self-end rounded-xl transition-transform active:scale-95"}
               aria-label="Pausar"
+              hidden={phase === "paused"}
               disabled={!!duel.code}
               onClick={() => setPhase(phase === "running" ? "paused" : "running")}
             >
@@ -357,7 +373,7 @@ export function Game() {
 
       {/* MENU */}
       {phase === "menu" && (
-        <div className="absolute inset-0 touch-pan-y overflow-y-auto menu-shade">
+        <div className="absolute inset-0 touch-pan-y overflow-y-auto menu-shade motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
           <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-3 px-4 py-5">
             <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
               <Logo />
@@ -428,12 +444,12 @@ export function Game() {
                 </label>
               )}
 
-              <Button variant="hero" size="xl" className="mt-4 w-full" onClick={start}>
+              <Button variant="hero" size="xl" className="mt-4 w-full transition-transform active:scale-95" onClick={start}>
                 <Play /> Jogar
               </Button>
               <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />
 
-              <nav className="mt-3 grid grid-cols-3 gap-2">
+              <nav className="mt-3 grid grid-cols-3 gap-2 [&>a]:transition-transform [&>a]:active:scale-95">
                 <Button asChild variant="secondary" className="h-12">
                   <Link to="/loja">
                     <ShoppingBag /> Loja
@@ -509,22 +525,31 @@ export function Game() {
       </div>}
       {duel.code && phase === "running" && <div className="clear-panel pointer-events-none absolute inset-x-4 top-32 mx-auto max-w-sm p-3 text-center text-sm" aria-live="off">Você: <span ref={duelTimeEl}>00:00.0</span> × {duel.opponent?.name ?? "Amigo"}: {formatTime(duel.opponentState?.score ?? 0)}{duel.opponent && !duel.opponent.connected && <p className="text-gold">Amigo desconectado</p>}{duel.error && <p className="text-destructive">{duel.error}</p>}</div>}
       {phase === "paused" && (
-        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
-          <div className="rise-in clear-panel w-full max-w-xs p-6 text-center">
-            <h2 className="text-2xl font-bold">Pausado</h2>
-            <div className="mt-5 grid gap-2">
+        <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/70 p-4 motion-safe:animate-in motion-safe:fade-in">
+          <section
+            role="dialog"
+            aria-label="Corrida pausada"
+            className="rise-in clear-panel w-full max-w-xs border-azure/30 p-5 text-center"
+          >
+            <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-widest text-azure">
+              <Pause className="size-4" /> Corrida pausada
+            </div>
+            <h2 className="mt-2 font-display text-4xl font-bold tabular-nums">
+              {formatTime(sim.current.time * 1000)}
+            </h2>
+            <div className="mt-5 grid gap-2 [&>button]:min-h-11 [&>button]:transition-transform [&>button]:active:scale-95">
               <Button variant="hero" size="lg" onClick={() => setPhase("running")}>
                 <Play /> Continuar
               </Button>
-              {settingsButton}
               <Button variant="secondary" size="lg" onClick={start}>
                 <RotateCcw /> Reiniciar
               </Button>
+              {settingsButton}
               <Button variant="ghost" size="lg" onClick={() => setPhase("menu")}>
-                <Home /> Menu
+                <Home /> Menu Principal
               </Button>
             </div>
-          </div>
+          </section>
         </div>
       )}
 

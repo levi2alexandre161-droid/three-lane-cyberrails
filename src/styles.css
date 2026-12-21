@@ -236,3 +236,47 @@
     padding-bottom: max(1rem, env(safe-area-inset-bottom));
   }
 }
+
+/* Solo HUD keeps the clock centered independently of score width. */
+.solo-hud {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+.solo-clock {
+  --neon: oklch(0.84 0.13 210);
+  grid-area: 1 / 2;
+  padding: 0.45rem clamp(0.65rem, 4vw, 1.4rem);
+  border-radius: 1rem;
+  background: oklch(0.15 0.04 275 / 82%);
+  border: 1px solid color-mix(in oklab, var(--neon) 60%, transparent);
+  color: oklch(0.99 0.01 220);
+  font-size: clamp(1.55rem, 7vw, 2.25rem);
+  line-height: 1.2;
+  letter-spacing: 0.035em;
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--neon) 40%, transparent);
+  transition: box-shadow 450ms, text-shadow 450ms, border-color 450ms;
+}
+.solo-clock[data-tier="violet"] {
+  --neon: oklch(0.77 0.19 305);
+}
+.solo-clock[data-tier="gold"] {
+  --neon: oklch(0.86 0.16 88);
+}
+.solo-clock:is([data-tier="violet"], [data-tier="gold"]) {
+  border-color: var(--neon);
+  box-shadow: 0 0 18px color-mix(in oklab, var(--neon) 40%, transparent);
+  text-shadow: 0 0 10px var(--neon);
+}
+.solo-stats {
+  grid-area: 1 / 1;
+  justify-self: start;
+  padding: 0.25rem 0.5rem;
+  background: oklch(0.15 0.04 275 / 78%);
+  border-radius: 0.75rem;
+}
+.solo-stats > span {
+  display: block;
+  color: oklch(0.84 0.13 210);
+  font-size: 1rem;
+  line-height: 1.25;
+}

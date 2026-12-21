@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { PerspectiveCamera, Shape, Vector3, type Group } from "three";
+import { PerspectiveCamera, Quaternion, Shape, Vector3, type Group } from "three";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
@@ -15,13 +15,14 @@ import { createEffectPool, emitSparks } from "./effectPool";
 import { GhostRunner } from "./GhostRunner";
 import type { GhostState } from "../online/types";
 
-export type Phase = "menu" | "running" | "paused" | "sinking" | "over";
+export type Phase = "menu" | "launch" | "running" | "paused" | "sinking" | "over";
 
 interface Shared {
   sim: { current: SimState };
   phase: { current: Phase };
   actions: { current: Action[] };
   onFrame: (s: SimState) => void;
+  onLaunched: () => void;
   onDeath: (s: SimState) => void;
   onSunk: (() => void) | undefined;
 }
@@ -44,6 +45,7 @@ function Stepper({
   phase,
   actions,
   onFrame,
+  onLaunched,
   onDeath,
   onSunk,
   skinId,
@@ -57,6 +59,9 @@ function Stepper({
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
   const menuTime = useRef(0);
+  const launch = useMemo(() => ({
+    start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
+  }), []);
   const deathTime = useRef(0);
   const effects = useMemo(createEffectPool, []);
   const { camera, size } = useThree();
@@ -109,7 +114,7 @@ function Stepper({
     if (phase.current === "sinking") m.mode = "idle";
     if (player.current && phase.current !== "sinking") {
       if (phase.current !== "over") player.current.visible = true;
-      player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
+      if (phase.current !== "launch") player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
     }
 
     if (stars.current) {
@@ -134,10 +139,32 @@ function Stepper({
       camX.current = s.x * 0.7;
       return;
     }
+    const launching = phase.current === "launch";
+    if (launching && launch.start < 0) {
+      launch.start = clock.elapsedTime;
+      launch.position.copy(camera.position);
+      launch.rotation.copy(camera.quaternion);
+      launch.x = player.current?.position.x ?? 0;
+      camX.current = 0;
+    }
     camX.current += (s.x * 0.7 - camX.current) * (1 - Math.exp(-6 * dt));
     camera.position.set(camX.current, portrait ? 4.9 : 4.2, portrait ? 7.6 : 7);
     LOOK.set(camX.current * 0.85, 1.5, -9);
     camera.lookAt(LOOK);
+    if (launching) {
+      const t = Math.min(1, (clock.elapsedTime - launch.start) / 0.8);
+      const ease = t * t * (3 - 2 * t);
+      camera.position.lerp(launch.position, 1 - ease);
+      camera.quaternion.slerp(launch.rotation, 1 - ease);
+      // Visual hop only. Physics and the clock start after landing.
+      const hop = Math.max(0, Math.min(1, (t - 0.14) / 0.72));
+      m.mode = hop > 0 && hop < 1 ? "air" : "run";
+      player.current?.position.set(launch.x * (1 - ease), 2.6 * hop * (1 - hop), 0);
+      if (t === 1) {
+        launch.start = -1;
+        onLaunched();
+      }
+    }
   });
 
   return (
