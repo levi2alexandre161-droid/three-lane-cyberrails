@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, createSoloSim, LANES, TRAIN_H, step, type SimState } from "../game/sim/sim";
+import {
+  applyAction,
+  createSim,
+  createSoloSim,
+  LANES,
+  TRAIN_H,
+  step,
+  type SimState,
+} from "../game/sim/sim";
 
 function course() {
   const s = createSoloSim(1);
@@ -159,9 +167,51 @@ describe("solo formations", () => {
     expect(s.cause).toBe("coin");
   });
 
+  it.each([1, 2, 3, 6, 7, 8, 12, 4137])(
+    "reuses the original draw on classic turns, seed %i",
+    (seed) => {
+      const original = createSim(seed);
+      const solo = createSoloSim(seed);
+      solo.solo!.classicLeft = 1;
+      for (const s of [original, solo]) {
+        s.nextSpawnAt = 0;
+        step(s, 1 / 60);
+      }
+      // Approaching trains have a different lead distance to keep the previous row clear.
+      const draw = (s: SimState) =>
+        s.entities.map(({ kind, lane, len, vz, variant }) => ({ kind, lane, len, vz, variant }));
+      expect(draw(solo)).toEqual(draw(original));
+    },
+  );
+
+  it("finishes a formation chain before running two original cycles", () => {
+    const s = firstWave(20);
+    const next = () => {
+      const id = s.nextId;
+      const at = s.nextSpawnAt;
+      for (let i = 0; s.nextSpawnAt === at && i < 400; i++) {
+        step(s, 1 / 30);
+        s.dead = false;
+        s.cause = null;
+      }
+      expect(s.nextId).toBeGreaterThan(id);
+    };
+    expect(s.solo?.follow).toEqual([2, 0]);
+    next();
+    next();
+    expect(s.solo?.follow).toEqual([]);
+    expect(s.solo?.classicLeft).toBe(2);
+    next();
+    expect(s.solo?.classicLeft).toBe(1);
+    next();
+    expect(s.solo?.classicLeft).toBe(0);
+  });
+
   it.each([0.7, 1, 1.6])("keeps trios and a clear reaction interval at %sx", (mul) => {
     const s = firstWave(22, mul);
     const groups = new Map<number, number>();
+    const occupied = new Map<number, number>();
+    let maxGap = 0;
     let group = 0,
       next = 1,
       previous = 0,
@@ -171,6 +221,7 @@ describe("solo formations", () => {
         const row = s.entities.filter((e) => e.id >= next);
         next = s.nextId;
         group++;
+        occupied.set(group, new Set(row.map((e) => e.lane)).size);
         for (const e of row) groups.set(e.id, group);
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
@@ -182,7 +233,12 @@ describe("solo formations", () => {
       for (const e of s.entities) {
         if (e.z + e.len / 2 + (e.ramp ?? 0) < -0.3 || e.z - e.len / 2 > 0.3) continue;
         const current = groups.get(e.id)!;
-        if (previous !== current) expect(s.time - last).toBeGreaterThan(1.3);
+        if (previous && previous !== current) {
+          const lanes = occupied.get(previous);
+          const gap = s.time - last;
+          expect(gap).toBeGreaterThan(lanes === 3 ? 0.8 : lanes === 2 ? 0.35 : 0.25);
+          maxGap = Math.max(maxGap, gap);
+        }
         previous = current;
         last = s.time;
       }
@@ -190,7 +246,8 @@ describe("solo formations", () => {
       s.dead = false;
       s.cause = null;
     }
-    expect(group).toBeGreaterThan(30);
+    expect(maxGap).toBeLessThan(2.3);
+    expect(group).toBeGreaterThan(65 * mul);
   });
 });
 

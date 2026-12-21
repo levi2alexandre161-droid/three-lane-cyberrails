@@ -28,6 +28,7 @@ const DIZZY_DURATION = 3;
 const BOOST_WINDOW = 0.2;
 const OBSTACLE_HALF_W = 0.95;
 const COIN_SPACING = 1.6;
+const MAX_APPROACH = 14;
 export const BARRIER_POOL = 14;
 
 export type EntityKind = "train" | "barrier" | "bar" | "coin";
@@ -52,6 +53,8 @@ interface SoloState {
   roof: boolean;
   slope: number;
   follow: number[];
+  classicLeft: number;
+  infill?: { at: number; lane: number };
 }
 
 export interface SimState {
@@ -105,7 +108,7 @@ export function createSim(seed = 1, speedMul = 1): SimState {
 }
 
 export function createSoloSim(seed: number, speedMul = 1): SimState {
-  return { ...createSim(seed, speedMul), solo: { roof: false, slope: 0, follow: [] } };
+  return { ...createSim(seed, speedMul), solo: { roof: false, slope: 0, follow: [], classicLeft: 0 } };
 }
 
 function rand(s: SimState): number {
@@ -187,8 +190,17 @@ function availableWindow(s: SimState, front: number, back: number, vz = 0) {
   return { a, b };
 }
 
-// Solo uses the same three independent lane rolls. Pick patterns within the
-// rolled coin budget, so more train patterns never dilute the coin lines.
+// Original cycle, shared with duels. Solo also reserves space for complete formations.
+function classicSpacing(s: SimState) {
+  return Math.max(11, 20 - s.time * 0.08);
+}
+
+function spawnClassic(s: SimState) {
+  s.nextSpawnAt += classicSpacing(s);
+  if (rand(s) < 0.55 && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
+  else spawnSoftRow(s);
+}
+
 function spawnSolo(s: SimState, solo: SoloState) {
   // A row can need three slots of either barrier type. Never spawn invisible hazards.
   let low = 0;
@@ -201,21 +213,73 @@ function spawnSolo(s: SimState, solo: SoloState) {
     s.nextSpawnAt = s.distance + 1;
     return;
   }
+  const first = s.entities.length;
+  const eta = arrival(s, -SPAWN_Z, 0);
+  const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 1)) * s.speedMul;
+  s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
+  const special =
+    solo.follow.length > 0 ||
+    (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
+  if (special) {
+    spawnFormation(s, solo, eta, Math.min(MAX_SPEED, BASE_SPEED + ACCEL * eta) * s.speedMul);
+    solo.classicLeft = 2;
+    s.lastFullCoinsAt = -Infinity;
+  } else {
+    if (solo.classicLeft) solo.classicLeft--;
+    spawnClassic(s);
+  }
+
+  // An empty roll must not cost an entire interval. Retry the original soft
+  // generator, with a bounded fallback to a single avoidable trio.
+  for (let retry = 0; retry < 2 && first === s.entities.length; retry++) spawnSoftRow(s);
+  if (first === s.entities.length) addCoinLine(s, Math.floor(rand(s) * 3), SPAWN_Z);
+
+  let depth = 0;
+  let tailClearance = 0;
+  let blocked = 0;
+  let approaching = 0;
+  let exit = eta;
+  for (let i = first; i < s.entities.length; i++) {
+    const e = s.entities[i]!;
+    blocked |= 1 << e.lane;
+    const back = -e.z + e.len / 2;
+    const leaves = arrival(s, back + PLAYER_HALF_D, e.vz);
+    exit = Math.max(exit, leaves);
+    depth = Math.max(depth, back + SPAWN_Z - e.vz * (leaves - s.time));
+    if (e.vz > 0) {
+      approaching |= 1 << e.lane;
+      // A following train must never materialize in front of an approaching one.
+      const clear = arrival(s, back + SPAWN_Z, e.vz);
+      tailClearance = Math.max(tailClearance, back + SPAWN_Z - e.vz * (clear - s.time));
+    }
+  }
+  if (special) s.windows.push({ a: eta, b: exit, lanes: [] });
+  // A full jump after a forced dodge, a lane change after an open row.
+  const oneLane = blocked === 1 || blocked === 2 || blocked === 4;
+  const reaction = blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
+  // Leave enough distance that even the fastest oncoming train cannot catch
+  // this row before the row is recycled behind the camera.
+  const clearance = (DESPAWN_Z * MAX_APPROACH) / (speed + MAX_APPROACH) + 0.5;
+  const gap = Math.max(speed * reaction + 2 * PLAYER_HALF_D, clearance);
+  const interval = Math.max(classicSpacing(s), tailClearance + 1, depth + gap);
+  s.nextSpawnAt = Math.max(s.nextSpawnAt, s.distance + interval);
+
+  // Use a free rail for a classic trio while the train traverses the spawn plane.
+  if (approaching && interval - depth > speed * 1.65 + 4) {
+    const free = [0, 1, 2].filter((lane) => !(approaching & (1 << lane)));
+    const lane = free[Math.floor(rand(s) * free.length)]!;
+    solo.infill = { at: s.distance + (interval + depth) / 2 - COIN_SPACING, lane };
+  }
+}
+
+function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed: number) {
   const rolls = LANES.map(() => rand(s));
   const lines = rolls.filter((r) => r < 0.3).length;
   const pick = rand(s);
   const lane = Math.floor(rand(s) * 3);
   const others = [0, 1, 2].filter((i) => i !== lane);
-  const eta = arrival(s, -SPAWN_Z, 0);
-  const crossingSpeed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * eta) * s.speedMul;
-  const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 2)) * s.speedMul;
-  // Reserve the empty interval after the last edge, including the player's depth.
-  const gap = Math.max(22 + speed * 0.3, speed * 1.35 + 2 * PLAYER_HALF_D);
-  let depth = 0;
-
   function barrier(i: number, high = false, offset = 0) {
     add(s, high ? "bar" : "barrier", i, SPAWN_Z - offset - 0.2, 0.4);
-    depth = Math.max(depth, offset + 0.4);
   }
   function coins(i: number, offset = 0, arc = false) {
     const line = s.nextId;
@@ -226,7 +290,6 @@ function spawnSolo(s: SimState, solo: SoloState) {
         const dt = ((j - 1) * COIN_SPACING) / crossingSpeed;
         coin.y = COIN_Y + JUMP_V ** 2 / (2 * GRAVITY) - GRAVITY * dt ** 2 / 2;
       }
-      depth = Math.max(depth, SPAWN_Z - z + COIN_R);
     }
   }
   function trains(lanes: number[], pairedJump = false) {
@@ -244,12 +307,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
     if (pairedJump && ramp && lanes.length === 1) {
       const back = lead + len + crossingSpeed * 0.42;
       add(s, "train", lanes[0]!, SPAWN_Z - back - 8, 16);
-      depth = back + 16;
-      return ramp;
     }
-    // Wait until the actual tail clears the spawn plane, even at the slowest map speed.
-    const travel = lead + len + gap;
-    depth = Math.max(depth, lead + len - vz * (arrival(s, travel, vz) - s.time));
     return ramp;
   }
 
@@ -290,7 +348,13 @@ function spawnSolo(s: SimState, solo: SoloState) {
       else if (r < 0.62) barrier(i, r >= 0.48);
     });
   }
-  s.nextSpawnAt = s.distance + depth + gap;
+}
+
+function addCoinLine(s: SimState, lane: number, z: number) {
+  const coinLine = s.nextId;
+  for (let i = 0; i < 3; i++) {
+    add(s, "coin", lane, z - i * COIN_SPACING, COIN_R * 2, 0, coinLine);
+  }
 }
 
 function spawnSoftRow(s: SimState): void {
@@ -313,10 +377,7 @@ function spawnSoftRow(s: SimState): void {
   const barrierIds: number[] = [];
   rolls.forEach((r, lane) => {
     if (r < 0.3) {
-      const coinLine = s.nextId;
-      for (let i = 0; i < 3; i++) {
-        add(s, "coin", lane, z - i * COIN_SPACING, COIN_R * 2, 0, coinLine);
-      }
+      addCoinLine(s, lane, z);
     } else if (
       window &&
       r < 0.62 &&
@@ -361,9 +422,10 @@ function spawnTrains(s: SimState): boolean {
   // Keep the roll if spacing rejects a spawn, so retries don't favor parked trains.
   s.nextTrainMoving ??= rand(s) >= 0.8;
   const vz = s.nextTrainMoving ? 5 + rand(s) * 9 : 0;
-  const z = SPAWN_Z - len / 2;
-  const enter = arrival(s, -SPAWN_Z - PLAYER_HALF_D, vz);
-  const exit = arrival(s, -SPAWN_Z + len + PLAYER_HALF_D, vz);
+  const front = s.solo && vz ? SPAWN_Z - vz * (arrival(s, -SPAWN_Z, 0) - s.time) : SPAWN_Z;
+  const z = front - len / 2;
+  const enter = arrival(s, -front - PLAYER_HALF_D, vz);
+  const exit = arrival(s, -front + len + PLAYER_HALF_D, vz);
   const free = [0, 1, 2].filter(
     (lane) =>
       !s.windows.some((w) => w.a > enter && w.lanes.includes(lane)) &&
@@ -383,9 +445,9 @@ function spawnTrains(s: SimState): boolean {
     let end = exit;
     const stops: number[] = [];
     for (const lane of lanes) {
-      const { gap, barrier } = nearestBarrier(s, lane, SPAWN_Z);
+      const { gap, barrier } = nearestBarrier(s, lane, front);
       if (!barrier || gap > vz * (exit - s.time)) continue;
-      end = Math.max(end, arrival(s, -SPAWN_Z - gap + len + PLAYER_HALF_D, 0));
+      end = Math.max(end, arrival(s, -front - gap + len + PLAYER_HALF_D, 0));
       stops.push(barrier.id);
     }
     const margin = TRAIN_MARGIN + 2 / 60;
@@ -542,12 +604,14 @@ function advance(s: SimState, dt: number): void {
   }
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
 
+  if (s.solo?.infill && s.distance >= s.solo.infill.at) {
+    addCoinLine(s, s.solo.infill.lane, SPAWN_Z);
+    delete s.solo.infill;
+  }
   if (s.solo && s.distance >= s.nextSpawnAt) {
     spawnSolo(s, s.solo);
   } else if (s.distance >= s.nextSpawnAt) {
-    s.nextSpawnAt += Math.max(11, 20 - s.time * 0.08);
-    if (rand(s) < 0.55 && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
-    else spawnSoftRow(s);
+    spawnClassic(s);
   }
 
   for (const e of s.entities) {
