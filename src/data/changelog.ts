@@ -1,9 +1,11 @@
 // Adicione cada atualização no início da lista. A primeira recebe o selo MAIS RECENTE.
 export const changelog = [
   {
-    title: "Tela cheia, eventos dinâmicos e rampas neon",
+    title: "CYBER RAILS offline e suporte oficial",
     date: "21/12/2026",
     added: [
+      "Modo Offline (PWA instalável) — abra o jogo com internet uma vez e aguarde o download. Depois, jogue solo sem conexão. As moedas e o recorde offline ficam neste dispositivo, separados da conta e do ranking.",
+      "Créditos e suporte oficial no topo do menu — siga @fmt.levi00 no TikTok ou envie sugestões e denúncias por e-mail.",
       "Ative a Tela Cheia pelo ícone no topo do menu. Ao tocar em Jogar, o jogo também tenta ativá-la automaticamente.",
       "Eventos Dinâmicos trazem patrulhas de drones, um expresso lateral e efeitos de clima neon durante a corrida.",
       "Siga as setas neon nos trens parados para subir a rampa, correr pelo teto e saltar para outro trem.",

@@ -1,0 +1,87 @@
+import { useSyncExternalStore } from "react";
+import type { MapRow } from "./types";
+import { rewardFor } from "../game/sim/reward";
+
+export const offlineMessage = "Modo Offline: conecte-se à internet para acessar este recurso.";
+
+function subscribe(sync: () => void) {
+  window.addEventListener("online", sync);
+  window.addEventListener("offline", sync);
+  return () => {
+    window.removeEventListener("online", sync);
+    window.removeEventListener("offline", sync);
+  };
+}
+export const useOnline = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => navigator.onLine,
+    () => true,
+  );
+
+export type Loadout = { skin: string; trail: string | null; map: MapRow };
+type Stats = { best: number; coins: number };
+const profileKey = "cyberrails.offlineProfile";
+
+export function rememberProfile(uid: string, gear: Loadout) {
+  try {
+    localStorage.setItem(profileKey, JSON.stringify({ uid, ...gear }));
+  } catch {
+    /* Private mode */
+  }
+}
+export function forgetProfile() {
+  try {
+    localStorage.removeItem(profileKey);
+  } catch {
+    /* Private mode */
+  }
+}
+export function readProfile() {
+  try {
+    const data = JSON.parse(localStorage.getItem(profileKey) ?? "null");
+    if (
+      typeof data?.uid === "string" &&
+      typeof data.skin === "string" &&
+      (data.trail === null || typeof data.trail === "string") &&
+      typeof data.map?.id === "string" &&
+      typeof data.map.name === "string" &&
+      Number.isFinite(data.map.speed_mul) &&
+      data.map.speed_mul > 0 &&
+      ["sky_color", "fog_color", "accent_color", "train_color", "ground_color"].every(
+        (k) => typeof data.map[k] === "string",
+      )
+    )
+      return data as Loadout & { uid: string };
+  } catch {
+    /* Missing or invalid cache */
+  }
+  return null;
+}
+
+// Never merge local scores with Firestore, even when a run spans a reconnection.
+function readAll(): Record<string, Stats> {
+  try {
+    const data = JSON.parse(localStorage.getItem("offline_stats") ?? "{}");
+    if (data && typeof data === "object" && !Array.isArray(data)) return data;
+  } catch {
+    /* Private mode or damaged storage */
+  }
+  return {};
+}
+export function readStats(key: string): Stats {
+  const stats = readAll()[key];
+  return stats && Number.isSafeInteger(stats.best) && Number.isSafeInteger(stats.coins)
+    ? stats
+    : { best: 0, coins: 0 };
+}
+export function saveLocalRun(key: string, ms: number) {
+  const old = readStats(key);
+  const next = { best: Math.max(ms, old.best), coins: old.coins + rewardFor(ms) };
+  try {
+    localStorage.setItem("offline_stats", JSON.stringify({ ...readAll(), [key]: next }));
+    return { ...next, newRecord: ms > old.best };
+  } catch {
+    return null;
+  }
+}

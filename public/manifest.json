@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "CYBER RAILS",
+  "short_name": "CYBER RAILS",
+  "description": "Corra pelos trilhos e desvie de trens e moedas. Jogue solo até sem internet.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0b0920",
+  "background_color": "#0b0920",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
