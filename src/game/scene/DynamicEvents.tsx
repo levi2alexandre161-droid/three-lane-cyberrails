@@ -42,12 +42,12 @@ export function DynamicEvents({ sim, phase, map, clock, banner, factor }: {
       previous.current = s;
     }
     const running = phase.current === "running" && !s.dead;
-    if (running) advanceEvents(clock, s.time);
+    if (running && !s.solo) advanceEvents(clock, s.time);
     const active = running || phase.current === "paused";
     if (!active) clock.intensity = 0;
     const age = s.time - clock.start;
     const storm = active && s.solo?.events?.kind === "storm";
-    const kind = !active ? null : storm ? "weather" : clock.kind;
+    const kind = !active ? null : storm ? "weather" : s.solo ? null : clock.kind;
     const b = banner.current;
     if (b) {
       b.hidden = storm || !running || !kind || age >= 2.8;

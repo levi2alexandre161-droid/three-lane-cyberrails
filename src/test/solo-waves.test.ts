@@ -24,6 +24,28 @@ function ticks(s: SimState, n: number) {
 }
 
 describe("solo train roofs", () => {
+  it("keeps a whole line attached to its moving train as the train stops", () => {
+    const s = course();
+    s.lane = 0;
+    s.x = LANES[0];
+    train(s, 1, -36, 10);
+    const carrier = s.entities[0]!;
+    s.entities.push({ id: s.nextId++, kind: "barrier", lane: 1, z: -33.8, len: 0.4, vz: 0, variant: 0 });
+    const coins = Array.from({ length: 4 }, (_, i) => ({
+      id: s.nextId++, kind: "coin" as const, lane: 1, z: carrier.z - i * 1.6, len: 0.7,
+      vz: carrier.vz, variant: 0, y: TRAIN_H + 0.8, wall: true, carrier, carrierId: carrier.id,
+    }));
+    const offsets = coins.map(coin => coin.z - carrier.z);
+    s.entities.push(...coins);
+    ticks(s, 2);
+    expect(carrier.vz).toBe(10);
+    ticks(s, 24);
+    expect(carrier.vz).toBe(0);
+    for (let i = 0; i < coins.length; i++) {
+      expect(coins[i]!.z - carrier.z).toBeCloseTo(offsets[i]!);
+      expect(coins[i]!.y).toBeGreaterThan(TRAIN_H);
+    }
+  });
   it.each([0, 10])("lands on a train with a normal jump at vz=%s", (vz) => {
     const s = course();
     train(s, 1, -(s.speed + vz) * 0.37, vz);
@@ -138,20 +160,21 @@ describe("solo formations", () => {
       s.x = LANES[lane];
       const row = s.entities.filter((e) => e.lane === lane);
       const target = row[1] ?? row[0];
+      const nextCoin = target?.kind === "coin" ? row[2] : undefined;
       let jumped = false;
       while (!s.dead && s.entities.length) {
         if (
           jump &&
           target &&
           !jumped &&
-          target.z + target.len / 2 >= -0.36 * (s.speed + target.vz)
+          (nextCoin ? (target.z + nextCoin.z) / 2 : target.z + target.len / 2) >= -0.36 * (s.speed + target.vz)
         ) {
           applyAction(s, "jump");
           jumped = true;
         }
         step(s, 1 / 60);
       }
-      expect(s.dead).toBe(false);
+      expect(s.dead, `seed ${seed}, cause ${s.cause}`).toBe(false);
       expect(s.dizzyUntil).toBe(0);
     }
   });
@@ -189,7 +212,7 @@ describe("solo formations", () => {
     s.nextSpawnAt = 0;
     s.windows.length = 0;
     step(s, 1 / 60);
-    expect(s.entities).toHaveLength(9);
+    expect(s.entities).toHaveLength(12);
     expect(s.entities.every(e => !e.wall && !e.broken && e.y === undefined)).toBe(true);
     expect(slots.every(e => s.entities.includes(e))).toBe(true);
     s.nextSpawnAt = Infinity;
@@ -197,7 +220,7 @@ describe("solo formations", () => {
     expect(s.cause).toBe("coin");
   });
 
-  it("generates regular coin trios and 28 metre solo trains across classic rolls", () => {
+  it("generates four coins per line and 36 metre solo trains across classic rolls", () => {
     let coinRows = 0;
     let trains = 0;
     for (let seed = 1; seed <= 500; seed++) {
@@ -208,11 +231,11 @@ describe("solo formations", () => {
       const coins = solo.entities.filter((entity) => entity.kind === "coin");
       if (coins.length) {
         coinRows++;
-        expect(coins.length % 3).toBe(0);
+        expect(coins.length % 4).toBe(0);
       }
       for (const train of solo.entities.filter((entity) => entity.kind === "train")) {
         trains++;
-        expect(train.len).toBe(28);
+        expect(train.len).toBe(36);
       }
     }
     expect(coinRows).toBeGreaterThan(trains);
@@ -261,7 +284,7 @@ describe("solo formations", () => {
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
           if (!coins.length) continue;
-          expect(coins).toHaveLength(coins[0]!.wall ? 4 : 3);
+          expect(coins).toHaveLength(4);
           for (let j = 1; j < coins.length; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);
         }
       }

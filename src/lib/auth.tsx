@@ -11,6 +11,7 @@ import { auth } from "./firebase";
 export interface AuthUser {
   id: string;
   email: string | null;
+  emailVerified?: boolean;
 }
 
 interface AuthState {
@@ -47,7 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
       const id = fb?.uid ?? null;
-      setState({ user: fb ? { id: fb.uid, email: fb.email } : null, ready: true });
+      setState({ user: fb ? { id: fb.uid, email: fb.email, emailVerified: fb.emailVerified } : null, ready: true });
       const changed = last.current !== undefined && last.current !== id;
       last.current = id;
       if (!changed) return;

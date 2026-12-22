@@ -1,9 +1,12 @@
 import { beforeAll, beforeEach, afterAll, describe, it } from 'vitest';
 import { initializeTestEnvironment, assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { doc, setDoc, getDoc, updateDoc, writeBatch, collection, getDocs, query, where, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, writeBatch, collection, getDocs, query, where, deleteDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { ref, set, update, get, serverTimestamp as realtimeTimestamp } from 'firebase/database';
 import { DEFAULT_MAP } from '../lib/data';
+import { christmasOpen } from '../game/christmas';
+import { CREATOR_EMAIL, CREATOR_UID } from '../game/creator';
+import { expect } from 'vitest';
 
 const enabled = !!process.env['FIREBASE_DATABASE_EMULATOR_HOST'];
 describe.skipIf(!enabled)('Firebase new social and room permissions (local emulators)', () => {
@@ -11,9 +14,11 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
   const token = (id: string) => ({ email: `${id}@example.test`, email_verified: true });
   const context = (uid: string) => env.authenticatedContext(uid, token(uid));
   beforeAll(async () => {
+    const firestorePort = Number(process.env["FIRESTORE_EMULATOR_HOST"]?.split(":").at(-1) ?? 8085);
+    const databasePort = Number(process.env["FIREBASE_DATABASE_EMULATOR_HOST"]?.split(":").at(-1) ?? 9000);
     env = await initializeTestEnvironment({ projectId: 'demo-cyber-rails',
-      database: { host:'127.0.0.1', port:9000, rules:readFileSync('firebase/database.rules.json','utf8') },
-      firestore: { host:'127.0.0.1', port:8085, rules:readFileSync('firestore.rules','utf8') },
+      database: { host:'127.0.0.1', port:databasePort, rules:readFileSync('firebase/database.rules.json','utf8') },
+      firestore: { host:'127.0.0.1', port:firestorePort, rules:readFileSync('firestore.rules','utf8') },
     });
   });
   beforeEach(async () => { await env.clearDatabase(); await env.clearFirestore(); });
@@ -29,6 +34,84 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     const player = { name:'alice',skin:'volt',ready:false,connected:true };
     await assertSucceeds(set(ref(context('alice').database(),'duels/1234'),{ host:'alice',seed:42,map:DEFAULT_MAP,createdAt:realtimeTimestamp(),players:{alice:player} }));
   };
+  const seedWinterAccount = (elapsed: number) => env.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore();
+    await setDoc(doc(db, "profiles", "alice"), {
+      display_name: "Alice", email: token("alice").email,
+      coins: 0, best_time_ms: 0, runs_count: 0, equipped_skin: "corredor", equipped_map: "natal",
+      equipped_trail: null, owned_skins: ["corredor"], owned_maps: [], last_run: null, last_code: null,
+      created_at: Timestamp.now(), christmas_tokens: 100,
+    });
+    await setDoc(doc(db, "maps", "natal"), { ...DEFAULT_MAP, name: "Natal", published: true });
+    await setDoc(doc(db, "active_christmas_runs", "alice"), { run: "winter" });
+    await setDoc(doc(db, "runs", "winter"), {
+      user_id: "alice", started_at: Timestamp.fromMillis(Date.now() - elapsed),
+      finished_at: null, duration_ms: null, reward: null, christmas_map: "natal",
+    });
+  });
+
+  it("verifies the Christmas map on new receipts and requires the active receipt", async () => {
+    await seedWinterAccount(0);
+    const db = context("alice").firestore();
+    const start = (id: string, map: string) => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "runs", id), {
+        user_id: "alice", started_at: serverTimestamp(), finished_at: null, duration_ms: null, reward: null,
+        christmas_map: map,
+      });
+      batch.set(doc(db, "active_christmas_runs", "alice"), { run: id });
+      return batch.commit();
+    };
+    await assertFails(start("fake", "station"));
+    await assertSucceeds(start("next", "natal"));
+  });
+
+  it("credits a timer milestone once and rejects early or superseded claims", async () => {
+    await seedWinterAccount(22000);
+    const db = context("alice").firestore();
+    const claim = (count: number) => {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "runs", "winter"), { tokens: count });
+      batch.update(doc(db, "profiles", "alice"), {
+        christmas_tokens: 100 + count, last_gift: { run: "winter", at: serverTimestamp() },
+      });
+      return batch.commit();
+    };
+    await assertFails(claim(2));
+    await assertSucceeds(claim(1));
+    await assertFails(claim(1));
+    await env.withSecurityRulesDisabled(async admin => {
+      await updateDoc(doc(admin.firestore(), "runs", "winter"), { started_at: Timestamp.fromMillis(Date.now() - 45000) });
+      await setDoc(doc(admin.firestore(), "active_christmas_runs", "alice"), { run: "another" });
+    });
+    await assertFails(claim(2));
+    expect((await getDoc(doc(db, "profiles", "alice"))).data()?.["christmas_tokens"]).toBe(101);
+  });
+
+  it("enforces the event purchase date, prices and insignia ownership", async () => {
+    await seedWinterAccount(0);
+    const db = context("alice").firestore();
+    const profile = doc(db, "profiles", "alice");
+    await assertFails(updateDoc(profile, { owned_capes: ["rena"], christmas_tokens: 99 }));
+    const buy = updateDoc(profile, { owned_capes: ["rena"], christmas_tokens: 65 });
+    if (christmasOpen(Date.now())) {
+      await assertSucceeds(buy);
+      await assertSucceeds(updateDoc(profile, { equipped_cape: "rena" }));
+    } else {
+      await assertFails(buy);
+    }
+    await assertFails(updateDoc(profile, { equipped_badge: "estrela" }));
+    await assertFails(updateDoc(profile, { owned_holiday_badges: ["estrela"] }));
+    await assertFails(updateDoc(profile, { equipped_badge: "dono" }));
+    const creator = env.authenticatedContext(CREATOR_UID, { email: CREATOR_EMAIL, email_verified: true }).firestore();
+    await assertFails(setDoc(doc(db, "player_badges", "alice"), { badges: ["verified"] }));
+    await assertSucceeds(setDoc(doc(creator, "player_badges", "alice"), { badges: ["verified"] }));
+    const equip = writeBatch(db);
+    equip.update(profile, { equipped_badge: "verified" });
+    equip.set(doc(db, "badge_display", "alice"), { equipped: "verified", purchased: false });
+    await assertSucceeds(equip.commit());
+    await assertFails(setDoc(doc(db, "badge_display", "alice"), { equipped: "estrela", purchased: true }));
+  });
   it('creates a social profile and unique code without modifying existing profiles', async () => {
     await env.withSecurityRulesDisabled(async (admin) => { await setDoc(doc(admin.firestore(),'profiles','alice'),{ display_name:'alice',equipped_skin:'volt',best_time_ms:0 }); });
     const db=env.authenticatedContext('alice',{email_verified:false}).firestore();

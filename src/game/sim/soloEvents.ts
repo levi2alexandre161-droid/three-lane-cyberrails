@@ -1,9 +1,7 @@
 // Independent of the obstacle generator and of the ambient (weather/drone) clock.
 export const SOLO_EVENTS = {
   turbo: "Modo Turbo · Velocidade e pontos 2×",
-  lunar: "Gravidade Lunar · Super pulo",
   shield: "Escudo Dourado · Invencibilidade",
-  rush: "Hora do Rush · Comboio de trens",
   storm: "Tempestade de Neve · Pontos 2×",
   stars: "Febre de Estrelas · 10 moedas por ★",
 } as const;
@@ -27,7 +25,7 @@ export function updateSoloEvents(clock: Clock, time: number) {
   if (time < clock.next) return;
   clock.kind = kinds[Math.floor(random(clock) * kinds.length)]!;
   const duration = 6 + random(clock) * 4;
-  clock.end = time + (clock.kind === "lunar" ? 15 : clock.kind === "rush" ? 20 : duration);
+  clock.end = time + duration;
   // A zero gap lets two events run back to back.
   clock.next = clock.end + (random(clock) < 0.14 ? 0 : random(clock) * 32);
 }

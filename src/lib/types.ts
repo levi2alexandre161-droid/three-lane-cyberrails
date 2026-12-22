@@ -27,6 +27,10 @@ export interface Profile {
   owned_maps: string[];
   owned_trails: string[];
   christmas_tokens: number;
+  owned_capes?: string[];
+  equipped_cape?: string | null;
+  owned_holiday_badges?: string[];
+  equipped_badge?: string | null;
   created_at: string;
 }
 

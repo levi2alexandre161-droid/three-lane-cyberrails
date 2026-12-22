@@ -19,9 +19,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
+import { PlayerInsignia } from "@/components/Insignia";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { attempt, claimGift, equipMap, finishRun, startRun, toAnnouncement } from "@/lib/api";
+import { attempt, claimGift, equipMap, finishRun, gameSuspended, startRun, toAnnouncement } from "@/lib/api";
 import { db } from "@/lib/firebase";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
@@ -29,6 +30,8 @@ import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CreatorBar } from "./CreatorBar";
+import { ChristmasCountdown } from "./ChristmasCountdown";
+import { isChristmasMap } from "./christmas";
 import { offlineMessage, readProfile, readStats, rememberProfile, saveLocalRun, useOnline, type Loadout } from "@/lib/offline";
 import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
@@ -42,7 +45,7 @@ import { duelResult } from "./online/rules";
 import type { DuelRoom } from "./online/types";
 import type { MapRow } from "@/lib/types";
 import { SOLO_EVENTS } from "./sim/soloEvents";
-import { skinRow } from "./catalog";
+import { availableSkin, skinRow } from "./catalog";
 import {
   applyAction,
   createSim,
@@ -105,6 +108,11 @@ export function Game() {
   const signOut = useSignOut();
   const maps = useQuery({ ...mapsQuery, enabled: online }).data ?? [];
   const announcements = useQuery({ ...announcementsQuery, enabled: online }).data ?? [];
+  const { data: suspended } = useQuery({
+    queryKey: ["game-suspension", user?.id],
+    queryFn: () => user ? gameSuspended(user.id) : Promise.resolve(false),
+    enabled: online && !!user,
+  });
   useEffect(() => {
     if (!online) return;
     return onSnapshot(query(collection(db(), "announcements"), where("active", "==", true)), (snapshot) => {
@@ -127,7 +135,7 @@ export function Game() {
   const profile = me?.profile;
   useEffect(() => {
     if (online && user && profile && (!profile.equipped_map || selectedMap.id === profile.equipped_map)) {
-      rememberProfile(user.id, { skin: profile.equipped_skin, trail: profile.equipped_trail, map: selectedMap });
+      rememberProfile(user.id, { skin: availableSkin(profile.equipped_skin), trail: profile.equipped_trail, map: selectedMap, cape: profile.equipped_cape ?? null });
     }
   }, [online, user, profile, selectedMap]);
 
@@ -149,18 +157,21 @@ export function Game() {
       const clock = state.solo?.events;
       if (!clock || phaseRef.current !== "running" || !(kind in SOLO_EVENTS)) return;
       clock.kind = kind;
-      clock.end = state.time + (kind === "lunar" ? 15 : kind === "rush" ? 20 : 10);
+      clock.end = state.time + 10;
       clock.next = clock.end + 10;
     }, () => {});
   }, [online]);
   const actions = useRef<Action[]>([]);
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
+  const [preparing, setPreparing] = useState(false);
+  const preparingRef = useRef(false);
   const gear = (phase !== "menu" && runGear) ||
     (cached && (!user || cached.uid === user.id) ? cached : null);
   const map = duelMap ?? gear?.map ?? selectedMap;
-  const skinId = gear?.skin ?? profile?.equipped_skin ?? "volt";
+  const skinId = availableSkin(gear?.skin ?? profile?.equipped_skin);
   const trail = gear ? gear.trail : profile?.equipped_trail ?? null;
+  const cape = gear ? gear.cape ?? null : profile?.equipped_cape ?? null;
   const [settings, setSettings] = useState(readPreferences);
   const { unlock, hit, soundFrame, shadow, muted, toggleSound } = useGameAudio(
     phase === "running",
@@ -208,11 +219,31 @@ export function Game() {
   }, [online, user, duel.code, duel.leave, setPhase]);
   const exitDuel = () => { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); };
 
-  const start = useCallback(() => {
-    if (duel.code || phaseRef.current === "launch") return;
+  const start = useCallback(async () => {
+    if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
+    const christmas = isChristmasMap(map.name);
+    let receipt: string | null = null;
+    if (christmas && user && online && navigator.onLine) {
+      preparingRef.current = true;
+      setPreparing(true);
+      unlock();
+      let deadline: number | undefined;
+      try {
+        receipt = await Promise.race([
+          startRun(user.id, map.id).catch(() => null),
+          new Promise<null>(resolve => { deadline = window.setTimeout(() => resolve(null), 5000); }),
+        ]);
+      } finally {
+        window.clearTimeout(deadline);
+        preparingRef.current = false;
+        setPreparing(false);
+      }
+      if (!receipt) toast.info("Registro online indisponível. Esta corrida será salva no aparelho.");
+    }
     solo.current = { local: !navigator.onLine || !online, key: statsKey, submitted: 0 };
-    setRunGear({ skin: skinId, trail, map });
-    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1);
+    if (christmas && user && !receipt) solo.current.local = true;
+    setRunGear({ skin: skinId, trail, map, cape });
+    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, true, christmas);
     const creator = isCreator(user) ? creatorOptions() : null;
     setCreatorRun(creator);
     if (creator && sim.current.solo) {
@@ -224,12 +255,13 @@ export function Game() {
     const animate = phaseRef.current === "menu" &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
-    runId.current = user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
-  }, [map, skinId, trail, online, statsKey, user, setPhase, duel.code]);
+    runId.current = christmas ? Promise.resolve(receipt)
+      : user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
+  }, [map, skinId, trail, cape, online, suspended, statsKey, user, setPhase, duel.code, unlock]);
 
   const hud = useRef({
     clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
-    event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1,
+    event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false,
   });
   const onFrame = useCallback(
     (s: SimState) => {
@@ -261,12 +293,15 @@ export function Game() {
           eventHud.current.textContent = kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
         }
         const score = Math.floor(points);
-        if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield) {
+        const tokenNotice = tokens > 0 && s.time - tokens * 20 < 2.5;
+        if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield || prev.tokenNotice !== tokenNotice) {
           prev.score = score;
           prev.tokens = tokens;
           prev.stars = stars;
           prev.shield = shield;
-          tokenHud.current.textContent = `❄ ${tokens}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
+          prev.tokenNotice = tokenNotice;
+          const earned = tokenNotice ? " · +1 ❄ Token de Natal!" : "";
+          tokenHud.current.textContent = `❄ ${tokens}${earned}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
         }
       }
       const tenth = Math.floor(ms / 100);
@@ -466,6 +501,7 @@ export function Game() {
         onDeath={onDeath}
         onSunk={phase === "sinking" ? () => setPhase("over") : undefined}
         skinId={skinId}
+        cape={cape}
         trail={trail}
         rank={me?.rank ?? null}
         map={map}
@@ -561,12 +597,14 @@ export function Game() {
         className={`clear-panel pointer-events-none absolute inset-x-5 ${duel.code ? "top-52" : "top-32"} z-10 mx-auto max-w-xs px-3 py-2 text-center font-display text-xs font-semibold tracking-wider text-azure`}
       />
 
+      {announcements[0] && phase !== "over" && !(creatorRun?.cleanHud && phase === "running") &&
+        <div role="status" className="pointer-events-none absolute inset-x-3 top-[max(8rem,env(safe-area-inset-top))] z-20 mx-auto max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
+          <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
+        </div>}
+
       {/* MENU */}
       {phase === "menu" && (
         <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
-          {announcements[0] && <div role="status" className="absolute inset-x-3 top-[max(8rem,env(safe-area-inset-top))] z-20 mx-auto max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
-            <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
-          </div>}
           <header className="rail-header">
             <div>
               <Logo />
@@ -592,7 +630,7 @@ export function Game() {
               {stats ? <span>{formatTime(stats.best)} · {stats.coins} moedas locais</span> :
                 me ? (
                   <div className="account-details">
-                    <PlayerName name={me.profile.display_name} badges={me.badges} showTitle={false} />
+                    <span className="inline-flex items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}</span>
                     <div className="account-stats">
                       <span>Recorde {formatTime(best)}</span>
                       <span className="flex items-center gap-1 text-gold" aria-label={`${me.profile.coins} moedas`}>
@@ -662,12 +700,13 @@ export function Game() {
             <FullscreenButton />
           </nav>
           <footer className="rail-dock">
+              <div className="clear-panel mb-1 rounded-lg px-2 py-1 text-center text-[10px] text-cyan-100"><ChristmasCountdown /></div>
               {online && available.length > 1 && me && (
                 <label className="menu-map">
                   <span className="map-caption">Cenário da corrida</span>
                   <select
                     className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
-                    value={map.id}
+                    value={map.id} disabled={preparing}
                     onChange={(e) => void selectMap(e.target.value)}
                   >
                     {available.map((m) => (
@@ -680,10 +719,10 @@ export function Game() {
               )}
 
               <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
-                onClick={start}>
-                <Play /> Jogar
+                onClick={() => void start()} disabled={preparing || (online && suspended === true)}>
+                <Play /> {preparing ? "Preparando..." : "Jogar"}
               </Button>
-              {!online ? (
+              {preparing ? null : online && suspended ? <p role="status" className="rounded-lg bg-slate-950/90 p-2 text-center text-sm">Seu acesso online está suspenso.</p> : !online ? (
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Users /> Amigos</Button>
                   <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Swords /> Jogar Online (1v1)</Button>
@@ -701,7 +740,7 @@ export function Game() {
           <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(duel.code!).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código da sala</Button>
           <p className="text-sm text-muted-foreground">{duel.room?.map.name ?? "Conectando à sala..."}</p>
           {duel.error && <p role="alert" className="text-sm text-destructive">{duel.error}</p>}
-          {Object.entries(duel.room?.players ?? {}).map(([id, p]) => <div key={id} className="rounded-xl border border-border p-3"><p className="font-semibold">{p.name}{id === user?.id ? " (você)" : ""}</p><p className="text-xs text-muted-foreground">{skinRow(p.skin)?.name ?? "VOLT"} · {!p.connected ? "Desconectado" : p.ready ? "Pronto" : "Aguardando"}</p></div>)}
+          {Object.entries(duel.room?.players ?? {}).map(([id, p]) => <div key={id} className="rounded-xl border border-border p-3"><p className="font-semibold">{p.name}{id === user?.id ? " (você)" : ""} <PlayerInsignia uid={id} /></p><p className="text-xs text-muted-foreground">{skinRow(availableSkin(p.skin))?.name} · {!p.connected ? "Desconectado" : p.ready ? "Pronto" : "Aguardando"}</p></div>)}
           {!duel.opponent && <p className="text-sm text-muted-foreground">Compartilhe o código e aguarde seu amigo.</p>}
           {duel.count !== null ? <p role="status" className="font-display text-5xl font-bold text-azure">{duel.count === 0 ? "JÁ!" : Math.min(3, duel.count)}</p> : <Button className="w-full" variant="hero" disabled={!duel.room || !!duel.room.players[user?.id ?? ""]?.ready || !duel.room.players[user?.id ?? ""]?.connected} onClick={() => void duel.ready().catch(() => toast.error("Não foi possível marcar pronto."))}>Pronto</Button>}
           <p className="text-xs text-muted-foreground">No duelo não há pausa. Sair da aba encerra sua corrida.</p>
