@@ -23,6 +23,7 @@ export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
 export const TRAIN_H = 2.728; // 3.1 m minus 12%
 const TRAIN_LENGTHS = [20, 26, 32];
+const SOLO_TRAIN_LENGTH = 28;
 export const BARRIER_H = 0.95;
 export const BAR_BOTTOM = 1.1;
 export const COIN_Y = 0.8;
@@ -242,7 +243,7 @@ function classicSpacing(s: SimState) {
 
 function spawnClassic(s: SimState) {
   s.nextSpawnAt += classicSpacing(s);
-  if (rand(s) < 0.55 && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
+  if (rand(s) < (s.solo ? 0.35 : 0.55) && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
   else spawnSoftRow(s);
 }
 
@@ -269,7 +270,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   if (rush) {
     // A continuous central route with a blue entry and a short roof-to-roof jump.
     const ramp = Math.max(10, speed * 0.45);
-    const length = Math.max(36, speed);
+    const length = SOLO_TRAIN_LENGTH;
     const front = SPAWN_Z - ramp;
     const lead = add(s, "train", 1, front - length / 2, length);
     lead.ramp = ramp;
@@ -394,11 +395,11 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     }
   }
   function trains(lanes: number[], pairedJump = false) {
-    let len = TRAIN_LENGTHS[Math.floor(rand(s) * 3)]!;
+    rand(s); // Preserve the existing random sequence for the rest of the formation.
+    const len = SOLO_TRAIN_LENGTH;
     const vz = rand(s) < 0.8 ? 0 : 5 + rand(s) * 9;
     // Reserve the ramp inside this wave. Keep pairs level for lateral jumps.
     const ramp = !vz && (s.seed >>> 0) % 5 < 2 ? Math.max(9, crossingSpeed * 0.38) : 0;
-    if (ramp && lanes.length === 2) len = Math.max(len, crossingSpeed * 0.96);
     const lead = ramp + vz * (eta - s.time);
     for (const i of lanes) {
       const train = add(s, "train", i, SPAWN_Z - lead - len / 2, len, vz);
@@ -407,7 +408,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     // A short gap inside a train-only formation fits the existing jump arc.
     if (pairedJump && ramp && lanes.length === 1) {
       const back = lead + len + crossingSpeed * 0.42;
-      add(s, "train", lanes[0]!, SPAWN_Z - back - 12, 24);
+      add(s, "train", lanes[0]!, SPAWN_Z - back - len / 2, len);
     }
     return ramp;
   }
@@ -480,7 +481,8 @@ function addCoinLine(s: SimState, lane: number, z: number) {
 function spawnSoftRow(s: SimState): void {
   // Each track rolls independently, as in the original generator.
   const rolls = LANES.map(() => rand(s));
-  const coinLanes = rolls.filter((r) => r < 0.3).length;
+  const coinChance = s.solo ? 0.42 : 0.3;
+  const coinLanes = rolls.filter((r) => r < coinChance).length;
   let offset = 0;
   if (coinLanes && Number.isFinite(s.lastFullCoinsAt)) {
     // Give the player a full jump cycle plus time to land and jump again.
@@ -496,7 +498,7 @@ function spawnSoftRow(s: SimState): void {
   const window = availableWindow(s, -z - 0.2, -z + 0.2);
   const barrierIds: number[] = [];
   rolls.forEach((r, lane) => {
-    if (r < 0.3) {
+    if (r < coinChance) {
       addCoinLine(s, lane, z);
     } else if (
       window &&
@@ -538,7 +540,8 @@ function nearestBarrier(s: SimState, lane: number, front: number) {
 }
 
 function spawnTrains(s: SimState): boolean {
-  const len = TRAIN_LENGTHS[Math.floor(rand(s) * 3)]!;
+  const rolledLength = TRAIN_LENGTHS[Math.floor(rand(s) * 3)]!;
+  const len = s.solo ? SOLO_TRAIN_LENGTH : rolledLength;
   // Keep the roll if spacing rejects a spawn, so retries don't favor parked trains.
   s.nextTrainMoving ??= rand(s) >= 0.8;
   const vz = s.nextTrainMoving ? 5 + rand(s) * 9 : 0;

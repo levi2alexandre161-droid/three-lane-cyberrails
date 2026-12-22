@@ -241,7 +241,7 @@ describe("solo event mechanics", () => {
     const [lead, tail] = s.entities;
     expect(lead?.platform).toBe("blue");
     expect(lead?.ramp).toBeGreaterThan(0);
-    expect(tail!.len).toBeGreaterThan(32);
+    expect(tail!.len).toBe(28);
     expect(tail!.z + tail!.len / 2).toBeLessThan(lead!.z - lead!.len / 2);
     for (let i = 0; i < 400 && lead!.z < lead!.len / 2 - s.speed * 0.15; i++) step(s, 0.09);
     expect(s.onTrain).toBe(true);
