@@ -261,5 +261,6 @@ it("creator powers protect from hazards and safely remove ordinary coins", () =>
   tick(s, 2);
   expect(s.dead).toBe(false);
   expect(s.solo!.stars).toBe(0);
+  expect(s.solo!.collected).toBe(1);
   expect(s.entities).toHaveLength(0);
 });

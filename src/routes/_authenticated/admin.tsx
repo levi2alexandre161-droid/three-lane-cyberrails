@@ -414,6 +414,7 @@ function Codes() {
   });
   const [code, setCode] = useState("");
   const [coins, setCoins] = useState("0");
+  const [tokens, setTokens] = useState("0");
   const [skin, setSkin] = useState("");
   const [map, setMap] = useState("");
   const [expires, setExpires] = useState("");
@@ -423,7 +424,8 @@ function Codes() {
   const create = async (e: FormEvent) => {
     e.preventDefault();
     const c = Math.max(0, Math.floor(Number(coins) || 0));
-    if (c === 0 && !skin && !map) {
+    const t = Math.max(0, Math.floor(Number(tokens) || 0));
+    if (c === 0 && t === 0 && !skin && !map) {
       toast.error("Defina pelo menos uma recompensa.");
       return;
     }
@@ -436,6 +438,7 @@ function Codes() {
       adminCreateCode({
         code: code.trim().toUpperCase(),
         reward_coins: c,
+        reward_tokens: t,
         reward_skin: skin || null,
         reward_map: map || null,
         expires_at: expires ? new Date(expires) : null,
@@ -466,6 +469,9 @@ function Codes() {
         </Field>
         <Field label="Moedas">
           <Input type="number" min={0} value={coins} onChange={(e) => setCoins(e.target.value)} />
+        </Field>
+        <Field label="Tokens de Natal">
+          <Input type="number" min={0} value={tokens} onChange={(e) => setTokens(e.target.value)} />
         </Field>
         <Field label="Personagem (skin)">
           <select className={selectClass} value={skin} onChange={(e) => setSkin(e.target.value)}>
@@ -515,6 +521,7 @@ function Codes() {
         {codes.data?.map((c) => {
           const rewards = [
             c.reward_coins > 0 ? `${c.reward_coins} moedas` : null,
+            c.reward_tokens > 0 ? `${c.reward_tokens} Tokens de Natal` : null,
             c.reward_skin
               ? `Personagem ${skins.find((s) => s.id === c.reward_skin)?.name ?? c.reward_skin}`
               : null,

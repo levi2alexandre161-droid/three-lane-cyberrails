@@ -56,7 +56,7 @@ import {
 
 interface Result {
   ms: number;
-  cause: DeathCause;
+  cause: DeathCause | "finished";
   reward: number;
   saved: "offline" | "guest" | "saving" | "saved" | "failed";
   newRecord: boolean;
@@ -64,10 +64,12 @@ interface Result {
   offlineAccount?: boolean;
   tokens: number;
   stars: number;
+  collected: number;
   points: number;
 }
 
-const CAUSE_TEXT: Record<DeathCause, string> = {
+const CAUSE_TEXT: Record<DeathCause | "finished", string> = {
+  finished: "Corrida encerrada pelo criador.",
   coin: "Você pegou uma moeda!",
   train: "Você bateu em um trem!",
   obstacle: "Você bateu em um obstáculo!",
@@ -269,32 +271,33 @@ export function Game() {
         }
       }
       if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
-      if (rewardEl.current) rewardEl.current.textContent = String(runReward(ms, s.solo?.stars));
+      if (rewardEl.current) rewardEl.current.textContent = String(runReward(ms, s.solo?.stars, s.solo?.collected));
     },
     [duel.publish, duel.code, soundFrame, user, queryClient, settings.visuals],
   );
 
   const onDeath = useCallback(
-    (s: SimState) => {
+    (s: SimState, finished = false) => {
       duel.publish(s, true);
       const ms = Math.floor(s.time * 1000 + 1e-6);
       const base: Result = {
         ms,
         tokens: s.solo?.tokens ?? 0,
         stars: s.solo?.stars ?? 0,
+        collected: s.solo?.collected ?? 0,
         points: Math.floor(s.solo?.points ?? 0),
-        cause: s.cause ?? "obstacle",
-        reward: runReward(ms, s.solo?.stars),
+        cause: finished ? "finished" : s.cause ?? "obstacle",
+        reward: runReward(ms, s.solo?.stars, s.solo?.collected),
         saved: user ? "saving" : "guest",
         newRecord: false,
       };
       setResult(base);
-      setPhase(duel.code || base.cause === "coin" ? "over" : "sinking");
-      hit(base.cause);
+      setPhase(duel.code || base.cause === "coin" || finished ? "over" : "sinking");
+      if (!finished && base.cause !== "finished") hit(base.cause);
       if (!duel.code && base.cause === "coin") shadow();
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
-        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank);
+        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
         setResult(local ? { ...base, saved: "offline", offlineAccount: run.key.startsWith("uid:"), coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
@@ -303,7 +306,7 @@ export function Game() {
       void runId.current.then(async (id) => {
         if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user)));
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user), base.collected));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
@@ -696,6 +699,7 @@ export function Game() {
               <Button variant="secondary" size="lg" onClick={start}>
                 <RotateCcw /> Reiniciar
               </Button>
+              {creatorRun && <Button variant="secondary" size="lg" onClick={() => { sim.current.dead = true; onDeath(sim.current, true); }}>Encerrar e salvar corrida</Button>}
               {settingsButton}
               <Button variant="ghost" size="lg" onClick={() => setPhase("menu")}>
                 <Home /> Menu Principal
@@ -759,7 +763,8 @@ export function Game() {
             {!duel.code && (
               <p className="mt-2 text-center text-sm text-cyan-200">
                 {result.points} pts
-                {result.stars > 0 && ` · ★ ${result.stars} (+${result.stars * STAR_VALUE} moedas)`} · ❄ {result.tokens} tokens
+                {result.stars > 0 && ` · ★ ${result.stars} (+${result.stars * STAR_VALUE} moedas)`}
+                {result.collected > 0 && ` · ${result.collected} moedas coletadas (+${result.collected * 10})`} · ❄ {result.tokens} tokens
                 {result.tokens > 0 &&
                   result.saved !== "saved" &&
                   result.saved !== "saving" &&

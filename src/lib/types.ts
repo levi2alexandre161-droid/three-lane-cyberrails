@@ -34,6 +34,7 @@ export interface CodeRow {
   id: string;
   code: string;
   reward_coins: number;
+  reward_tokens: number;
   reward_skin: string | null;
   reward_map: string | null;
   expires_at: string | null;

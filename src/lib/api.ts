@@ -213,13 +213,13 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false): Promise<RunResult> {
+export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
     const paid = tokens ? num((await tx.get(run)).data()?.["tokens"]) : 0;
     const d = Math.max(0, Math.floor(ms));
-    const reward = runReward(d, stars);
+    const reward = runReward(d, stars, collected);
     const next = {
       coins: p.coins + reward,
       runs_count: p.runs_count + 1,
@@ -230,6 +230,7 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
       duration_ms: d,
       ...(tokens ? { tokens } : {}),
       ...(stars ? { stars } : {}),
+      ...(collected ? { creator_coins: collected } : {}),
       reward,
     });
     tx.update(profileRef(uid), {
@@ -325,7 +326,7 @@ const validCodeId = (c: string) => c.length >= 1 && c.length <= 40 && !/[/.]/.te
 export async function redeemCode(
   uid: string,
   raw: string,
-): Promise<{ coins: number; skin: string | null; map: string | null }> {
+): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null }> {
   const code = normalizeCode(raw);
   if (!validCodeId(code)) throw new GameError("Código inválido");
   const codeRef = doc(db(), "codes", code);
@@ -349,17 +350,19 @@ export async function redeemCode(
     );
     if (problem) throw new GameError(problem);
     const coins = num(c["reward_coins"]);
+    const tokens = num(c["reward_tokens"]);
     const skin = typeof c["reward_skin"] === "string" ? c["reward_skin"] : null;
     const map = typeof c["reward_map"] === "string" ? c["reward_map"] : null;
     tx.set(redemptionRef, { user_id: uid, redeemed_at: serverTimestamp() });
     tx.update(codeRef, { uses: num(c["uses"]) + 1 });
     tx.update(profileRef(uid), {
       coins: p.coins + coins,
+      ...(tokens ? { christmas_tokens: p.christmas_tokens + tokens } : {}),
       owned_skins: skin && !p.owned_skins.includes(skin) ? [...p.owned_skins, skin] : p.owned_skins,
       owned_maps: map && !p.owned_maps.includes(map) ? [...p.owned_maps, map] : p.owned_maps,
       last_code: code,
     });
-    return { coins, skin, map };
+    return { coins, tokens, skin, map };
   });
   let mapName: string | null = null;
   if (won.map) {
@@ -370,6 +373,7 @@ export async function redeemCode(
   }
   return {
     coins: won.coins,
+    tokens: won.tokens,
     skin: won.skin ? (skinRow(won.skin)?.name ?? won.skin) : null,
     map: mapName,
   };
@@ -460,6 +464,7 @@ export async function adminListCodes(): Promise<CodeRow[]> {
       id: d.id,
       code: d.id,
       reward_coins: num(c["reward_coins"]),
+      reward_tokens: num(c["reward_tokens"]),
       reward_skin: typeof c["reward_skin"] === "string" ? c["reward_skin"] : null,
       reward_map: typeof c["reward_map"] === "string" ? c["reward_map"] : null,
       expires_at: isoOrNull(c["expires_at"]),
@@ -474,6 +479,7 @@ export async function adminListCodes(): Promise<CodeRow[]> {
 export async function adminCreateCode(input: {
   code: string;
   reward_coins: number;
+  reward_tokens?: number;
   reward_skin: string | null;
   reward_map: string | null;
   expires_at: Date | null;
@@ -483,10 +489,14 @@ export async function adminCreateCode(input: {
   if (code.length < 3 || !validCodeId(code)) {
     throw new GameError("Use de 3 a 40 caracteres, sem barra nem ponto.");
   }
+  if (input.reward_tokens !== undefined && (!Number.isSafeInteger(input.reward_tokens) || input.reward_tokens < 0)) {
+    throw new GameError("Quantidade de Tokens de Natal inválida.");
+  }
   const ref = doc(db(), "codes", code);
   if ((await getDoc(ref)).exists()) throw new GameError("Já existe um código com esse nome.");
   await setDoc(ref, {
     reward_coins: input.reward_coins,
+    ...(input.reward_tokens ? { reward_tokens: input.reward_tokens } : {}),
     reward_skin: input.reward_skin,
     reward_map: input.reward_map,
     expires_at: input.expires_at ? Timestamp.fromDate(input.expires_at) : null,

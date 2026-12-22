@@ -124,3 +124,18 @@ it("keeps the old ranking and personal best when the creator blocks submission",
   expect(records.get("ranking/u")?.["best_time_ms"]).toBe(10000);
   expect(profile().coins).toBe(60050);
 });
+
+it("redeems a Christmas token code once and leaves old code rewards intact", async () => {
+  await adminCreateCode({ code: "NATALTOKEN", reward_coins: 0, reward_tokens: 7, reward_skin: null, reward_map: null, expires_at: null, max_uses: 1 });
+  expect((await redeemCode("u", "NATALTOKEN")).tokens).toBe(7);
+  expect(profile().christmas_tokens).toBe(7);
+  await expect(redeemCode("u", "NATALTOKEN")).rejects.toThrow();
+  expect(profile().christmas_tokens).toBe(7);
+});
+
+it("adds creator collection rewards separately from stars and the time multiplier", async () => {
+  const result = await finishRun("u", "r", 25000, 0, 2, false, 3);
+  expect(result.reward).toBe(100);
+  expect(records.get("runs/r")).toMatchObject({ stars: 2, creator_coins: 3, reward: 100 });
+  expect(profile().coins).toBe(60100);
+});

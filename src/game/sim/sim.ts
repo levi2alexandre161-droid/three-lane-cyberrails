@@ -63,6 +63,7 @@ interface SoloState {
   events: ReturnType<typeof createSoloEvents> | null;
   points: number;
   stars: number;
+  collected: number;
   tokens: number;
   shieldUntil: number;
   nextGift: number;
@@ -138,6 +139,7 @@ export function createSoloSim(seed: number, speedMul = 1, events = true): SimSta
       classicLeft: 0,
       points: 0,
       stars: 0,
+      collected: 0,
       tokens: 0,
       shieldUntil: 0,
       nextGift: 5,
@@ -801,6 +803,7 @@ function advance(s: SimState, dt: number): void {
       }
       if (solo.collect && e.kind === "coin" && hits(s, e)) {
         e.broken = true;
+        solo.collected++;
         continue;
       }
       if (e.kind !== "token" || !hits(s, e)) continue;
