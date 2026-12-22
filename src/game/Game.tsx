@@ -597,7 +597,7 @@ export function Game() {
         className={`clear-panel pointer-events-none absolute inset-x-5 ${duel.code ? "top-52" : "top-32"} z-10 mx-auto max-w-xs px-3 py-2 text-center font-display text-xs font-semibold tracking-wider text-azure`}
       />
 
-      {announcements[0] && phase !== "over" && !(creatorRun?.cleanHud && phase === "running") &&
+      {announcements[0] && phase !== "menu" && phase !== "over" && !(creatorRun?.cleanHud && phase === "running") &&
         <div role="status" className="pointer-events-none absolute inset-x-3 top-[max(8rem,env(safe-area-inset-top))] z-20 mx-auto max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
           <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
         </div>}
@@ -605,7 +605,7 @@ export function Game() {
       {/* MENU */}
       {phase === "menu" && (
         <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
-          <header className="rail-header">
+          <header className="rail-header flex-wrap gap-y-1.5">
             <div>
               <Logo />
               <div className="credit">Criado por <strong>Levi</strong> — Criador Original</div>
@@ -641,6 +641,16 @@ export function Game() {
                   </div>
                 ) : <span>Visitante</span>}
             </div>
+            <div className="pointer-events-none relative z-10 flex w-full justify-center">
+              <div className="clear-panel max-w-full rounded-lg px-2 py-1 text-center text-[10px] text-cyan-100">
+                <ChristmasCountdown />
+              </div>
+            </div>
+            {announcements[0] && (
+              <div role="status" className="pointer-events-none relative z-10 mx-auto w-full max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
+                <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
+              </div>
+            )}
           </header>
           <nav className="rail-side rail-left" aria-label="Menu principal">
             <Link to="/loja"><ShoppingBag />Loja</Link>
@@ -700,7 +710,6 @@ export function Game() {
             <FullscreenButton />
           </nav>
           <footer className="rail-dock">
-              <div className="clear-panel mb-1 rounded-lg px-2 py-1 text-center text-[10px] text-cyan-100"><ChristmasCountdown /></div>
               {online && available.length > 1 && me && (
                 <label className="menu-map">
                   <span className="map-caption">Cenário da corrida</span>
