@@ -409,7 +409,7 @@ service cloud.firestore {
       allow read: if id == 'event';
       allow create, update: if id == 'event' && isAdmin()
         && request.resource.data.keys().hasOnly(['kind', 'at'])
-        && request.resource.data.kind in ['turbo', 'shield', 'storm', 'stars']
+        && request.resource.data.kind in ['shield', 'storm', 'stars']
         && request.resource.data.at == request.time;
       allow delete: if false;
     }

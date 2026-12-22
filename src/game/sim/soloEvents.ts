@@ -1,6 +1,5 @@
 // Independent of the obstacle generator and of the ambient (weather/drone) clock.
 export const SOLO_EVENTS = {
-  turbo: "Modo Turbo · Velocidade e pontos 2×",
   shield: "Escudo Dourado · Invencibilidade",
   storm: "Tempestade de Neve · Pontos 2×",
   stars: "Febre de Estrelas · 10 moedas por ★",

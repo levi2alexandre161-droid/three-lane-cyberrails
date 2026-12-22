@@ -108,16 +108,6 @@ describe("winter course", () => {
     expect(early && consecutive).toBe(true);
   });
 
-  it("doubles travel and points without advancing the survival clock twice", () => {
-    const turbo = course(),
-      normal = course();
-    turbo.solo!.events = { seed: 2, kind: "turbo", end: 8, next: 22 };
-    tick(turbo, 60);
-    tick(normal, 60);
-    expect(turbo.time).toBeCloseTo(1);
-    expect(turbo.distance).toBeCloseTo(normal.distance * 2);
-    expect(turbo.solo!.points).toBeCloseTo(2);
-  });
 });
 
 describe("solo event mechanics", () => {
@@ -194,6 +184,25 @@ describe("solo event mechanics", () => {
     expect(s.dead).toBe(false);
     tick(s, 4);
     expect(s.cause).toBe("train");
+  });
+
+  it.each(["train", "barrier", "bar"] as const)("rebounds from the side of a %s without losing the shield", kind => {
+    for (const side of [0, 2]) {
+      const s = active("shield");
+      put(s, kind, 0, side);
+      const hazard = s.entities[0]!;
+      hazard.z = kind === "train" ? -6 : -1.25;
+      applyAction(s, side === 0 ? "left" : "right");
+      for (let i = 0; i < 24; i++) {
+        tick(s, 1);
+        expect(Math.abs(s.x - LANES[side]!)).toBeGreaterThan(1.3);
+      }
+      expect(s.lane).toBe(1);
+      expect(s.x).toBe(0);
+      expect(s.dead).toBe(false);
+      expect(hazard.broken).toBeFalsy();
+      expect(shieldTime(s)).toBeGreaterThan(0);
+    }
   });
 });
 
