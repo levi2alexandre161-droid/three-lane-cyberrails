@@ -162,11 +162,12 @@ function Stepper({
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
       stars.current.position.y = s.slideT > 0 && grounded(s) ? 1.45 : starHeight;
-      stars.current.children.forEach((spark, index) => {
+      for (let index = 0; stars.current.visible && index < stars.current.children.length; index++) {
+        const spark = stars.current.children[index]!;
         const angle = s.time * 5 + (index * Math.PI * 2) / 3;
         spark.position.set(Math.cos(angle) * 0.64, Math.sin(angle) * 0.12, Math.sin(angle) * 0.48);
         spark.rotation.z = -angle;
-      });
+      }
     }
 
     const portrait = size.width < size.height;
@@ -278,8 +279,10 @@ function Renderer({ settings, fps }: Display) {
     stats.frames++;
     const elapsed = now - stats.start;
     if (elapsed >= 500) {
-      fps.current.textContent = Math.round((stats.frames * 1000) / elapsed) + " FPS";
-      sample.current = { start: now, frames: 0 };
+      const label = Math.round((stats.frames * 1000) / elapsed) + " FPS";
+      if (fps.current.textContent !== label) fps.current.textContent = label;
+      stats.start = now;
+      stats.frames = 0;
     }
   }, 1);
   return null;
@@ -298,7 +301,7 @@ export default function GameCanvas(
     <div ref={wrap} className="absolute inset-0">
       <Canvas
         shadows={false}
-        dpr={low ? 1 : [0.7, quality === "Alta" ? 1.6 : 1.35]}
+        dpr={low ? 1 : [0.7, quality === "Alta" ? 1.5 : 1.35]}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
         gl={{ antialias: typeof window !== "undefined" && window.devicePixelRatio < 2, powerPreference: "high-performance" }}
         onCreated={() => {

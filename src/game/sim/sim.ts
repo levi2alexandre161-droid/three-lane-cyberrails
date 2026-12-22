@@ -49,11 +49,12 @@ export interface Entity {
   variant: number;
   contacted?: boolean;
   coinLine?: number | undefined;
-  y?: number;
-  platform?: "blue" | "white";
+  wall?: boolean;
+  y?: number | undefined;
+  platform?: "blue" | "white" | undefined;
   broken?: boolean;
   star?: boolean;
-  ramp?: number; // horizontal length ahead of the train nose
+  ramp?: number | undefined; // horizontal length ahead of the train nose
 }
 
 interface SoloState {
@@ -88,6 +89,7 @@ export interface SimState {
   vy: number;
   slideT: number;
   entities: Entity[];
+  pool: EntityPool;
   nextId: number;
   nextSpawnAt: number; // distance at which the next row spawns
   lastFullCoinsAt: number;
@@ -99,6 +101,17 @@ export interface SimState {
   dead: boolean;
   cause: DeathCause | null;
   seed: number;
+}
+
+// Recycled slots are implementation details, not part of a run snapshot.
+class EntityPool {
+  #slots = Array.from({ length: 192 }, emptyEntity);
+  acquire() { return this.#slots.pop() ?? emptyEntity(); }
+  release(entity: Entity) { this.#slots.push(entity); }
+}
+
+function emptyEntity(): Entity {
+  return { id: 0, kind: "coin", lane: 0, z: 0, len: 0, vz: 0, variant: 0 };
 }
 
 export function createSim(seed = 1, speedMul = 1): SimState {
@@ -114,6 +127,7 @@ export function createSim(seed = 1, speedMul = 1): SimState {
     vy: 0,
     slideT: 0,
     entities: [],
+    pool: new EntityPool(),
     nextId: 1,
     nextSpawnAt: 30,
     lastFullCoinsAt: -Infinity,
@@ -207,17 +221,19 @@ function add(
   len: number,
   vz = 0,
   coinLine?: number,
+  variant = Math.floor(rand(s) * 3),
 ): Entity {
-  const entity = {
-    id: s.nextId++,
-    kind,
-    lane,
-    z,
-    len,
-    vz,
-    coinLine,
-    variant: Math.floor(rand(s) * 3),
-  };
+  const entity = s.pool.acquire();
+  entity.id = s.nextId++;
+  entity.kind = kind;
+  entity.lane = lane;
+  entity.z = z;
+  entity.len = len;
+  entity.vz = vz;
+  entity.coinLine = coinLine;
+  entity.variant = variant;
+  entity.y = entity.platform = entity.ramp = undefined;
+  entity.contacted = entity.broken = entity.star = entity.wall = false;
   s.entities.push(entity);
   return entity;
 }
@@ -268,7 +284,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   const first = s.entities.length;
   const eta = arrival(s, -SPAWN_Z, 0);
   const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 1)) * s.speedMul;
-  s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
+  pruneWindows(s);
   const special =
     solo.follow.length > 0 ||
     (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
@@ -351,32 +367,16 @@ function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
     const above = roof && (!free.length || roll() < 0.65) ? roof : null;
     const lane = above?.lane ?? free[Math.floor(roll() * free.length)];
     if (lane !== undefined) {
-      s.entities.push({
-        kind: "token",
-        id: s.nextId++,
-        lane,
-        z: above?.z ?? SPAWN_Z - 0.5,
-        len: 0.7,
-        vz: 0,
-        variant: 0,
-        y: (above ? TRAIN_H : 0) + COIN_Y,
-      });
+      const token = add(s, "token", lane, above?.z ?? SPAWN_Z - 0.5, 0.7, 0, undefined, 0);
+      token.y = (above ? TRAIN_H : 0) + COIN_Y;
       solo.nextGift = s.time + 12;
       return;
     }
   }
   // Only add a hurdle when there is room to land before it and a free alternative.
   if (roof && free.length && roof.len > speed * 0.7 && roll() < 0.38) {
-    s.entities.push({
-      kind: roll() < 0.5 ? "barrier" : "bar",
-      id: s.nextId++,
-      lane: roof.lane,
-      z: roof.z - roof.len * 0.18,
-      y: TRAIN_H,
-      len: 0.4,
-      vz: 0,
-      variant: 0,
-    });
+    const kind = roll() < 0.5 ? "barrier" : "bar";
+    add(s, kind, roof.lane, roof.z - roof.len * 0.18, 0.4, 0, undefined, 0).y = TRAIN_H;
   }
 }
 
@@ -389,13 +389,18 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
   function barrier(i: number, high = false, offset = 0) {
     add(s, high ? "bar" : "barrier", i, SPAWN_Z - offset - 0.2, 0.4);
   }
-  function coins(i: number, offset = 0, arc = false) {
+  function coins(i: number, offset = 0, wall?: "arc" | "flat") {
     const line = s.nextId;
-    for (let j = 0; j < 3; j++) {
+    const count = wall ? 4 : 3;
+    for (let j = 0; j < count; j++) {
       const z = SPAWN_Z - offset - COIN_R - j * COIN_SPACING;
-      const coin = add(s, "coin", i, z, 2 * COIN_R, 0, line);
-      if (arc) {
-        const dt = ((j - 1) * COIN_SPACING) / crossingSpeed;
+      // The extra coin must not consume the next formation's random draw.
+      const coin = add(s, "coin", i, z, 2 * COIN_R, 0, line, j === 3 ? 0 : undefined);
+      if (!wall) continue;
+      coin.wall = true;
+      coin.y = COIN_Y;
+      if (wall === "arc") {
+        const dt = ((j - 1.5) * COIN_SPACING) / crossingSpeed;
         coin.y = COIN_Y + JUMP_V ** 2 / (2 * GRAVITY) - GRAVITY * dt ** 2 / 2;
       }
     }
@@ -426,8 +431,8 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     coins(0);
     coins(2);
   } else if (lines === 1 && pick < 0.2) { // M2
-    coins(lane, 0, true);
-    add(s, "barrier", lane, SPAWN_Z - COIN_R - COIN_SPACING, 0.4);
+    coins(lane, 0, "arc");
+    add(s, "barrier", lane, SPAWN_Z - COIN_R - 1.5 * COIN_SPACING, 0.4);
   } else if (lines === 1 && pick < 0.4) { // T2
     trains([0, 2]);
     coins(1);
@@ -444,7 +449,8 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     barrier(lane, false, ramp);
   } else if (lines === 2 && pick < 0.5) { // C2
     for (let i = 0; i < 3; i++) barrier(i);
-    for (const i of others) coins(i, 1.5);
+    // Leave room to land after an ordinary jump before the first pickup.
+    for (const i of others) coins(i, crossingSpeed * 0.44, "flat");
   } else if (!lines && pick < 0.5) { // C3
     barrier(lane);
     solo.follow = [lane];
@@ -542,7 +548,11 @@ function nearestBarrier(s: SimState, lane: number, front: number) {
       barrier = e;
     }
   }
-  return { gap, barrier };
+  return barrier;
+}
+
+function barrierGap(barrier: Entity | undefined, front: number) {
+  return barrier ? Math.max(0, barrier.z - barrier.len / 2 - front) : Infinity;
 }
 
 function spawnTrains(s: SimState): boolean {
@@ -574,8 +584,10 @@ function spawnTrains(s: SimState): boolean {
     let end = exit;
     const stops: number[] = [];
     for (const lane of lanes) {
-      const { gap, barrier } = nearestBarrier(s, lane, front);
-      if (!barrier || gap > vz * (enter - s.time)) continue;
+      const barrier = nearestBarrier(s, lane, front);
+      if (!barrier) continue;
+      const gap = barrierGap(barrier, front);
+      if (gap > vz * (enter - s.time)) continue;
       end = Math.max(end, arrival(s, -front - gap + len + PLAYER_HALF_D, 0));
       stops.push(barrier.id);
     }
@@ -599,44 +611,69 @@ function abreastOk(s: SimState, lanes: number[], z: number, len: number, vz: num
     ...lanes.map((lane) => ({ lane, z, len, vz })),
   ];
   if (all.length <= MAX_ABREAST) return true;
-  const gaps = all.map((t) => nearestBarrier(s, t.lane, t.z + t.len / 2).gap);
+  // Reuse one prediction per train across all time samples.
+  const predicted = all.map(t => {
+    const front = t.z + t.len / 2;
+    const barrier = nearestBarrier(s, t.lane, front);
+    return { train: t, gap: barrierGap(barrier, front), z: t.z };
+  });
   const STEP = 0.05;
   const life = (DESPAWN_Z - (z - len / 2)) / s.speed;
   for (let tau = 0; tau <= life; tau += STEP) {
-    const live = all
-      .map((t, i) => ({
-        lane: t.lane,
-        len: t.len,
-        z: t.z + s.speed * tau + Math.min(t.vz * tau, gaps[i]!),
-      }))
-      .filter((t) => t.z - t.len / 2 < DESPAWN_Z);
-    for (const t of live) {
-      const seen = new Set<number>();
-      for (const o of live) {
-        if (Math.abs(o.z - t.z) < (o.len + t.len) / 2 + 2.6) seen.add(o.lane);
+    for (const p of predicted) {
+      p.z = p.train.z + s.speed * tau + Math.min(p.train.vz * tau, p.gap);
+    }
+    for (const t of predicted) {
+      if (t.z - t.train.len / 2 >= DESPAWN_Z) continue;
+      let seen = 0;
+      for (const o of predicted) {
+        if (o.z - o.train.len / 2 >= DESPAWN_Z) continue;
+        if (Math.abs(o.z - t.z) < (o.train.len + t.train.len) / 2 + 2.6) seen |= 1 << o.train.lane;
       }
-      if (seen.size > MAX_ABREAST) return false;
+      if (seen === 0b111) return false;
     }
   }
   return true;
 }
 
-function sweepLegacyRows(s: SimState) {
-  s.windows = s.windows.filter((w) => w.b > s.time - TRAIN_MARGIN - 0.05);
-  // Sweep whole coin lines so a passing train cannot leave isolated coins behind.
-  const trains = s.entities.filter((e) => e.kind === "train");
-  if (trains.length > 0) {
-    const swept = new Set<number>();
-    for (const e of s.entities) {
-      if (e.kind !== "coin") continue;
-      if (
-        trains.some((t) => t.lane === e.lane && Math.abs(t.z - e.z) < (t.len + e.len) / 2 + 0.5)
-      ) {
-        swept.add(e.coinLine ?? e.id);
-      }
-    }
-    if (swept.size) s.entities = s.entities.filter((e) => !swept.has(e.coinLine ?? e.id));
+function pruneWindows(s: SimState) {
+  let live = 0;
+  for (const w of s.windows) {
+    if (w.b > s.time - TRAIN_MARGIN - 0.05) s.windows[live++] = w;
   }
+  s.windows.length = live;
+}
+
+function sweepLegacyRows(s: SimState) {
+  pruneWindows(s);
+  // Keep the duel's whole-line sweep, without copying the entity list every tick.
+  let swept = false;
+  for (const t of s.entities) {
+    if (t.kind !== "train") continue;
+    for (const e of s.entities) {
+      if (e.kind !== "coin" || e.broken || e.lane !== t.lane) continue;
+      if (Math.abs(t.z - e.z) >= (t.len + e.len) / 2 + 0.5) continue;
+      swept = true;
+      const line = e.coinLine ?? e.id;
+      for (const c of s.entities) if ((c.coinLine ?? c.id) === line) c.broken = true;
+    }
+  }
+  if (swept) compact(s, 0);
+}
+
+function compact(s: SimState, scroll: number) {
+  let live = 0;
+  for (const e of s.entities) {
+    e.z += scroll;
+    if (!e.broken && e.z - e.len / 2 < DESPAWN_Z) s.entities[live++] = e;
+    else s.pool.release(e);
+  }
+  s.entities.length = live;
+}
+
+// Broad phase uses the full extent, including a ramp beyond the nose.
+function distant(e: Entity) {
+  return e.z - e.len / 2 > 15 || e.z + e.len / 2 + (e.ramp ?? 0) < -15;
 }
 
 function overlaps(s: SimState, e: Entity): boolean {
@@ -687,7 +724,7 @@ function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
     solo.slope = 0;
   }
   for (const train of s.entities) {
-    if (train.kind !== "train") continue;
+    if (train.kind !== "train" || distant(train)) continue;
     const front = train.z + train.len / 2;
     const ramp = train.ramp ?? 0;
     if (front > train.len + PLAYER_HALF_D || front < -Math.max(ramp, PLAYER_HALF_D)) continue;
@@ -761,17 +798,13 @@ function advance(s: SimState, dt: number): void {
     if (train.kind !== "train" || train.vz <= 0) continue;
     const front = train.z + train.len / 2;
     movingLanes |= 1 << train.lane;
-    const { gap } = nearestBarrier(s, train.lane, front);
+    const barrier = nearestBarrier(s, train.lane, front);
+    const gap = barrierGap(barrier, front);
     const travel = train.vz * travelDt;
     train.z += Math.min(travel, gap);
     if (travel >= gap) train.vz = 0;
   }
-  for (const e of s.entities) e.z += s.speed * travelDt;
-  let live = 0;
-  for (const e of s.entities) {
-    if (!e.broken && e.z - e.len / 2 < DESPAWN_Z) s.entities[live++] = e;
-  }
-  s.entities.length = live;
+  compact(s, s.speed * travelDt);
   if (!solo) sweepLegacyRows(s);
   resolveFloor(s, oldX, oldY, s.speed * travelDt);
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
@@ -795,15 +828,17 @@ function advance(s: SimState, dt: number): void {
         const check = !e.star || (movingLanes & (1 << e.lane));
         e.star = true;
         if (check && obstructed(s, e)) e.broken = true;
-        else if (hits(s, e)) {
+        else if (!distant(e) && hits(s, e)) {
           e.broken = true;
           solo.stars++;
         }
         continue;
       }
-      if (solo.collect && e.kind === "coin" && hits(s, e)) {
+      if (distant(e)) continue;
+      if ((solo.collect || e.wall) && e.kind === "coin" && hits(s, e)) {
         e.broken = true;
-        solo.collected++;
+        if (solo.collect) solo.collected++;
+        else solo.points++;
         continue;
       }
       if (e.kind !== "token" || !hits(s, e)) continue;
@@ -816,7 +851,7 @@ function advance(s: SimState, dt: number): void {
     }
   }
   for (const e of s.entities) {
-    if (e.star || e.kind === "token" || !hits(s, e)) continue;
+    if (e.broken || e.star || e.kind === "token" || distant(e) || !hits(s, e)) continue;
     if (solo && (solo.immortal || shieldTime(s) > 0)) {
       e.broken = true;
       solo.bursts++;
