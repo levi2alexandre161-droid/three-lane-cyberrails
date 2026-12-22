@@ -25,7 +25,8 @@ import {
 } from "firebase/firestore";
 import { skinRow } from "@/game/catalog";
 import { runReward } from "@/game/sim/reward";
-import { db } from "./firebase";
+import { auth, db } from "./firebase";
+import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
 import type {
   AdminPlayer,
@@ -212,7 +213,7 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0): Promise<RunResult> {
+export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false): Promise<RunResult> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
@@ -222,7 +223,7 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
     const next = {
       coins: p.coins + reward,
       runs_count: p.runs_count + 1,
-      best_time_ms: Math.max(p.best_time_ms, d),
+      best_time_ms: noRank ? p.best_time_ms : Math.max(p.best_time_ms, d),
     };
     tx.update(run, {
       finished_at: serverTimestamp(),
@@ -236,8 +237,8 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
       last_run: runId,
       ...(tokens > paid ? { christmas_tokens: p.christmas_tokens + tokens - paid } : {}),
     });
-    syncRanking(tx, uid, { ...p, ...next });
-    return { reward, ...next, duration_ms: d, new_record: d > p.best_time_ms };
+    if (!noRank) syncRanking(tx, uid, { ...p, ...next });
+    return { reward, ...next, duration_ms: d, new_record: !noRank && d > p.best_time_ms };
   });
 }
 
@@ -420,6 +421,19 @@ export function adminGrantCoins(uid: string, amount: number): Promise<number> {
     const coins = Math.max(0, toProfile(snap.data()).coins + Math.trunc(amount));
     tx.update(profileRef(uid), { coins });
     return coins;
+  });
+}
+
+export async function creatorGrantTestBalance(kind: "coins" | "tokens"): Promise<void> {
+  const user = auth().currentUser;
+  if (!user || user.uid !== CREATOR_UID || user.email?.toLowerCase() !== CREATOR_EMAIL || !user.emailVerified)
+    throw new GameError("Conta do criador não confirmada.");
+  await runTransaction(db(), async (tx) => {
+    const ref = profileRef(CREATOR_UID);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new GameError("Perfil não encontrado.");
+    const profile = toProfile(snap.data());
+    tx.update(ref, kind === "coins" ? { coins: profile.coins + 1000 } : { christmas_tokens: profile.christmas_tokens + 10 });
   });
 }
 

@@ -114,3 +114,13 @@ it("adds ten coins per star once to the run total, outside the multiplier", asyn
   expect(profile().coins).toBe(60080);
   expect(records.get("ranking/u")?.["best_time_ms"]).toBe(25000);
 });
+
+it("keeps the old ranking and personal best when the creator blocks submission", async () => {
+  records.set("profiles/u", { ...records.get("profiles/u"), best_time_ms: 10000 });
+  records.set("ranking/u", { best_time_ms: 10000 });
+  const result = await finishRun("u", "r", 25000, 0, 0, true);
+  expect(result.best_time_ms).toBe(10000);
+  expect(result.new_record).toBe(false);
+  expect(records.get("ranking/u")?.["best_time_ms"]).toBe(10000);
+  expect(profile().coins).toBe(60050);
+});

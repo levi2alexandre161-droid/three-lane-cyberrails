@@ -18,6 +18,9 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
     }
+    function isCreator() {
+      return isOwnerEmail() && request.auth.uid == 'ZA1beawdjWWozW9QTCtb8raS5YI2';
+    }
     function isAdmin() {
       return signedIn()
         && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid))
@@ -187,7 +190,8 @@ service cloud.firestore {
     match /profiles/{uid} {
       allow read: if isSelf(uid) || isAdmin();
       allow create: if isSelf(uid) && newProfile(request.resource.data);
-      allow update: if (isSelf(uid) && ownProfileUpdate(uid)) || isAdmin();
+      allow update: if (isSelf(uid) && ownProfileUpdate(uid)) || (isAdmin()
+        && (uid != 'ZA1beawdjWWozW9QTCtb8raS5YI2' || isCreator()));
       allow delete: if false;
     }
 
@@ -299,6 +303,14 @@ service cloud.firestore {
     match /announcements/{id} {
       allow read: if resource.data.active == true || isAdmin();
       allow write: if isAdmin();
+    }
+    match /live_controls/{id} {
+      allow read: if id == 'event';
+      allow create, update: if id == 'event' && isAdmin()
+        && request.resource.data.keys().hasOnly(['kind', 'at'])
+        && request.resource.data.kind in ['turbo', 'lunar', 'shield', 'rush', 'storm', 'stars']
+        && request.resource.data.at == request.time;
+      allow delete: if false;
     }
 
     // ---------- friends and casual duel invitations (rooms use RTDB) ----------

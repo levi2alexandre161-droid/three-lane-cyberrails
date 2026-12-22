@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { collection, getCountFromServer } from "firebase/firestore";
+import { collection, getCountFromServer, doc, setDoc, serverTimestamp } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/game/sim/reward";
+import { SOLO_EVENTS } from "@/game/sim/soloEvents";
 import {
   adminCreateAnnouncement,
   adminCreateCode,
@@ -33,6 +34,7 @@ import {
   adminListMaps,
   adminSearchPlayers,
   adminResetRecord,
+  creatorGrantTestBalance,
   adminSetAnnouncementActive,
   adminSetCodeActive,
   adminSetMapPublished,
@@ -41,6 +43,7 @@ import {
 } from "@/lib/api";
 import { leaderboardQuery, skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
 import { db } from "@/lib/firebase";
+import { isCreator, creatorOptions, saveCreatorOptions, type CreatorOptions } from "@/game/creator";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
@@ -74,7 +77,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function AdminPage() {
-  const { me, loading } = useMe();
+  const { me, loading, user } = useMe();
   if (loading) return <SiteShell title="Painel Admin">{null}</SiteShell>;
   if (!me?.isAdmin) {
     return (
@@ -91,11 +94,13 @@ function AdminPage() {
         <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-2 rounded-xl border border-cyan-400/20 bg-slate-950/90 p-2">
           <TabsTrigger className="min-h-11 flex-1" value="overview">📊 Visão Geral</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="codes">🎟️ Códigos & Recompensas</TabsTrigger>
-          <TabsTrigger className="min-h-11 flex-1" value="news">⚡ Avisos</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="news">⚡ Eventos & Avisos</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
+          {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview"><Overview /></TabsContent>
+        {isCreator(user) && <TabsContent value="creator"><CreatorPanel /></TabsContent>}
         <TabsContent value="players">
           <Players />
         </TabsContent>
@@ -106,11 +111,52 @@ function AdminPage() {
           <Maps />
         </TabsContent>
         <TabsContent value="news">
-          <News />
+          <LiveEvents /><News />
         </TabsContent>
       </Tabs>
     </SiteShell>
   );
+}
+
+function CreatorPanel() {
+  const [options, setOptions] = useState(creatorOptions);
+  const qc = useQueryClient();
+  const items: [keyof CreatorOptions, string][] = [
+    ["immortal", "Imortalidade total"],
+    ["collect", "Coleta segura"],
+    ["noRank", "Bloquear envio para o Top Global"],
+    ["cleanHud", "Modo gravação (HUD limpo)"],
+  ];
+  return <div className="grid gap-4 rounded-2xl border border-violet-400/30 bg-slate-950/90 p-5">
+    <h2 className="text-xl font-bold text-violet-200">👑 Área do Criador</h2>
+    <p className="text-sm text-slate-300">As opções valem para partidas solo iniciadas neste aparelho.</p>
+    {items.map(([key, label]) => <label key={key} className="flex min-h-12 items-center justify-between gap-4 rounded-lg border border-white/10 px-3">
+      <span>{label}</span><input type="checkbox" className="size-5 accent-violet-500" checked={options[key]} onChange={(event) => {
+        const next = { ...options, [key]: event.target.checked }; setOptions(next); saveCreatorOptions(next);
+      }} />
+    </label>)}
+    <div className="grid gap-2 sm:grid-cols-2">
+      {([['coins', '+1.000 moedas'], ['tokens', '+10 Tokens de Natal']] as const).map(([kind, label]) => <Button key={kind} variant="secondary" onClick={async () => {
+        const { error } = await attempt(() => creatorGrantTestBalance(kind));
+        if (!fail(error)) { toast.success("Saldo de teste adicionado"); await qc.invalidateQueries({ queryKey: ["me"] }); }
+      }}>{label}</Button>)}
+    </div>
+    <p className="text-xs text-amber-200">Os poderes afetam o jogo neste aparelho. Com o bloqueio desligado, o recorde pode entrar no ranking.</p>
+  </div>;
+}
+
+function LiveEvents() {
+  const [busy, setBusy] = useState(false);
+  return <section className="panel mb-4 grid gap-3 p-4">
+    <h2 className="font-bold text-cyan-200">Eventos ao vivo</h2>
+    <p className="text-sm text-muted-foreground">Envia o evento às corridas solo conectadas neste momento.</p>
+    <div className="grid gap-2 sm:grid-cols-2">{Object.entries(SOLO_EVENTS).map(([kind, label]) => <Button key={kind} disabled={busy} variant="secondary" onClick={async () => {
+      setBusy(true);
+      const { error } = await attempt(() => setDoc(doc(db(), "live_controls", "event"), { kind, at: serverTimestamp() }));
+      if (!fail(error)) toast.success("Evento enviado");
+      setBusy(false);
+    }}>{label}</Button>)}</div>
+  </section>;
 }
 
 function Overview() {

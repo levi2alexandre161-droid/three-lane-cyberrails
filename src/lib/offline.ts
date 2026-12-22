@@ -75,13 +75,13 @@ export function readStats(key: string): Stats {
     ? stats
     : { best: 0, coins: 0 };
 }
-export function saveLocalRun(key: string, ms: number, stars = 0) {
+export function saveLocalRun(key: string, ms: number, stars = 0, noRank = false) {
   const old = readStats(key);
-  const next = { best: Math.max(ms, old.best), coins: old.coins + runReward(ms, stars) };
+  const next = { best: noRank ? old.best : Math.max(ms, old.best), coins: old.coins + runReward(ms, stars) };
   try {
     localStorage.setItem("offline_stats", JSON.stringify({ ...readAll(), [key]: next }));
-    if (ms > old.best && key.startsWith("uid:")) window.dispatchEvent(new Event("offline-best"));
-    return { ...next, newRecord: ms > old.best };
+    if (!noRank && ms > old.best && key.startsWith("uid:")) window.dispatchEvent(new Event("offline-best"));
+    return { ...next, newRecord: !noRank && ms > old.best };
   } catch {
     return null;
   }

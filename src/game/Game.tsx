@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ import { CreatorBar } from "./CreatorBar";
 import { offlineMessage, readProfile, readStats, rememberProfile, saveLocalRun, useOnline, type Loadout } from "@/lib/offline";
 import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
+import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
@@ -91,6 +92,7 @@ export function Game() {
   const statsKey = user ? "uid:" + user.id : cached ? "uid:" + cached.uid : "guest";
   const stats = !online ? readStats(statsKey) : null;
   const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
+  const [creatorRun, setCreatorRun] = useState<CreatorOptions | null>(null);
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
     const disconnected = () => { if (solo.current) solo.current.local = true; };
@@ -129,6 +131,25 @@ export function Game() {
 
   const sim = useRef<SimState>(createSim(1));
   const phaseRef = useRef<Phase>("menu");
+  useEffect(() => {
+    if (!online) return;
+    let initial = true;
+    let last = 0;
+    return onSnapshot(doc(db(), "live_controls", "event"), (snapshot) => {
+      const data = snapshot.data();
+      const at = data?.["at"]?.toMillis?.() ?? 0;
+      if (initial) { initial = false; last = at; return; }
+      if (!at || at <= last) return;
+      last = at;
+      const kind = data?.["kind"] as keyof typeof SOLO_EVENTS;
+      const state = sim.current;
+      const clock = state.solo?.events;
+      if (!clock || phaseRef.current !== "running" || !(kind in SOLO_EVENTS)) return;
+      clock.kind = kind;
+      clock.end = state.time + (kind === "lunar" ? 15 : kind === "rush" ? 20 : 10);
+      clock.next = clock.end + 10;
+    }, () => {});
+  }, [online]);
   const actions = useRef<Action[]>([]);
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
@@ -166,6 +187,7 @@ export function Game() {
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
     solo.current = null;
+    setCreatorRun(null);
     setRunGear(null);
     setDuelMap(room.map);
     sim.current = createSim(room.seed, room.map.speed_mul);
@@ -188,6 +210,12 @@ export function Game() {
     solo.current = { local: !navigator.onLine || !online, key: statsKey, submitted: 0 };
     setRunGear({ skin: skinId, trail, map });
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1);
+    const creator = isCreator(user) ? creatorOptions() : null;
+    setCreatorRun(creator);
+    if (creator && sim.current.solo) {
+      sim.current.solo.immortal = creator.immortal;
+      sim.current.solo.collect = creator.collect;
+    }
     actions.current.length = 0;
     setResult(null);
     const animate = phaseRef.current === "menu" &&
@@ -266,7 +294,7 @@ export function Game() {
       if (!duel.code && base.cause === "coin") shadow();
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
-        const local = saveLocalRun(run.key, ms, base.stars);
+        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank);
         setResult(local ? { ...base, saved: "offline", offlineAccount: run.key.startsWith("uid:"), coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
@@ -275,7 +303,7 @@ export function Game() {
       void runId.current.then(async (id) => {
         if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars));
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user)));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
@@ -292,7 +320,7 @@ export function Game() {
         void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle],
+    [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle, creatorRun],
   );
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
@@ -411,12 +439,12 @@ export function Game() {
         {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin } } : {})}
       />
 
-      {settings.showFps && (
+      {settings.showFps && !(creatorRun?.cleanHud && phase === "running") && (
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
       )}
 
       {/* HUD */}
-      {(phase === "running" || phase === "paused") && (
+      {!(creatorRun?.cleanHud && phase === "running") && (phase === "running" || phase === "paused") && (
         <div className={duel.code
           ? "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5"
           : "solo-hud pointer-events-none absolute inset-x-0 top-0 grid items-start px-3 sm:px-5"
@@ -471,13 +499,16 @@ export function Game() {
         </div>
       )}
 
-      {phase === "running" && (
+      {phase === "running" && !creatorRun?.cleanHud && (
         <div className="absolute right-3 top-16 z-10 sm:right-5 sm:top-20">
           <FullscreenButton />
         </div>
       )}
+      {phase === "running" && creatorRun?.cleanHud && !duel.code && (
+        <Button variant="ghost" size="icon" className="absolute right-2 top-2 z-10 opacity-40" aria-label="Pausar" onClick={() => setPhase("paused")}><Pause /></Button>
+      )}
 
-      {!duel.code && (phase === "running" || phase === "paused") && (
+      {!duel.code && !(creatorRun?.cleanHud && phase === "running") && (phase === "running" || phase === "paused") && (
         <div className="pointer-events-none absolute inset-x-16 top-[4.6rem] mx-auto flex flex-wrap justify-center gap-1 text-[11px] font-bold tabular-nums">
           <div ref={tokenHud} className="rounded-full bg-slate-950/85 px-2 py-1 text-cyan-100" />
           <div
@@ -489,6 +520,7 @@ export function Game() {
       )}
       <div
         ref={eventBanner}
+        style={creatorRun?.cleanHud && phase === "running" ? { display: "none" } : undefined}
         hidden
         data-testid="event-banner"
         role="status"

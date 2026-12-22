@@ -42,3 +42,11 @@ describe("corrida offline", () => {
     expect(saveLocalRun("guest", 3100)?.coins).toBe(3);
   });
 });
+
+it("does not create an offline record for a private creator run", () => {
+  localStorage.clear();
+  const result = saveLocalRun("uid:creator", 90000, 2, true);
+  expect(result?.best).toBe(0);
+  expect(result?.newRecord).toBe(false);
+  expect(result?.coins).toBe(rewardFor(90000) + 20);
+});
