@@ -14,6 +14,11 @@ export function rewardFor(ms: number): number {
   return Math.floor(s * multiplierFor(ms));
 }
 
+export const STAR_VALUE = 10;
+export function runReward(ms: number, stars = 0) {
+  return rewardFor(ms) + stars * STAR_VALUE;
+}
+
 export function formatTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms));
   const m = Math.floor(total / 60000);

@@ -30,6 +30,11 @@ describe("corrida offline", () => {
     expect(readStats("uid:a").best).toBe(4000);
   });
 
+  it("soma dez moedas por estrela ao saldo local sem alterar o recorde", () => {
+    expect(saveLocalRun("guest", 12000, 3)?.coins).toBe(rewardFor(12000) + 30);
+    expect(readStats("guest").best).toBe(12000);
+  });
+
   it("ignora dados locais inválidos", () => {
     localStorage.setItem("cyberrails.offlineProfile", "{}");
     localStorage.setItem("offline_stats", "{");

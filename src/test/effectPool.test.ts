@@ -34,3 +34,11 @@ describe("bounded visual effects", () => {
     expect(pool.sparks[6]).toMatchObject({ x: 0, y: 0.8, z: 0.4, gold: true });
   });
 });
+
+it.each([0, 0.5, 1])("scales all emissions by %s", (factor) => {
+  const pool = createEffectPool(factor);
+  emitSparks(pool, 0, 0, 0, false, "land");
+  emitSparks(pool, 0, 0, 0, false, "slide");
+  emitSparks(pool, 0, 0, 0, true);
+  expect(pool.cursor).toBe(24 * factor);
+});

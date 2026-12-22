@@ -3,8 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 const qualities = ["Baixa", "Média", "Alta"] as const;
+const levels = ["Baixo", "Médio", "Alto"] as const;
 const limits = [30, 60, 120] as const;
 export interface Preferences {
+  visuals: (typeof levels)[number];
   quality: (typeof qualities)[number];
   limit: (typeof limits)[number];
   showFps: boolean;
@@ -14,6 +16,7 @@ export interface Preferences {
 const key = "cyberrails.settings.v1";
 const defaults: Preferences = {
   quality: "Alta",
+  visuals: "Alto",
   limit: 60,
   showFps: false,
   music: 30,
@@ -30,7 +33,7 @@ export function readPreferences(): Preferences {
       typeof data.showFps === "boolean" &&
       [data.music, data.effects].every((v) => Number.isFinite(v) && v >= 0 && v <= 100)
     )
-      return data;
+      return { ...data, visuals: levels.includes(data.visuals) ? data.visuals : defaults.visuals };
   } catch {
     /* Storage may be unavailable in private browsing. */
   }
@@ -84,6 +87,21 @@ export function GameSettings({
                 onClick={() => update({ quality })}
               >
                 {quality}
+              </Button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold">Efeitos Visuais e Animações</legend>
+          <div className="grid grid-cols-3 gap-1">
+            {levels.map((visuals) => (
+              <Button
+                key={visuals}
+                aria-pressed={visuals === value.visuals}
+                variant={visuals === value.visuals ? "hero" : "secondary"}
+                onClick={() => update({ visuals })}
+              >
+                {visuals}
               </Button>
             ))}
           </div>

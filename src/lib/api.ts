@@ -24,7 +24,7 @@ import {
   type Transaction,
 } from "firebase/firestore";
 import { skinRow } from "@/game/catalog";
-import { rewardFor } from "@/game/sim/reward";
+import { runReward } from "@/game/sim/reward";
 import { db } from "./firebase";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
 import type {
@@ -212,13 +212,13 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export function finishRun(uid: string, runId: string, ms: number, tokens = 0): Promise<RunResult> {
+export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0): Promise<RunResult> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
     const paid = tokens ? num((await tx.get(run)).data()?.["tokens"]) : 0;
     const d = Math.max(0, Math.floor(ms));
-    const reward = rewardFor(d);
+    const reward = runReward(d, stars);
     const next = {
       coins: p.coins + reward,
       runs_count: p.runs_count + 1,
@@ -228,6 +228,7 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0): P
       finished_at: serverTimestamp(),
       duration_ms: d,
       ...(tokens ? { tokens } : {}),
+      ...(stars ? { stars } : {}),
       reward,
     });
     tx.update(profileRef(uid), {

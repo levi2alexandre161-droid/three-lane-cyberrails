@@ -133,3 +133,121 @@ describe("winter course", () => {
     expect(turbo.solo!.points).toBeCloseTo(2);
   });
 });
+
+describe("solo event mechanics", () => {
+  function active(kind: keyof typeof SOLO_EVENTS) {
+    const s = course();
+    s.solo!.events = { seed: 1, kind, next: 60, end: 15 };
+    return s;
+  }
+
+  it("keeps stars safe after the clock expires and counts each only once", () => {
+    const s = active("stars");
+    s.solo!.events!.end = 0.04;
+    put(s, "coin", 0.8);
+    put(s, "coin", 0.8);
+    s.entities[1]!.z = -4;
+    tick(s, 1);
+    expect(s.entities[1]?.star).toBe(true);
+    tick(s, 24);
+    expect(s.solo?.stars).toBe(2);
+    expect(s.dead).toBe(false);
+    put(s, "coin", 0.8);
+    tick(s, 1);
+    expect(s.cause).toBe("coin");
+  });
+
+  it("excludes blocked stars and retains an accessible arc", () => {
+    const s = active("stars");
+    put(s, "coin", 0.8, 0);
+    put(s, "train", 0, 0);
+    put(s, "coin", 0.8, 2);
+    put(s, "barrier", 0, 2);
+    put(s, "coin", 3.5, 2);
+    tick(s, 2);
+    expect(s.entities.filter((e) => e.star)).toMatchObject([{ lane: 2, y: 3.5 }]);
+    expect(s.solo?.stars).toBe(0);
+  });
+
+  it("retires a star if a moving train catches it after the event", () => {
+    const s = active("stars");
+    s.solo!.events!.end = 0.04;
+    put(s, "coin", 0.8, 0);
+    put(s, "train", 0, 0);
+    s.entities[0]!.z = -10;
+    s.entities[1]!.z = -25;
+    s.entities[1]!.vz = 10;
+    tick(s, 1);
+    expect(s.entities[0]?.star).toBe(true);
+    tick(s, 14);
+    expect(s.entities).toHaveLength(1);
+    expect(s.entities[0]?.kind).toBe("train");
+    expect(s.solo?.stars).toBe(0);
+  });
+
+  it("doubles only points in a snow storm", () => {
+    const s = active("storm");
+    const normal = course();
+    tick(s, 60);
+    tick(normal, 60);
+    expect(s.time).toBeCloseTo(1);
+    expect(s.solo?.points).toBeCloseTo(2);
+    expect(s.distance).toBe(normal.distance);
+  });
+
+  it("breaks trains and barriers during the golden shield, then restores collision", () => {
+    const s = active("shield");
+    s.solo!.events!.end = 0.1;
+    put(s, "train");
+    put(s, "barrier");
+    put(s, "bar");
+    tick(s, 9);
+    expect(s.entities).toHaveLength(0);
+    expect(s.solo?.bursts).toBe(3);
+    expect(s.dead).toBe(false);
+    put(s, "train");
+    tick(s, 1);
+    expect(s.cause).toBe("train");
+  });
+
+  it("uses 15 seconds of lunar gravity without changing the base jump", () => {
+    const clock = createSoloEvents(1);
+    let start = 0;
+    for (let i = 0; i < 100 && clock.kind !== "lunar"; i++) {
+      start = clock.next;
+      updateSoloEvents(clock, start);
+    }
+    expect(clock.end - start).toBeCloseTo(15);
+    expect(clock.kind).toBe("lunar");
+    const s = active("lunar");
+    const normal = course();
+    applyAction(s, "jump");
+    applyAction(normal, "jump");
+    expect(s.vy).toEqual(normal.vy);
+    tick(s, 40);
+    tick(normal, 40);
+    expect(s.y).toBeGreaterThan(5);
+    expect(normal.y).toBeLessThan(2);
+    tick(s, 861);
+    expect(s.solo?.events?.kind).toBeNull();
+  });
+
+  it.each([0.7, 1.6])("connects a blue ramp and two long roofs at %sx even on slow frames", (mul) => {
+    const s = active("rush");
+    s.speedMul = mul;
+    s.nextSpawnAt = 0;
+    step(s, 1);
+    expect(s.time).toBeCloseTo(0.05);
+    const [lead, tail] = s.entities;
+    expect(lead?.platform).toBe("blue");
+    expect(lead?.ramp).toBeGreaterThan(0);
+    expect(tail!.len).toBeGreaterThan(32);
+    expect(tail!.z + tail!.len / 2).toBeLessThan(lead!.z - lead!.len / 2);
+    for (let i = 0; i < 400 && lead!.z < lead!.len / 2 - s.speed * 0.15; i++) step(s, 0.09);
+    expect(s.onTrain).toBe(true);
+    applyAction(s, "jump");
+    for (let i = 0; i < 17; i++) step(s, 0.09);
+    expect(s.onTrain && tail!.z > -tail!.len / 2).toBe(true);
+    expect(s.dead).toBe(false);
+  });
+});

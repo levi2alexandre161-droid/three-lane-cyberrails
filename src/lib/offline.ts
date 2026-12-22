@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { MapRow } from "./types";
-import { rewardFor } from "../game/sim/reward";
+import { runReward } from "../game/sim/reward";
 
 export const offlineMessage = "Modo Offline: conecte-se à internet para acessar este recurso.";
 
@@ -75,9 +75,9 @@ export function readStats(key: string): Stats {
     ? stats
     : { best: 0, coins: 0 };
 }
-export function saveLocalRun(key: string, ms: number) {
+export function saveLocalRun(key: string, ms: number, stars = 0) {
   const old = readStats(key);
-  const next = { best: Math.max(ms, old.best), coins: old.coins + rewardFor(ms) };
+  const next = { best: Math.max(ms, old.best), coins: old.coins + runReward(ms, stars) };
   try {
     localStorage.setItem("offline_stats", JSON.stringify({ ...readAll(), [key]: next }));
     if (ms > old.best && key.startsWith("uid:")) window.dispatchEvent(new Event("offline-best"));

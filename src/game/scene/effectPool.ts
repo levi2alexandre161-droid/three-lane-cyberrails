@@ -11,8 +11,9 @@ export interface Spark {
   life: number;
   gold: boolean;
 }
-export function createEffectPool() {
+export function createEffectPool(factor = 1) {
   return {
+    factor,
     cursor: 0,
     slideDelay: 0,
     sparks: Array.from({ length: EFFECT_CAPACITY }, (): Spark => ({
@@ -31,7 +32,7 @@ export function createEffectPool() {
 export type EffectPool = ReturnType<typeof createEffectPool>;
 export function emitSparks(pool: EffectPool, x: number, y: number, z: number, gold: boolean, surface?: "land" | "slide") {
   const slide = surface === "slide";
-  const count = slide ? 2 : surface === "land" ? 12 : gold ? 10 : 6;
+  const count = pool.factor * (slide ? 2 : surface === "land" ? 12 : gold ? 10 : 6);
   const speed = surface === "land" ? 3.6 : slide ? 1.6 : 0.8;
   for (let i = 0; i < count; i++) {
     const p = pool.sparks[pool.cursor];
