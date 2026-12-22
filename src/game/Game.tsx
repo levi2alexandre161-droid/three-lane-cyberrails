@@ -28,7 +28,7 @@ import { useGameAudio } from "./audio";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CreatorBar } from "./CreatorBar";
 import { offlineMessage, readProfile, readStats, rememberProfile, saveLocalRun, useOnline, type Loadout } from "@/lib/offline";
-import { FullscreenButton, setFullscreen } from "./Fullscreen";
+import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -461,8 +461,14 @@ export function Game() {
         </div>
       )}
 
+      {phase === "running" && (
+        <div className="absolute right-3 top-16 z-10 sm:right-5 sm:top-20">
+          <FullscreenButton />
+        </div>
+      )}
+
       {!duel.code && (phase === "running" || phase === "paused") && (
-        <div className="pointer-events-none absolute inset-x-1 top-[4.6rem] mx-auto flex flex-wrap justify-center gap-1 text-[11px] font-bold tabular-nums">
+        <div className="pointer-events-none absolute inset-x-16 top-[4.6rem] mx-auto flex flex-wrap justify-center gap-1 text-[11px] font-bold tabular-nums">
           <div ref={tokenHud} className="rounded-full bg-slate-950/85 px-2 py-1 text-cyan-100" />
           <div
             ref={eventHud}
@@ -596,7 +602,7 @@ export function Game() {
               )}
 
               <Button variant="hero" size="xl" className="w-full transition-transform active:scale-95"
-                onClick={() => { void setFullscreen(true); start(); }}>
+                onClick={start}>
                 <Play /> Jogar
               </Button>
               {!online ? (
