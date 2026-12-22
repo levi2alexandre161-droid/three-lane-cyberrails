@@ -25,7 +25,8 @@ import {
 } from "firebase/firestore";
 import { skinRow } from "@/game/catalog";
 import { runReward } from "@/game/sim/reward";
-import { db } from "./firebase";
+import { auth, db } from "./firebase";
+import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
 import type {
   AdminPlayer,
@@ -212,23 +213,24 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0): Promise<RunResult> {
+export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
     const paid = tokens ? num((await tx.get(run)).data()?.["tokens"]) : 0;
     const d = Math.max(0, Math.floor(ms));
-    const reward = runReward(d, stars);
+    const reward = runReward(d, stars, collected);
     const next = {
       coins: p.coins + reward,
       runs_count: p.runs_count + 1,
-      best_time_ms: Math.max(p.best_time_ms, d),
+      best_time_ms: noRank ? p.best_time_ms : Math.max(p.best_time_ms, d),
     };
     tx.update(run, {
       finished_at: serverTimestamp(),
       duration_ms: d,
       ...(tokens ? { tokens } : {}),
       ...(stars ? { stars } : {}),
+      ...(collected ? { creator_coins: collected } : {}),
       reward,
     });
     tx.update(profileRef(uid), {
@@ -236,8 +238,8 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
       last_run: runId,
       ...(tokens > paid ? { christmas_tokens: p.christmas_tokens + tokens - paid } : {}),
     });
-    syncRanking(tx, uid, { ...p, ...next });
-    return { reward, ...next, duration_ms: d, new_record: d > p.best_time_ms };
+    if (!noRank) syncRanking(tx, uid, { ...p, ...next });
+    return { reward, ...next, duration_ms: d, new_record: !noRank && d > p.best_time_ms };
   });
 }
 
@@ -324,7 +326,7 @@ const validCodeId = (c: string) => c.length >= 1 && c.length <= 40 && !/[/.]/.te
 export async function redeemCode(
   uid: string,
   raw: string,
-): Promise<{ coins: number; skin: string | null; map: string | null }> {
+): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null }> {
   const code = normalizeCode(raw);
   if (!validCodeId(code)) throw new GameError("Código inválido");
   const codeRef = doc(db(), "codes", code);
@@ -348,17 +350,19 @@ export async function redeemCode(
     );
     if (problem) throw new GameError(problem);
     const coins = num(c["reward_coins"]);
+    const tokens = num(c["reward_tokens"]);
     const skin = typeof c["reward_skin"] === "string" ? c["reward_skin"] : null;
     const map = typeof c["reward_map"] === "string" ? c["reward_map"] : null;
     tx.set(redemptionRef, { user_id: uid, redeemed_at: serverTimestamp() });
     tx.update(codeRef, { uses: num(c["uses"]) + 1 });
     tx.update(profileRef(uid), {
       coins: p.coins + coins,
+      ...(tokens ? { christmas_tokens: p.christmas_tokens + tokens } : {}),
       owned_skins: skin && !p.owned_skins.includes(skin) ? [...p.owned_skins, skin] : p.owned_skins,
       owned_maps: map && !p.owned_maps.includes(map) ? [...p.owned_maps, map] : p.owned_maps,
       last_code: code,
     });
-    return { coins, skin, map };
+    return { coins, tokens, skin, map };
   });
   let mapName: string | null = null;
   if (won.map) {
@@ -369,6 +373,7 @@ export async function redeemCode(
   }
   return {
     coins: won.coins,
+    tokens: won.tokens,
     skin: won.skin ? (skinRow(won.skin)?.name ?? won.skin) : null,
     map: mapName,
   };
@@ -384,8 +389,9 @@ export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
   const found = snap.docs
     .map((d) => ({ id: d.id, p: toProfile(d.data()) }))
     .filter(
-      ({ p }) =>
+      ({ id, p }) =>
         needle === "" ||
+        id.toLowerCase().includes(needle) ||
         p.display_name.toLowerCase().includes(needle) ||
         (p.email ?? "").toLowerCase().includes(needle),
     )
@@ -422,6 +428,29 @@ export function adminGrantCoins(uid: string, amount: number): Promise<number> {
   });
 }
 
+export async function creatorGrantTestBalance(kind: "coins" | "tokens"): Promise<void> {
+  const user = auth().currentUser;
+  if (!user || user.uid !== CREATOR_UID || user.email?.toLowerCase() !== CREATOR_EMAIL || !user.emailVerified)
+    throw new GameError("Conta do criador não confirmada.");
+  await runTransaction(db(), async (tx) => {
+    const ref = profileRef(CREATOR_UID);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new GameError("Perfil não encontrado.");
+    const profile = toProfile(snap.data());
+    tx.update(ref, kind === "coins" ? { coins: profile.coins + 1000 } : { christmas_tokens: profile.christmas_tokens + 10 });
+  });
+}
+
+export async function adminResetRecord(uid: string): Promise<void> {
+  await runTransaction(db(), async (tx) => {
+    const profile = profileRef(uid);
+    const snap = await tx.get(profile);
+    if (!snap.exists()) throw new GameError("Jogador não encontrado");
+    tx.update(profile, { best_time_ms: 0 });
+    tx.delete(doc(db(), "ranking", uid));
+  });
+}
+
 export const adminGrantSkin = (uid: string, skin: string) =>
   updateDoc(profileRef(uid), { owned_skins: arrayUnion(skin) });
 export const adminGrantMap = (uid: string, map: string) =>
@@ -435,6 +464,7 @@ export async function adminListCodes(): Promise<CodeRow[]> {
       id: d.id,
       code: d.id,
       reward_coins: num(c["reward_coins"]),
+      reward_tokens: num(c["reward_tokens"]),
       reward_skin: typeof c["reward_skin"] === "string" ? c["reward_skin"] : null,
       reward_map: typeof c["reward_map"] === "string" ? c["reward_map"] : null,
       expires_at: isoOrNull(c["expires_at"]),
@@ -449,6 +479,7 @@ export async function adminListCodes(): Promise<CodeRow[]> {
 export async function adminCreateCode(input: {
   code: string;
   reward_coins: number;
+  reward_tokens?: number;
   reward_skin: string | null;
   reward_map: string | null;
   expires_at: Date | null;
@@ -458,10 +489,14 @@ export async function adminCreateCode(input: {
   if (code.length < 3 || !validCodeId(code)) {
     throw new GameError("Use de 3 a 40 caracteres, sem barra nem ponto.");
   }
+  if (input.reward_tokens !== undefined && (!Number.isSafeInteger(input.reward_tokens) || input.reward_tokens < 0)) {
+    throw new GameError("Quantidade de Tokens de Natal inválida.");
+  }
   const ref = doc(db(), "codes", code);
   if ((await getDoc(ref)).exists()) throw new GameError("Já existe um código com esse nome.");
   await setDoc(ref, {
     reward_coins: input.reward_coins,
+    ...(input.reward_tokens ? { reward_tokens: input.reward_tokens } : {}),
     reward_skin: input.reward_skin,
     reward_map: input.reward_map,
     expires_at: input.expires_at ? Timestamp.fromDate(input.expires_at) : null,

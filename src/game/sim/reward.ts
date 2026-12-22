@@ -15,8 +15,8 @@ export function rewardFor(ms: number): number {
 }
 
 export const STAR_VALUE = 10;
-export function runReward(ms: number, stars = 0) {
-  return rewardFor(ms) + stars * STAR_VALUE;
+export function runReward(ms: number, stars = 0, collected = 0) {
+  return rewardFor(ms) + (stars + collected) * STAR_VALUE;
 }
 
 export function formatTime(ms: number): string {

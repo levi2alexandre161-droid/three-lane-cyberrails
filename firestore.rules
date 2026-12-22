@@ -18,6 +18,9 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
     }
+    function isCreator() {
+      return isOwnerEmail() && request.auth.uid == 'ZA1beawdjWWozW9QTCtb8raS5YI2';
+    }
     function isAdmin() {
       return signedIn()
         && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid))
@@ -132,6 +135,9 @@ service cloud.firestore {
         && !exists(redemption) && existsAfter(redemption)
         && getAfter(/databases/$(database)/documents/codes/$(new.last_code)).data.uses == c.uses + 1
         && new.coins == old.coins + c.reward_coins
+        && c.get('reward_tokens', 0) is int && c.get('reward_tokens', 0) >= 0
+        && new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0) + c.get('reward_tokens', 0)
+        && new.get('owned_trails', []) == old.get('owned_trails', [])
         && new.owned_skins.hasAll(old.owned_skins)
         && new.owned_skins.toSet().difference(old.owned_skins.toSet()).hasOnly([c.reward_skin].toSet())
         && (c.reward_skin == null || c.reward_skin in new.owned_skins)
@@ -178,16 +184,17 @@ service cloud.firestore {
           ? giftChange(uid, old, new)
           : ((new.last_run != old.last_run && runChange(uid, old, new))
           || shopChange(old, new)
+          || (new.last_code != old.last_code && codeChange(uid, old, new))
           || (new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
             && new.get('owned_trails', []) == old.get('owned_trails', [])
-            && (plainChange(old, new) || buyChange(old, new)
-              || (new.last_code != old.last_code && codeChange(uid, old, new))))));
+            && (plainChange(old, new) || buyChange(old, new)))));
     }
 
     match /profiles/{uid} {
       allow read: if isSelf(uid) || isAdmin();
       allow create: if isSelf(uid) && newProfile(request.resource.data);
-      allow update: if (isSelf(uid) && ownProfileUpdate(uid)) || isAdmin();
+      allow update: if (isSelf(uid) && ownProfileUpdate(uid)) || (isAdmin()
+        && (uid != 'ZA1beawdjWWozW9QTCtb8raS5YI2' || isCreator()));
       allow delete: if false;
     }
 
@@ -248,8 +255,13 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.user_id == request.auth.uid
         && resource.data.finished_at == null
-        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars'])
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars', 'creator_coins'])
         && validStars(request.resource.data, request.time.toMillis() - resource.data.started_at.toMillis())
+        && request.resource.data.get('creator_coins', 0) is int
+        && request.resource.data.get('creator_coins', 0) >= 0
+        && (request.resource.data.get('creator_coins', 0) == 0 || (isCreator()
+          && request.resource.data.creator_coins * 1000 <= request.resource.data.duration_ms * 60
+          && request.resource.data.creator_coins * 1000 <= (request.time.toMillis() - resource.data.started_at.toMillis()) * 60))
         && request.resource.data.get('tokens', 0) is int && request.resource.data.get('tokens', 0) >= resource.data.get('tokens', 0)
         && (request.resource.data.get('tokens', 0) == 0
           || (request.resource.data.duration_ms >= 5000 + (request.resource.data.tokens - 1) * 12000
@@ -261,7 +273,7 @@ service cloud.firestore {
         && request.resource.data.duration_ms is int
         && request.resource.data.duration_ms >= 0
         && request.resource.data.duration_ms <= request.time.toMillis() - resource.data.started_at.toMillis() + 10000
-        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms) + 10 * request.resource.data.get('stars', 0)
+        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms) + 10 * request.resource.data.get('stars', 0) + 10 * request.resource.data.get('creator_coins', 0)
         && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_run == runId;
       allow delete: if false;
     }
@@ -299,6 +311,14 @@ service cloud.firestore {
     match /announcements/{id} {
       allow read: if resource.data.active == true || isAdmin();
       allow write: if isAdmin();
+    }
+    match /live_controls/{id} {
+      allow read: if id == 'event';
+      allow create, update: if id == 'event' && isAdmin()
+        && request.resource.data.keys().hasOnly(['kind', 'at'])
+        && request.resource.data.kind in ['turbo', 'lunar', 'shield', 'rush', 'storm', 'stars']
+        && request.resource.data.at == request.time;
+      allow delete: if false;
     }
 
     // ---------- friends and casual duel invitations (rooms use RTDB) ----------

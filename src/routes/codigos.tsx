@@ -47,6 +47,7 @@ function Codes() {
     const list: string[] = [];
     if (data) {
       if (data.coins > 0) list.push(`${data.coins} moedas`);
+      if (data.tokens > 0) list.push(`${data.tokens} Tokens de Natal`);
       if (data.skin) list.push(`Personagem ${data.skin}`);
       if (data.map) list.push(`Mapa ${data.map}`);
     }
