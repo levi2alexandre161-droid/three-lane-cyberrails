@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { SKIN_CATALOG } from "@/game/catalog";
 import { PREMIUM_TRAILS } from "@/game/season";
 import {
-  adminRegisterMythics,
+  adminCreateCode,
+  adminSetCodeActive,
   buySkin,
   claimGift,
   finishRun,
@@ -18,6 +19,10 @@ vi.mock("@/lib/firebase", () => ({ db: () => null }));
 vi.mock("firebase/firestore", async (original) => ({
   ...(await original<typeof import("firebase/firestore")>()),
   doc: (_: unknown, ...path: string[]) => path.join("/"),
+  getDoc: async (ref: string) => ({ exists: () => records.has(ref) }),
+  setDoc: async (ref: string, data: Record<string, unknown>) => records.set(ref, data),
+  updateDoc: async (ref: string, data: Record<string, unknown>) =>
+    records.set(ref, { ...records.get(ref), ...data }),
   runTransaction: async (_: unknown, callback: (tx: unknown) => Promise<unknown>) => {
     const draft = new Map(records);
     const result = await callback({
@@ -63,17 +68,26 @@ it("credits a gift once, reconciles a missed claim and saves only elapsed time i
   expect(records.get("ranking/u")?.["best_time_ms"]).toBe(25000);
 });
 
-it("preserves purchased outfits and redemptions when registering the two mythics", async () => {
-  await adminRegisterMythics();
-  for (const [code, skin] of [
-    ["RYUJIN2026", "ryujin"],
-    ["DONA19VIP", "dona19vip"],
-  ] as const) {
+it("requires a manually created active code for each mythic and preserves redemptions", async () => {
+  for (const skin of ["ryujin", "dona19vip"]) {
+    const code = "TEST-" + skin.toUpperCase();
     await expect(buySkin("u", skin)).rejects.toThrow();
+    await expect(redeemCode("u", code)).rejects.toThrow("Código inválido");
+    await adminCreateCode({
+      code,
+      reward_skin: skin,
+      reward_coins: 0,
+      reward_map: null,
+      expires_at: null,
+      max_uses: null,
+    });
+    await adminSetCodeActive(code, false);
+    await expect(redeemCode("u", code)).rejects.toThrow("Código desativado");
+    expect(profile().owned_skins).not.toContain(skin);
+    await adminSetCodeActive(code, true);
     await redeemCode("u", code);
-    await adminRegisterMythics();
+    await expect(redeemCode("u", code)).rejects.toThrow("Você já resgatou");
     expect(records.get("codes/" + code)?.["uses"]).toBe(1);
-    await expect(redeemCode("u", code)).rejects.toThrow();
     expect(profile().owned_skins).toContain(skin);
   }
   expect(profile().owned_skins).toContain("dona19");

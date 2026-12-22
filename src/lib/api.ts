@@ -471,35 +471,6 @@ export async function adminCreateCode(input: {
   });
 }
 
-// Explicit admin operation. Never reset uses, expiry or existing redemptions.
-export function adminRegisterMythics() {
-  const entries = [
-    ["RYUJIN2026", "ryujin"],
-    ["DONA19VIP", "dona19vip"],
-  ] as const;
-  return runTransaction(db(), async (tx) => {
-    const docs = await Promise.all(entries.map(([id]) => tx.get(doc(db(), "codes", id))));
-    docs.forEach((snap, i) => {
-      const [code, reward_skin] = entries[i]!;
-      if (snap.exists()) {
-        if (snap.data()["reward_skin"] !== reward_skin)
-          throw new GameError(code + " já possui outra recompensa.");
-        return;
-      }
-      tx.set(snap.ref, {
-        reward_skin,
-        reward_coins: 0,
-        reward_map: null,
-        expires_at: null,
-        max_uses: null,
-        uses: 0,
-        active: true,
-        created_at: serverTimestamp(),
-      });
-    });
-  });
-}
-
 export const adminSetCodeActive = (id: string, active: boolean) =>
   updateDoc(doc(db(), "codes", id), { active });
 export const adminDeleteCode = (id: string) => deleteDoc(doc(db(), "codes", id));
