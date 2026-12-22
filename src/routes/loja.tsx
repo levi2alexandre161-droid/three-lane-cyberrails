@@ -63,8 +63,9 @@ const TRAILS = [
 ];
 
 function rarity(id: string) {
-  if (id === "ryujin" || id === "dona19vip") return "MÍTICA / EXCLUSIVA POR CÓDIGO";
-  return id === "apex07" ? "ÉPICA" : id === "frost" ? "ÉPICA / NATAL" : null;
+  if (["ryujin", "dona19vip", "eclipse", "papai_noel", "prime2012"].includes(id)) return "👑 MÍTICA - CÓDIGO";
+  if (id === "apex07" || id === "frost") return "ÉPICA";
+  return id === "volt" ? "COMUM" : "RARA";
 }
 
 function Shop() {
@@ -131,8 +132,12 @@ function Shop() {
       wide
       clean
     >
+      <div className="christmas-wallet mb-5 flex items-center justify-between gap-3 rounded-2xl p-4">
+        <span className="font-display font-semibold">❄ Temporada de Natal <span className="block text-xs font-normal text-muted-foreground">Seus tokens para trocas especiais</span></span>
+        <span className="token-counter shrink-0" aria-label={`${tokens} tokens de Natal`}>❄ {tokens}</span>
+      </div>
       <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="clear-panel overflow-hidden md:sticky md:top-32 md:self-start">
+        <div data-rarity={exclusive ? "mythic" : selectedId === "apex07" || selectedId === "frost" ? "epic" : selectedId === "volt" ? "common" : "rare"} className="skin-showcase rarity-card clear-panel overflow-hidden md:sticky md:top-32 md:self-start">
           <div
             className="h-72 bg-linear-to-b from-accent/60 to-transparent sm:h-96"
             data-testid="skin-preview"
@@ -141,7 +146,7 @@ function Shop() {
           </div>
           <div className="border-t border-border p-4">
             <h2 className="text-2xl font-bold">{selected?.name ?? "..."}</h2>
-            <span className="text-xs font-bold text-gold">{rarity(selectedId)}</span>
+            <span className="rarity-label text-xs font-bold">{exclusive ? "👑 MÍTICA - CÓDIGO" : rarity(selectedId)}</span>
             <p className="text-sm text-muted-foreground">{getSkin(selectedId).tagline}</p>
             <div className="mt-4">
               {exclusive && !owned ? (
@@ -193,9 +198,9 @@ function Shop() {
         </div>
 
         <div className="grid content-start gap-5">
-          <section className="clear-panel grid gap-2 border-cyan-300/30 bg-linear-to-br from-cyan-950/60 to-indigo-950/40 p-4">
+          <section className="christmas-section clear-panel grid gap-3 p-4">
             <h2 className="flex flex-wrap items-center justify-between gap-2 font-display text-xl font-semibold">
-              Especial de Natal <span className="text-sm text-cyan-200">❄ {tokens} tokens</span>
+              Especial de Natal <span className="token-counter text-sm">❄ {tokens} tokens</span>
             </h2>
             <p className="text-xs text-muted-foreground">
               Pegue presentes dourados na corrida solo online. Cada um vale um token e 8 s de
@@ -210,7 +215,7 @@ function Shop() {
               return (
                 <div
                   key={exchange}
-                  className="flex flex-wrap items-center justify-between gap-1 text-sm"
+                  className="christmas-offer grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm"
                 >
                   {offer.name}
                   <Button
@@ -236,7 +241,8 @@ function Shop() {
                     type="button"
                     onClick={() => setPicked(s.id)}
                     aria-pressed={s.id === selectedId}
-                    className={`clear-panel grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left transition-colors hover:border-primary ${s.id === selectedId ? "border-primary shadow-glow" : ""}`}
+                    data-rarity={!s.purchasable ? "mythic" : s.id === "apex07" || s.id === "frost" ? "epic" : s.id === "volt" ? "common" : "rare"}
+                    className={`rarity-card clear-panel grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left transition-colors hover:border-primary ${s.id === selectedId ? "border-primary shadow-glow" : ""}`}
                   >
                     <span
                       className="size-12 shrink-0 rounded-xl border border-border"
@@ -246,8 +252,8 @@ function Shop() {
                       <span className="block truncate font-display text-lg font-semibold">
                         {s.name}
                       </span>
-                      <span className="block text-[10px] font-semibold text-gold">
-                        {rarity(s.id)}
+                      <span className="rarity-label block text-[10px] font-semibold">
+                        {!s.purchasable ? "👑 MÍTICA - CÓDIGO" : rarity(s.id)}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {def.tagline}
@@ -280,7 +286,8 @@ function Shop() {
               return (
                 <div
                   key={t.id}
-                  className="clear-panel grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3"
+                  data-rarity={"price" in t ? "epic" : "common"}
+                  className="rarity-card clear-panel grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3"
                 >
                   <span
                     aria-hidden
@@ -295,6 +302,7 @@ function Shop() {
                       {on && <span className="ml-2 text-sm text-azure">Equipada</span>}
                     </span>
                     <span className="block text-xs text-muted-foreground">{t.text}</span>
+                    <span className="rarity-label block text-[10px] font-semibold">{"price" in t ? "ÉPICA" : "COMUM"}</span>
                   </span>
                   <div className="col-span-2 grid grid-cols-2 items-center gap-2">
                     <Button

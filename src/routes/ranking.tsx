@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Crown } from "lucide-react";
+import { Crown, Medal } from "lucide-react";
 import { toast } from "sonner";
 import { PlayerName, RankTag } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
@@ -52,6 +52,7 @@ function Ranking() {
   const { data, isLoading, error } = offline ? casual : official;
   return (
     <SiteShell
+      clean
       title="Ranking TOP 10"
       subtitle={offline ? "Recordes de partidas sem conexão. Os tempos são informados pelos aparelhos, sem validação oficial. Não valem tags nem moedas." : "Os dez maiores tempos de sobrevivência. Cada posição tem uma tag, que troca de dono sozinha."}
     >
@@ -66,14 +67,15 @@ function Ranking() {
           Ainda não há recordes. Seja o primeiro!
         </p>
       )}
-      <ol className="grid gap-2">
+      <ol className="ranking-podium grid gap-3">
         {data?.map((p) => {
           const first = p.position === 1;
           return (
             <li
               key={p.id}
               data-testid="rank-row"
-              className={`panel grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 px-4 ${first ? "border-gold bg-gold/10 py-5 shadow-glow" : "py-3"} ${p.id === user?.id ? "border-primary" : ""}`}
+              data-position={p.position}
+              className={`clear-panel rank-card grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 px-4 ${first ? "border-gold bg-gold/10 py-5 shadow-glow" : "py-3"} ${p.id === user?.id ? "border-primary" : ""}`}
             >
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-3xl text-gold" : "text-xl text-muted-foreground"}`}
@@ -81,9 +83,9 @@ function Ranking() {
                 {p.position}º
               </span>
               <span className="grid min-w-0 gap-1">
-                {first && (
-                  <span className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-gold">
-                    <Crown className="size-4" /> Líder do ranking
+                {p.position <= 3 && (
+                  <span className="podium-label flex items-center gap-1 text-xs font-semibold uppercase tracking-wider">
+                    {first ? <Crown className="size-5" /> : <Medal className="size-5" />} {first ? "Líder · Ouro" : p.position === 2 ? "Top 2 · Prata" : "Top 3 · Bronze"}
                   </span>
                 )}
                 <PlayerName

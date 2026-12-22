@@ -1,5 +1,7 @@
 # Roadmap
 
+- [x] Atualização visual: menu, loja com raridades/Natal, pódio e fim de partida; layout mobile, reinício, novo recorde e redução de animações verificados. Lógica preservada.
+
 - [x] Eventos dinâmicos visuais: drones, expresso lateral e clima temático; intervalos, pausa e cenário verificados. Fluidez a 60 FPS depende de conferência em celular real.
 
 - [ ] Domínio próprio para o jogo. Aguarda o dono passar para um plano pago e comprar o domínio em Project Settings → Domains.

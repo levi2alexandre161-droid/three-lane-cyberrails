@@ -85,6 +85,11 @@
   --background: oklch(0.12 0.03 285);
   --foreground: oklch(0.97 0.01 285);
   --surface: oklch(0.16 0.04 285);
+  --electric: oklch(0.83 0.14 205);
+  --silver: oklch(0.82 0.025 255);
+  --bronze: oklch(0.74 0.12 55);
+  --epic: oklch(0.77 0.18 315);
+  --ice: oklch(0.91 0.065 215);
   --card: oklch(0.18 0.045 285);
   --card-foreground: oklch(0.97 0.01 285);
   --popover: oklch(0.17 0.045 285);
@@ -435,3 +440,108 @@
   font-variant-numeric: tabular-nums;
 }
 .account-stats > span { white-space: nowrap }
+
+/* Presentation-only refresh. No blur, scene changes or account-screen overrides. */
+.clean-game .rail-menu {
+  background: linear-gradient(color-mix(in oklab, var(--background) 88%, transparent), transparent 27%, transparent 62%, color-mix(in oklab, var(--background) 94%, transparent));
+}
+.clean-game .credit, .clean-game .account {
+  background: color-mix(in oklab, var(--surface) 85%, transparent);
+  border-color: color-mix(in oklab, var(--electric) 28%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+.clean-game .credit strong { color: var(--electric); }
+.clean-game .rail-side > :is(button,a) {
+  min-height: 52px;
+  background: linear-gradient(145deg, color-mix(in oklab, var(--card) 92%, transparent), color-mix(in oklab, var(--background) 85%, transparent));
+  border-color: color-mix(in oklab, var(--electric) 25%, transparent);
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--electric) 10%, transparent), 0 4px 14px color-mix(in oklab, var(--background) 25%, transparent);
+  border-radius: 16px;
+}
+.clean-game .rail-side > :is(button,a):hover { border-color: var(--electric); }
+.clean-game .rail-left svg:not(.text-gold) { color: var(--electric); }
+.clean-game .rail-right svg { color: var(--epic); }
+.clean-game .play-feature {
+  position: relative;
+  min-height: 62px;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--background);
+  background: linear-gradient(115deg, var(--electric), var(--azure));
+  border: 1px solid color-mix(in oklab, var(--ice) 70%, transparent);
+  border-radius: 18px;
+  box-shadow: 0 6px 26px color-mix(in oklab, var(--electric) 24%, transparent), inset 0 1px 0 var(--ice);
+}
+.clean-game .play-feature svg { width: 24px; height: 24px; }
+.clean-game .rail-dock { width: min(440px, 92%); gap: 10px; }
+.clean-game .rail-dock > div > button {
+  min-height: 48px;
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  border: 1px solid color-mix(in oklab, var(--electric) 22%, transparent);
+  border-radius: 14px;
+}
+.clean-game .menu-map {
+  width: min(260px,100%);
+  background: color-mix(in oklab, var(--surface) 90%, transparent);
+  border: 1px solid color-mix(in oklab, var(--electric) 30%, transparent);
+  border-radius: 14px;
+  padding: 8px 12px;
+}
+.map-caption { display:block; color: var(--electric); font-size:10px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+.clean-game .menu-map select { height:40px; background:var(--surface); border-color:var(--border); }
+.skin-showcase { border-color: color-mix(in oklab, var(--azure) 35%, transparent); }
+.rarity-card { --rarity: var(--silver); border-color: color-mix(in oklab, var(--rarity) 48%, transparent); box-shadow: inset 3px 0 0 var(--rarity); }
+.rarity-card[data-rarity="rare"] { --rarity: var(--azure); }
+.rarity-card[data-rarity="epic"] { --rarity: var(--epic); }
+.rarity-card[data-rarity="mythic"] { --rarity: var(--gold); background-image: linear-gradient(120deg, color-mix(in oklab, var(--gold) 8%, transparent), transparent 55%); }
+.rarity-card[aria-pressed="true"] { outline: 1px solid var(--rarity); box-shadow: inset 3px 0 0 var(--rarity), 0 0 18px color-mix(in oklab, var(--rarity) 15%, transparent); }
+.rarity-label { width:fit-content; margin-block:4px; padding:3px 7px; border-radius:6px; color:var(--rarity, var(--gold)); background:color-mix(in oklab, var(--rarity, var(--gold)) 12%, transparent); letter-spacing:.04em; }
+.christmas-wallet, .christmas-section { color:var(--ice); background:linear-gradient(135deg, color-mix(in oklab, var(--azure) 18%, var(--surface)), var(--surface)); border:1px solid color-mix(in oklab, var(--ice) 35%, transparent); }
+.token-counter { padding:8px 12px; border-radius:12px; border:1px solid color-mix(in oklab, var(--ice) 35%, transparent); background:color-mix(in oklab, var(--ice) 10%, transparent); color:var(--ice); font-family:var(--font-display); font-weight:700; font-size:1.1rem; }
+.christmas-offer { padding:10px; border-radius:12px; background:color-mix(in oklab, var(--background) 45%, transparent); }
+.christmas-offer button { min-height:44px; border-color:color-mix(in oklab, var(--ice) 30%, transparent); }
+.ranking-podium { grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; }
+.rank-card { grid-column:1/-1; }
+.rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) {
+  --medal:var(--gold);
+  grid-column:auto;
+  grid-template-columns:minmax(0,1fr);
+  justify-items:center;
+  text-align:center;
+  padding:20px 8px;
+  min-height:190px;
+  background:linear-gradient(180deg,color-mix(in oklab,var(--medal) 15%,var(--surface)),var(--background));
+  border-color:color-mix(in oklab,var(--medal) 55%,transparent);
+  box-shadow:inset 0 3px 0 var(--medal);
+}
+.rank-card[data-position="1"] { order:-3; min-height:220px; }
+.rank-card[data-position="2"] { --medal:var(--silver); order:-2; }
+.rank-card[data-position="3"] { --medal:var(--bronze); order:-1; min-height:175px; }
+.podium-label { color:var(--medal,var(--gold)); justify-content:center; flex-wrap:wrap; font-size:10px; }
+.rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) > span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.rank-card:is([data-position="2"],[data-position="3"]) > span:first-child { color:var(--medal); }
+.result-panel { border-color:color-mix(in oklab,var(--electric) 30%,transparent); background:linear-gradient(160deg,color-mix(in oklab,var(--card) 96%,transparent),color-mix(in oklab,var(--background) 96%,transparent)); }
+.result-stats > div { border:1px solid color-mix(in oklab,var(--foreground) 12%,transparent); background:color-mix(in oklab,var(--surface) 86%,transparent); }
+.result-stats dd { margin-top:5px; font-size:1.3rem; }
+.record-seal { border:1px solid var(--gold); box-shadow:0 0 16px color-mix(in oklab,var(--gold) 22%,transparent); }
+@media (prefers-reduced-motion:no-preference) {
+  .clean-game .play-feature { animation: play-glow 2.8s ease-in-out infinite; }
+  .record-seal { animation: record-arrive .55s ease-out both; }
+}
+@keyframes play-glow { 50% { box-shadow:0 6px 30px color-mix(in oklab,var(--electric) 38%,transparent),inset 0 1px 0 var(--ice); } }
+@keyframes record-arrive { from { opacity:0; transform:translateY(5px) scale(.9); } to { opacity:1; transform:none; } }
+@media(max-width:400px) {
+  .rarity-card { grid-template-columns:auto minmax(0,1fr); }
+  .rarity-card > span:last-child { grid-column:2; }
+  .rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) { padding-inline:5px; }
+  .rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) > span:last-child { font-size:.9rem; }
+}
+@media(max-height:560px) and (orientation:landscape) {
+  .clean-game .rail-dock .play-feature { min-height:48px; }
+  .clean-game .rail-side > :is(button,a) { min-height:44px; }
+  .clean-game .menu-map { padding:4px 8px; }
+}

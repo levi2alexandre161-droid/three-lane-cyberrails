@@ -634,7 +634,7 @@ export function Game() {
           <footer className="rail-dock">
               {online && available.length > 1 && me && (
                 <label className="menu-map">
-                  <span className="sr-only">Mapa</span>
+                  <span className="map-caption">Cenário da corrida</span>
                   <select
                     className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
                     value={map.id}
@@ -649,7 +649,7 @@ export function Game() {
                 </label>
               )}
 
-              <Button variant="hero" size="xl" className="w-full transition-transform active:scale-95"
+              <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
                 onClick={start}>
                 <Play /> Jogar
               </Button>
@@ -712,7 +712,7 @@ export function Game() {
       {/* GAME OVER */}
       {phase === "over" && result && (
         <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
-          <div className="rise-in clear-panel w-full max-w-sm p-6 text-center">
+          <div className="result-panel rise-in clear-panel w-full max-w-sm p-6 text-center">
             <p className="text-sm font-semibold uppercase tracking-widest text-destructive">
               Fim da corrida
             </p>
@@ -724,14 +724,18 @@ export function Game() {
               <Button variant="secondary" className="mt-3" onClick={exitDuel}>Voltar ao menu</Button>
             </div>}
             {result.newRecord && (
-              <p className="mx-auto mt-3 w-fit rounded-full bg-gold-gradient px-3 py-1 text-xs font-bold uppercase tracking-wider text-gold-foreground">
-                Novo recorde pessoal!
+              <p className="record-seal mx-auto mt-3 w-fit rounded-full bg-gold-gradient px-3 py-1 text-xs font-bold uppercase tracking-wider text-gold-foreground">
+                🏆 NOVO RECORDE!
               </p>
             )}
-            <dl className="mt-5 grid grid-cols-3 gap-2 text-center">
+            <dl className="result-stats mt-5 grid grid-cols-2 gap-2 text-center">
+              <div className="rounded-xl bg-muted/60 p-3">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Pontuação</dt>
+                <dd className="font-display text-lg font-bold tabular-nums text-azure">{result.points} pts</dd>
+              </div>
               <div className="rounded-xl bg-muted/60 p-3">
                 <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Tempo
+                  Tempo sobrevivido
                 </dt>
                 <dd
                   data-testid="result-time"
@@ -750,7 +754,7 @@ export function Game() {
               </div>
               <div className="rounded-xl bg-muted/60 p-3">
                 <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Recompensa
+                  Moedas ganhas
                 </dt>
                 <dd
                   data-testid="result-reward"
@@ -758,6 +762,14 @@ export function Game() {
                 >
                   <CoinIcon className="size-4" /> {result.reward}
                 </dd>
+              </div>
+              <div className="rounded-xl bg-muted/60 p-3">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Moedas coletadas</dt>
+                <dd className="font-display text-lg font-bold tabular-nums text-gold">{result.collected}</dd>
+              </div>
+              <div className="rounded-xl bg-muted/60 p-3">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Tokens de Natal</dt>
+                <dd className="font-display text-lg font-bold tabular-nums text-azure">❄ {result.tokens}</dd>
               </div>
             </dl>
             {!duel.code && (
@@ -791,8 +803,8 @@ export function Game() {
               {result.saved === "failed" && "Não foi possível salvar esta corrida."}
             </p>
             <div className="mt-4 grid gap-2" hidden={!!duel.code}>
-              <Button variant="hero" size="lg" onClick={start}>
-                <RotateCcw /> Jogar de novo
+              <Button variant="hero" size="lg" className="play-feature" onClick={start}>
+                <RotateCcw /> Jogar Novamente
               </Button>
               <Button variant="secondary" size="lg" onClick={() => void shareRecord(result.ms / 1000)}>
                 Compartilhar Tempo
