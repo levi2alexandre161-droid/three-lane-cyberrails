@@ -50,10 +50,11 @@ function Stepper({
   onDeath,
   onSunk,
   skinId,
+  cape,
   trail,
   rank,
   factor,
-}: Shared & { factor: number; skinId: string; trail: string | null; rank: number | null }) {
+}: Shared & { factor: number; skinId: string; cape: string | null; trail: string | null; rank: number | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
@@ -219,7 +220,7 @@ function Stepper({
   return (
     <>
       <group ref={player}>
-        <Character skinId={skinId} motion={motion} rank={rank} />
+        <Character skinId={skinId} motion={motion} rank={rank} capeId={cape} effects={factor} />
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
             <sphereGeometry args={[1, 16, 12]} />
@@ -290,7 +291,7 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { eventBanner: { current: HTMLDivElement | null }; skinId: string; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
+    Display & { eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
 ) {
   const { quality, visuals } = props.settings;
   const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;

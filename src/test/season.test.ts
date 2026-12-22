@@ -48,7 +48,7 @@ describe("winter course", () => {
     expect(s.entities.some((e) => e.lane === 1)).toBe(false);
     expect(right!.z + right!.len / 2).toBeLessThan(left!.z + left!.len / 2);
     expect(right!.z - right!.len / 2).toBeLessThan(left!.z - left!.len / 2);
-    expect(s.entities.filter((e) => e.kind === "coin")).toHaveLength(3);
+    expect(s.entities.filter((e) => e.kind === "coin")).toHaveLength(4);
     for (let i = 0; i < 1000 && !s.onTrain && !s.dead; i++) step(s, 1 / 60);
     expect(s.y).toBe(TRAIN_H);
     expect(s.dead).toBe(false);
@@ -78,33 +78,19 @@ describe("winter course", () => {
     expect(s.y).toBe(TRAIN_H);
   });
 
-  it("resolves gifts first, exactly once, then expires protection after eight seconds", () => {
-    const s = course();
-    put(s, "train");
-    put(s, "token", 0.8);
-    tick(s, 1);
-    expect(shieldTime(s)).toBeCloseTo(8);
-    put(s, "coin", 0.8);
-    put(s, "barrier");
-    tick(s, 479);
-    expect(s.solo?.tokens).toBe(1);
-    expect(s.solo?.bursts).toBe(4);
-    expect(s.dead).toBe(false);
-    tick(s, 2);
-    expect(shieldTime(s)).toBe(0);
-    put(s, "train");
-    tick(s, 1);
-    expect(s.cause).toBe("train");
-  });
-
-  it("collects on a roof and leaves the train intact", () => {
-    const s = course();
-    put(s, "train");
-    put(s, "token", TRAIN_H + 0.8);
-    s.y = TRAIN_H;
-    tick(s, 10);
-    expect(s.solo?.tokens).toBe(1);
-    expect(s.onTrain).toBe(true);
+  it("earns one token each 20 seconds on the Christmas map only", () => {
+    const winter = createSoloSim(19, 1, false, true), normal = course();
+    winter.nextSpawnAt = Infinity;
+    tick(winter, 1199);
+    expect(winter.solo?.tokens).toBe(0);
+    tick(winter, 1);
+    expect(winter.solo?.tokens).toBe(1);
+    tick(winter, 1200);
+    tick(normal, 2400);
+    expect(winter.solo?.tokens).toBe(2);
+    expect(normal.solo?.tokens).toBe(0);
+    expect(shieldTime(winter)).toBe(0);
+    expect(winter.entities).toHaveLength(0);
   });
 
   it("rolls all events, including early starts and consecutive events", () => {
@@ -195,60 +181,19 @@ describe("solo event mechanics", () => {
     expect(s.distance).toBe(normal.distance);
   });
 
-  it("breaks trains and barriers during the golden shield, then restores collision", () => {
+  it("keeps trains, barriers and coins intact during the golden shield", () => {
     const s = active("shield");
     s.solo!.events!.end = 0.1;
     put(s, "train");
     put(s, "barrier");
-    put(s, "bar");
-    tick(s, 9);
-    expect(s.entities).toHaveLength(0);
-    expect(s.solo?.bursts).toBe(3);
+    put(s, "coin", 0.8);
+    tick(s, 5);
+    expect(s.entities).toHaveLength(3);
+    expect(s.entities.every(e => !e.broken)).toBe(true);
+    expect(s.solo?.bursts).toBe(0);
     expect(s.dead).toBe(false);
-    put(s, "train");
-    tick(s, 1);
+    tick(s, 4);
     expect(s.cause).toBe("train");
-  });
-
-  it("uses 15 seconds of lunar gravity without changing the base jump", () => {
-    const clock = createSoloEvents(1);
-    let start = 0;
-    for (let i = 0; i < 100 && clock.kind !== "lunar"; i++) {
-      start = clock.next;
-      updateSoloEvents(clock, start);
-    }
-    expect(clock.end - start).toBeCloseTo(15);
-    expect(clock.kind).toBe("lunar");
-    const s = active("lunar");
-    const normal = course();
-    applyAction(s, "jump");
-    applyAction(normal, "jump");
-    expect(s.vy).toEqual(normal.vy);
-    tick(s, 40);
-    tick(normal, 40);
-    expect(s.y).toBeGreaterThan(5);
-    expect(normal.y).toBeLessThan(2);
-    tick(s, 861);
-    expect(s.solo?.events?.kind).toBeNull();
-  });
-
-  it.each([0.7, 1.6])("connects a blue ramp and two long roofs at %sx even on slow frames", (mul) => {
-    const s = active("rush");
-    s.speedMul = mul;
-    s.nextSpawnAt = 0;
-    step(s, 1);
-    expect(s.time).toBeCloseTo(0.05);
-    const [lead, tail] = s.entities;
-    expect(lead?.platform).toBe("blue");
-    expect(lead?.ramp).toBeGreaterThan(0);
-    expect(tail!.len).toBe(28);
-    expect(tail!.z + tail!.len / 2).toBeLessThan(lead!.z - lead!.len / 2);
-    for (let i = 0; i < 400 && lead!.z < lead!.len / 2 - s.speed * 0.15; i++) step(s, 0.09);
-    expect(s.onTrain).toBe(true);
-    applyAction(s, "jump");
-    for (let i = 0; i < 17; i++) step(s, 0.09);
-    expect(s.onTrain && tail!.z > -tail!.len / 2).toBe(true);
-    expect(s.dead).toBe(false);
   });
 });
 

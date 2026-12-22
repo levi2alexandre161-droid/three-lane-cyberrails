@@ -1,16 +1,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Check, Lock } from "lucide-react";
-import { useState } from "react";
+import { Lock } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CoinIcon } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
 import SkinPreview from "@/components/SkinPreview";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getSkin } from "@/game/skins";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
-import { purchaseExtra, buySkin, equipSkin, equipTrail, attempt } from "@/lib/api";
+import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
+import { ChristmasCountdown } from "@/game/ChristmasCountdown";
+import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
+import { availableSkin } from "@/game/catalog";
+import { CREATOR_UID } from "@/game/creator";
+import { insigniaCatalog, insigniaGrants, ownerInsignia } from "@/lib/insignias";
 
 export const Route = createFileRoute("/loja")({
   ssr: false,
@@ -62,288 +68,165 @@ const TRAILS = [
   ...PREMIUM_TRAILS.map((t) => ({ ...t, bg: `linear-gradient(135deg, #101024, ${t.color}99)` })),
 ];
 
-function rarity(id: string) {
-  if (["ryujin", "dona19vip", "eclipse", "papai_noel", "prime2012"].includes(id)) return "👑 MÍTICA - CÓDIGO";
-  if (id === "apex07" || id === "frost") return "ÉPICA";
-  return id === "volt" ? "COMUM" : "RARA";
-}
+type Group = "Skins" | "Natal" | "Capas" | "Trilhas" | "Insígnias";
+type Kind = "skin" | "cape" | "badge" | "trail" | "exchange";
+type Item = {
+  id: string;
+  name: string;
+  kind: Kind;
+  icon: string;
+  rarity: string;
+  detail: string;
+  price: number;
+  tokens?: boolean;
+  exclusive?: boolean;
+  owned?: boolean;
+  equipped?: boolean;
+};
+const groups: Group[] = ["Skins", "Natal", "Capas", "Trilhas", "Insígnias"];
+const rarityColors: Record<string, string> = {
+  Mítica: "text-fuchsia-300", Épica: "text-violet-300", Rara: "text-sky-300", Comum: "text-slate-300",
+};
+const holidayIcons: Record<string, string> = { frosty: "⛄", elfo: "🔔", "noel-drip": "🎁", "cyber-noel": "🎄", "astro-rei": "👑" };
+const priceLabel = (item: Item) => item.exclusive ? "Por código" : item.price
+  ? `${item.price.toLocaleString("pt-BR")} ${item.tokens ? "❄" : "🪙"}` : "Grátis";
 
 function Shop() {
   const { user, me } = useMe();
   const queryClient = useQueryClient();
-  const skins = useQuery(skinsQuery).data ?? [];
-  const [picked, setPicked] = useState<string | null>(null);
+  const skinRows = useQuery(skinsQuery).data ?? [];
+  const [group, setGroup] = useState<Group>("Skins");
+  const [pick, setPick] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
-  const selectedId = picked ?? me?.profile.equipped_skin ?? "volt";
-  const selected = skins.find((s) => s.id === selectedId);
-  const owned = me ? me.ownedSkins.includes(selectedId) : selectedId === "volt";
-  const equipped = (me?.profile.equipped_skin ?? "volt") === selectedId;
-  const coins = me?.profile.coins ?? 0;
-  const exclusive = selected?.purchasable === false;
-
-  const act = async (kind: "buy" | "equip") => {
-    if (!user) return;
-    setBusy(true);
-    const fn = kind === "buy" ? buySkin : equipSkin;
-    const { error } = await attempt(async () => {
-      await fn(user.id, selectedId);
-    });
-    setBusy(false);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success(kind === "buy" ? "Personagem comprado e equipado!" : "Personagem equipado!");
-    await queryClient.invalidateQueries({ queryKey: ["me"] });
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const profile = me?.profile;
+  const uid = user?.id;
+  const { data: badges = [] } = useQuery({ queryKey: ["insignia-catalog"], queryFn: insigniaCatalog, enabled: !!uid });
+  const { data: grants = [] } = useQuery({
+    queryKey: ["insignia-grants", uid],
+    queryFn: () => uid ? insigniaGrants(uid) : Promise.resolve([]),
+    enabled: !!uid,
+  });
+  const equippedSkin = availableSkin(profile?.equipped_skin);
+  const skins: Item[] = skinRows.map(row => {
+    const event = CHRISTMAS_SKINS.find(item => item.id === row.id);
+    return {
+      id: row.id, name: row.name, kind: "skin", icon: holidayIcons[row.id] ?? "◈",
+      rarity: event?.rarity ?? (row.purchasable ? row.price >= 35000 ? "Épica" : row.price ? "Rara" : "Comum" : "Mítica"),
+      detail: getSkin(row.id).tagline, price: event?.tokens || row.price, tokens: !!event?.tokens,
+      exclusive: !row.purchasable && !event?.tokens,
+      owned: row.id === "corredor" || profile?.owned_skins.includes(row.id) === true,
+      equipped: equippedSkin === row.id,
+    };
+  });
+  const capes: Item[] = CHRISTMAS_CAPES.map(item => ({
+    ...item, kind: "cape", rarity: "Rara", tokens: true, price: item.tokens,
+    detail: "Capa natalina para equipar com sua skin.",
+    owned: profile?.owned_capes?.includes(item.id) === true,
+    equipped: profile?.equipped_cape === item.id,
+  }));
+  const trails: Item[] = TRAILS.map(trail => ({
+    id: trail.id, name: trail.name, kind: "trail", icon: trail.glyph, detail: trail.text,
+    rarity: "price" in trail ? "Épica" : "Comum", price: "price" in trail ? trail.price : 0,
+    owned: !("price" in trail) || profile?.owned_trails.includes(trail.id) === true,
+    equipped: profile?.equipped_trail === trail.id,
+  }));
+  const itemsByGroup: Record<Group, Item[]> = {
+    Skins: skins.filter(item => !CHRISTMAS_SKINS.some(skin => skin.id === item.id)),
+    Natal: [
+      ...skins.filter(item => CHRISTMAS_SKINS.some(skin => skin.id === item.id)),
+      ...Object.entries(CHRISTMAS_OFFERS).filter(([id]) =>
+        id !== "frost" && id !== "blizzard" || id === "frost" && !profile?.owned_skins.includes(id)
+        || id === "blizzard" && !profile?.owned_trails.includes(id),
+      ).map(([id, offer]): Item => ({
+        id, name: offer.name, kind: "exchange", icon: "❄", rarity: "Rara", tokens: true,
+        price: offer.tokens, detail: "Troca disponível durante o Evento de Natal.",
+      })),
+    ],
+    Capas: capes,
+    Trilhas: trails,
+    Insígnias: (uid === CREATOR_UID ? [ownerInsignia] : [
+      ...CHRISTMAS_BADGES,
+      ...badges.filter(item => grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
+    ]).map(item => ({
+      id: item.id, name: item.name, kind: "badge", icon: item.icon, rarity: "Rara",
+      price: "tokens" in item ? Number(item.tokens) : 0, tokens: "tokens" in item,
+      detail: "Uma insígnia aparece ao lado do seu nome.",
+      owned: item.id === "dono" || grants.includes(item.id) || profile?.owned_holiday_badges?.includes(item.id) === true,
+      equipped: item.id === "dono" || profile?.equipped_badge === item.id,
+    })),
   };
-
-  const [trailPreview, setTrailPreview] = useState<string | null>(null);
-  const equippedTrail = me?.profile.equipped_trail ?? null;
-  const tokens = me?.profile.christmas_tokens ?? 0;
-  const purchase = async (item: Parameters<typeof purchaseExtra>[1]) => {
-    if (!user || busy) return;
+  const chosen = pick ? itemsByGroup[group].find(item => item.id === pick.id && item.kind === pick.kind) ?? pick : null;
+  const open = christmasOpen(now);
+  const act = async (item: Item) => {
+    if (!uid || busy) return;
     setBusy(true);
-    const { error } = await attempt(() => purchaseExtra(user.id, item));
+    const { error } = await attempt(async () => {
+      if (item.kind === "exchange") return purchaseExtra(uid, { exchange: item.id as ChristmasOffer });
+      if (!item.owned && item.tokens && item.kind !== "trail") return buyHolidayItem(uid, item.kind, item.id);
+      if (item.kind === "skin") return item.owned ? equipSkin(uid, item.id) : buySkin(uid, item.id);
+      if (item.kind === "trail") return item.owned
+        ? equipTrail(uid, item.equipped ? null : item.id) : purchaseExtra(uid, { trail: item.id });
+      if (item.kind === "cape") return equipCape(uid, item.equipped ? null : item.id);
+      return equipBadge(uid, item.equipped ? null : item.id);
+    });
     if (error) toast.error(error.message);
     else {
-      toast.success("trail" in item ? "Trilha comprada e equipada!" : "Troca realizada!");
+      toast.success(item.owned ? "Equipamento atualizado." : "Compra realizada.");
       await queryClient.invalidateQueries({ queryKey: ["me"] });
+      await queryClient.invalidateQueries({ queryKey: ["insignia", uid] });
+      if (item.kind === "exchange") setPick(null);
     }
     setBusy(false);
   };
-  const toggleTrail = async (id: string, name: string) => {
-    if (!user) return;
-    const on = equippedTrail === id;
-    setBusy(true);
-    const { error } = await attempt(() => equipTrail(user.id, on ? null : id));
-    setBusy(false);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success(on ? "Trilha desequipada." : `${name} equipada!`);
-    await queryClient.invalidateQueries({ queryKey: ["me"] });
-  };
-
   return (
-    <SiteShell
-      title="Loja"
-      subtitle="Ganhe moedas sobrevivendo e troque tokens no Especial de Natal."
-      wide
-      clean
-    >
-      <div className="christmas-wallet mb-5 flex items-center justify-between gap-3 rounded-2xl p-4">
-        <span className="font-display font-semibold">❄ Temporada de Natal <span className="block text-xs font-normal text-muted-foreground">Seus tokens para trocas especiais</span></span>
-        <span className="token-counter shrink-0" aria-label={`${tokens} tokens de Natal`}>❄ {tokens}</span>
-      </div>
-      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div data-rarity={exclusive ? "mythic" : selectedId === "apex07" || selectedId === "frost" ? "epic" : selectedId === "volt" ? "common" : "rare"} className="skin-showcase rarity-card clear-panel overflow-hidden md:sticky md:top-32 md:self-start">
-          <div
-            className="h-72 bg-linear-to-b from-accent/60 to-transparent sm:h-96"
-            data-testid="skin-preview"
-          >
-            <SkinPreview skinId={selectedId} trail={trailPreview} />
-          </div>
-          <div className="border-t border-border p-4">
-            <h2 className="text-2xl font-bold">{selected?.name ?? "..."}</h2>
-            <span className="rarity-label text-xs font-bold">{exclusive ? "👑 MÍTICA - CÓDIGO" : rarity(selectedId)}</span>
-            <p className="text-sm text-muted-foreground">{getSkin(selectedId).tagline}</p>
-            <div className="mt-4">
-              {exclusive && !owned ? (
-                <div className="grid gap-3">
-                  <p className="text-sm text-muted-foreground">
-                    <span className="font-semibold text-gold">Exclusivo.</span>{" "}
-                    {selectedId === "eclipse"
-                      ? "Disponível por código ou passe VIP."
-                      : "Disponível só por código."}
-                  </p>
-                  <Button asChild variant="hero" size="lg" className="w-full">
-                    <Link to="/codigos">Resgatar código</Link>
-                  </Button>
-                </div>
-              ) : !user ? (
-                <p className="text-sm text-muted-foreground">
-                  Entre na sua conta para comprar e equipar personagens.
-                </p>
-              ) : equipped ? (
-                <Button variant="secondary" size="lg" className="w-full" disabled>
-                  <Check /> Equipado
-                </Button>
-              ) : owned ? (
-                <Button
-                  variant="hero"
-                  size="lg"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={() => void act("equip")}
-                >
-                  Equipar
-                </Button>
-              ) : (
-                <Button
-                  variant="gold"
-                  size="lg"
-                  className="w-full"
-                  disabled={busy || !selected || coins < selected.price}
-                  onClick={() => void act("buy")}
-                >
-                  <CoinIcon className="size-4" />
-                  {selected && coins < selected.price
-                    ? `Faltam ${selected.price - coins} moedas`
-                    : `Comprar por ${selected?.price ?? 0}`}
-                </Button>
-              )}
-            </div>
-          </div>
+    <SiteShell title="Loja" wide clean>
+      <div className="sticky top-0 z-10 rounded-xl border border-cyan-400/25 bg-slate-950/95 p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-xs text-cyan-100"><ChristmasCountdown /></span>
+          <span className="flex items-center gap-2 text-gold">
+            <CoinIcon className="size-4" /> {profile?.coins.toLocaleString("pt-BR") ?? 0}
+            <span className="text-cyan-100">❄ {profile?.christmas_tokens ?? 0}</span>
+          </span>
         </div>
-
-        <div className="grid content-start gap-5">
-          <section className="christmas-section clear-panel grid gap-3 p-4">
-            <h2 className="flex flex-wrap items-center justify-between gap-2 font-display text-xl font-semibold">
-              Especial de Natal <span className="token-counter text-sm">❄ {tokens} tokens</span>
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Pegue presentes dourados na corrida solo online. Cada um vale um token e 8 s de
-              escudo.
-            </p>
-            {(Object.keys(CHRISTMAS_OFFERS) as ChristmasOffer[]).map((exchange) => {
-              const offer = CHRISTMAS_OFFERS[exchange];
-              const has =
-                exchange === "frost"
-                  ? me?.ownedSkins.includes(exchange)
-                  : exchange === "blizzard" && me?.profile.owned_trails.includes(exchange);
-              return (
-                <div
-                  key={exchange}
-                  className="christmas-offer grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm"
-                >
-                  {offer.name}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || !user || has || tokens < offer.tokens}
-                    onClick={() => void purchase({ exchange })}
-                  >
-                    {has ? "Adquirido" : `Trocar por ${offer.tokens} ❄`}
-                  </Button>
-                </div>
-              );
-            })}
-          </section>
-          <ul className="grid gap-2">
-            {skins.map((s) => {
-              const def = getSkin(s.id);
-              const has = me ? me.ownedSkins.includes(s.id) : s.id === "volt";
-              const isEquipped = (me?.profile.equipped_skin ?? "volt") === s.id;
-              return (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    onClick={() => setPicked(s.id)}
-                    aria-pressed={s.id === selectedId}
-                    data-rarity={!s.purchasable ? "mythic" : s.id === "apex07" || s.id === "frost" ? "epic" : s.id === "volt" ? "common" : "rare"}
-                    className={`rarity-card clear-panel grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 p-3 text-left transition-colors hover:border-primary ${s.id === selectedId ? "border-primary shadow-glow" : ""}`}
-                  >
-                    <span
-                      className="size-12 shrink-0 rounded-xl border border-border"
-                      style={{ background: `linear-gradient(135deg, ${def.body}, ${def.accent})` }}
-                    />
-                    <span className="min-w-0">
-                      <span className="block truncate font-display text-lg font-semibold">
-                        {s.name}
-                      </span>
-                      <span className="rarity-label block text-[10px] font-semibold">
-                        {!s.purchasable ? "👑 MÍTICA - CÓDIGO" : rarity(s.id)}
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {def.tagline}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-sm font-semibold">
-                      {isEquipped ? (
-                        <span className="text-azure">Equipado</span>
-                      ) : has ? (
-                        <span className="text-muted-foreground">Comprado</span>
-                      ) : !s.purchasable ? (
-                        <span className="text-gold">Exclusivo</span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-gold">
-                          <Lock className="size-3.5" /> {s.price}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <section className="grid gap-2">
-            <h2 className="font-display text-xl font-semibold">Trilhas</h2>
-            {TRAILS.map((t) => {
-              const on = equippedTrail === t.id;
-              const price = "price" in t && !me?.profile.owned_trails.includes(t.id) ? t.price : 0;
-              const previewing = trailPreview === t.id;
-              return (
-                <div
-                  key={t.id}
-                  data-rarity={"price" in t ? "epic" : "common"}
-                  className="rarity-card clear-panel grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3"
-                >
-                  <span
-                    aria-hidden
-                    className="grid size-12 shrink-0 place-items-center rounded-xl border border-border font-display text-2xl font-bold"
-                    style={{ background: t.bg, color: t.fg }}
-                  >
-                    {t.glyph}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate font-display text-lg font-semibold">
-                      {t.name}
-                      {on && <span className="ml-2 text-sm text-azure">Equipada</span>}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">{t.text}</span>
-                    <span className="rarity-label block text-[10px] font-semibold">{"price" in t ? "ÉPICA" : "COMUM"}</span>
-                  </span>
-                  <div className="col-span-2 grid grid-cols-2 items-center gap-2">
-                    <Button
-                      variant="outline"
-                      aria-pressed={previewing}
-                      onClick={() => setTrailPreview(previewing ? null : t.id)}
-                    >
-                      {previewing ? "Fechar prévia" : "Ver prévia"}
-                    </Button>
-                    {user ? (
-                      <Button
-                        aria-label={price ? `Comprar ${t.name} por ${price} moedas` : undefined}
-                        variant={on ? "secondary" : "hero"}
-                        disabled={busy || !me || price > coins}
-                        onClick={() =>
-                          void (price ? purchase({ trail: t.id }) : toggleTrail(t.id, t.name))
-                        }
-                      >
-                        {price ? (
-                          <>
-                            <CoinIcon className="size-4" /> {price.toLocaleString("pt-BR")}
-                          </>
-                        ) : on ? (
-                          "Desequipar"
-                        ) : (
-                          "Equipar"
-                        )}
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        {price ? price.toLocaleString("pt-BR") + " moedas. " : ""}Entre para
-                        equipar.
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        </div>
+        <nav className="flex flex-wrap gap-1" aria-label="Categorias da loja">
+          {groups.map(tab => <Button key={tab} size="sm" variant={group === tab ? "hero" : "secondary"}
+            aria-pressed={group === tab} onClick={() => { setGroup(tab); setPick(null); }}>{tab}</Button>)}
+        </nav>
       </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {itemsByGroup[group].map(item => <button key={item.kind + item.id} type="button"
+          className="clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
+          onClick={() => setPick(item)}>
+          <span className="text-xl text-cyan-200" aria-hidden="true">{item.icon}</span>
+          <span className="text-sm font-bold leading-tight">{item.name}</span>
+          <span className={`text-xs ${rarityColors[item.rarity]}`}>{item.rarity}</span>
+          <span className="mt-auto text-xs text-gold">{item.equipped ? "Equipado" : item.owned ? "Adquirido" : priceLabel(item)}</span>
+        </button>)}
+      </div>
+      <Dialog open={!!chosen} onOpenChange={isOpen => { if (!isOpen) setPick(null); }}>
+        {chosen && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader><DialogTitle>{chosen.name}</DialogTitle><DialogDescription>{chosen.detail}</DialogDescription></DialogHeader>
+          {["skin", "cape", "trail"].includes(chosen.kind) && <div className="h-56 overflow-hidden rounded-xl bg-slate-950" data-testid="skin-preview">
+            <SkinPreview skinId={chosen.kind === "skin" ? chosen.id : equippedSkin}
+              cape={chosen.kind === "cape" ? chosen.id : chosen.kind === "trail" ? profile?.equipped_cape ?? null : null}
+              trail={chosen.kind === "trail" ? chosen.id : null} />
+          </div>}
+          <div className="text-sm text-gold">{chosen.rarity} · {priceLabel(chosen)}</div>
+          {chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
+            : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
+              : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
+                || (chosen.equipped && (chosen.kind === "skin" || chosen.id === "dono"))} onClick={() => void act(chosen)}>
+                {!chosen.owned && chosen.tokens && !open ? "Compras do evento indisponíveis"
+                  : chosen.equipped ? chosen.kind === "skin" || chosen.id === "dono" ? "Equipado" : "Desequipar"
+                    : chosen.owned ? "Equipar" : chosen.kind === "exchange" ? "Trocar" : "Comprar"}
+              </Button>}
+        </DialogContent>}
+      </Dialog>
     </SiteShell>
   );
 }

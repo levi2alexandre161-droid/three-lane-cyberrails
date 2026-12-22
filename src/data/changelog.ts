@@ -1,6 +1,23 @@
 // Adicione cada atualização no início da lista. A primeira recebe o selo MAIS RECENTE.
 export const changelog = [
   {
+    title: "Especial de Natal e Cyber Command",
+    date: "22/12/2026",
+    added: [
+      "Cinco skins natalinas, três capas, insígnias equipáveis e loja com prévias 3D.",
+      "No mapa Natal, ganhe um token a cada 20 segundos sobrevividos. As compras do evento vão até 27/12, no horário de Brasília.",
+      "O pódio do Top Global exibe prata à esquerda, ouro no centro e bronze à direita.",
+    ],
+    fixed: [
+      "Moedas no teto acompanham trens em movimento, inclusive quando param junto a barreiras.",
+      "O Escudo Dourado deixa você atravessar obstáculos e mantém os objetos na pista.",
+    ],
+    changed: [
+      "Os conjuntos de moedas da corrida solo passam a ter quatro moedas, e os trens ficaram mais longos.",
+      "Modo Turbo, Escudo Dourado, Tempestade de Neve e Febre de Estrelas compõem o sorteio da corrida solo.",
+    ],
+  },
+  {
     title: "Natal nos trilhos e Ranking Offline",
     date: "21/12/2026",
     added: [

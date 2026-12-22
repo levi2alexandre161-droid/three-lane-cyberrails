@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Crown, Medal } from "lucide-react";
 import { toast } from "sonner";
 import { PlayerName, RankTag } from "@/components/Badges";
+import { PlayerInsignia } from "@/components/Insignia";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
@@ -67,8 +68,26 @@ function Ranking() {
           Ainda não há recordes. Seja o primeiro!
         </p>
       )}
+      {!offline && !!data?.length && (
+        <div className="mb-5 grid grid-cols-3 items-end gap-1.5 sm:gap-3" aria-label="Pódio do Top Global">
+          {[2, 1, 3].map(position => {
+            const player = data.find(row => row.position === position);
+            const appearance = position === 1 ? "min-h-40 border-amber-300/60 text-amber-300 shadow-glow"
+              : position === 2 ? "min-h-32 border-slate-300/50 text-slate-200" : "min-h-28 border-orange-400/50 text-orange-300";
+            return <div key={position} className={`clear-panel flex min-w-0 flex-col items-center justify-end gap-1 rounded-xl border p-2 text-center ${appearance}`}>
+              {position === 1 ? <Crown className="size-6" /> : <Medal className="size-5" />}
+              <span className="text-xs font-semibold">Top {position}</span>
+              <div className="flex max-w-full items-center justify-center gap-1 text-xs sm:text-sm">
+                <span className="truncate">{player?.display_name ?? "–"}</span>
+                {player && <PlayerInsignia uid={player.id} />}
+              </div>
+              {player && <span className="text-xs font-bold tabular-nums">{formatTime(player.best_time_ms)}</span>}
+            </div>;
+          })}
+        </div>
+      )}
       <ol className="ranking-podium grid gap-3">
-        {data?.map((p) => {
+        {data?.filter(p => offline || p.position > 3).map((p) => {
           const first = p.position === 1;
           return (
             <li
@@ -88,13 +107,13 @@ function Ranking() {
                     {first ? <Crown className="size-5" /> : <Medal className="size-5" />} {first ? "Líder · Ouro" : p.position === 2 ? "Top 2 · Prata" : "Top 3 · Bronze"}
                   </span>
                 )}
-                <PlayerName
+                <span className="inline-flex min-w-0 items-center gap-1"><PlayerName
                   name={p.display_name}
-                  badges={p.badges}
+                  badges={[]}
                   rank={offline ? null : p.position}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
-                />
+                />{!offline && <PlayerInsignia uid={p.id} />}</span>
               </span>
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-2xl text-gold" : "text-lg"}`}

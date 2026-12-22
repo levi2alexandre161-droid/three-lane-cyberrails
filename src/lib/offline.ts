@@ -19,7 +19,7 @@ export const useOnline = () =>
     () => true,
   );
 
-export type Loadout = { skin: string; trail: string | null; map: MapRow };
+export type Loadout = { skin: string; trail: string | null; map: MapRow; cape?: string | null };
 type Stats = { best: number; coins: number };
 const profileKey = "cyberrails.offlineProfile";
 

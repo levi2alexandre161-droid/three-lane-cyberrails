@@ -8,7 +8,8 @@ service cloud.firestore {
 
     // ---------- who is asking ----------
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/game_suspensions/$(request.auth.uid));
     }
     function isSelf(uid) {
       return signedIn() && request.auth.uid == uid;
@@ -31,9 +32,9 @@ service cloud.firestore {
     // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
     function skinPrices() {
       return {
-        'byte': 5000, 'kage': 8000, 'nova': 12000, 'rex': 16000, 'enaljack': 21000,
-        'yuri22': 26000, 'arlequim': 32000, 'coringa': 42000, 'dona19': 50000,
-        'apex07': 35000, 'frost': 35000
+        'kage': 10000, 'enaljack': 25000, 'yuri22': 30000,
+        'arlequim': 42000, 'coringa': 48000, 'dona19': 50000,
+        'apex07': 40000, 'frost': 40000
       };
     }
     function trailPrices() {
@@ -69,8 +70,8 @@ service cloud.firestore {
         && validName(d.display_name)
         && d.email == request.auth.token.email
         && d.coins == 0 && d.best_time_ms == 0 && d.runs_count == 0
-        && d.equipped_skin == 'volt' && d.equipped_map == null && d.equipped_trail == null
-        && d.owned_skins == ['volt'] && d.owned_maps == []
+        && d.equipped_skin == 'corredor' && d.equipped_map == null && d.equipped_trail == null
+        && d.owned_skins == ['corredor'] && d.owned_maps == []
         && d.last_run == null && d.last_code == null
         && d.created_at == request.time;
     }
@@ -80,12 +81,17 @@ service cloud.firestore {
     }
     // True for every change a player may make: what is equipped and the name must always be valid.
     function profileBasics(old, new) {
-      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys().concat(['owned_trails', 'christmas_tokens', 'last_gift']))
+      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys().concat([
+          'owned_trails', 'christmas_tokens', 'last_gift', 'owned_capes', 'equipped_cape',
+          'owned_holiday_badges', 'equipped_badge']))
         && new.get('christmas_tokens', 0) is int && new.get('christmas_tokens', 0) >= 0
         && new.get('owned_trails', []) is list
         && new.email == old.email && new.created_at == old.created_at
         && validName(new.display_name)
-        && new.equipped_skin in new.owned_skins
+        && (new.equipped_skin == 'corredor' || new.equipped_skin in new.owned_skins)
+        && (new.equipped_skin == old.equipped_skin || !(new.equipped_skin in ['volt', 'byte', 'nova', 'rex']))
+        && new.get('owned_capes', []) is list && new.get('owned_holiday_badges', []) is list
+        && (new.get('equipped_cape', null) == null || new.equipped_cape in new.get('owned_capes', []))
         && (new.equipped_trail == null || new.equipped_trail in trails()
             || new.equipped_trail in new.get('owned_trails', []))
         && (new.equipped_map == old.equipped_map || new.equipped_map == null
@@ -122,7 +128,8 @@ service cloud.firestore {
         && new.get('owned_trails', []) == old.get('owned_trails', [])
         && new.coins == old.coins + after.reward
         && new.runs_count == old.runs_count + 1
-        && new.best_time_ms == (after.duration_ms > old.best_time_ms ? after.duration_ms : old.best_time_ms)
+        && new.best_time_ms == (!after.get('no_rank', false) && after.duration_ms > old.best_time_ms
+          ? after.duration_ms : old.best_time_ms)
         && new.owned_skins == old.owned_skins && new.owned_maps == old.owned_maps
         && new.last_code == old.last_code;
     }
@@ -140,7 +147,8 @@ service cloud.firestore {
         && new.get('owned_trails', []) == old.get('owned_trails', [])
         && new.owned_skins.hasAll(old.owned_skins)
         && new.owned_skins.toSet().difference(old.owned_skins.toSet()).hasOnly([c.reward_skin].toSet())
-        && (c.reward_skin == null || c.reward_skin in new.owned_skins)
+        && (c.reward_skin == null || (c.reward_skin in new.owned_skins
+          && !(c.reward_skin in ['volt', 'byte', 'nova', 'rex'])))
         && new.owned_maps.hasAll(old.owned_maps)
         && new.owned_maps.toSet().difference(old.owned_maps.toSet()).hasOnly([c.reward_map].toSet())
         && (c.reward_map == null || c.reward_map in new.owned_maps)
@@ -154,7 +162,7 @@ service cloud.firestore {
       let before = get(run).data;
       return new.diff(old).affectedKeys().hasOnly(['christmas_tokens', 'last_gift'])
         && gift.keys().hasOnly(['run', 'at']) && gift.at == request.time
-        && (!('last_gift' in old) || gift.at.toMillis() >= old.last_gift.at.toMillis() + 12000)
+        && (!('last_gift' in old) || gift.at.toMillis() >= old.last_gift.at.toMillis() + 19000)
         && new.christmas_tokens == old.get('christmas_tokens', 0) + 1
         && before.user_id == uid && before.finished_at == null
         && getAfter(run).data.finished_at == null
@@ -165,29 +173,57 @@ service cloud.firestore {
       let cost = old.get('christmas_tokens', 0) - new.get('christmas_tokens', 0);
       let trail = new.equipped_trail;
       let owned = old.get('owned_trails', []);
-      return (changed.hasOnly(['christmas_tokens', 'coins'])
+      return (eventOpen() && changed.hasOnly(['christmas_tokens', 'coins'])
           && ((cost == 3 && new.coins == old.coins + 1500)
            || (cost == 8 && new.coins == old.coins + 5000)))
-        || (changed.hasOnly(['christmas_tokens', 'owned_skins']) && cost == 25
+        || (eventOpen() && changed.hasOnly(['christmas_tokens', 'owned_skins']) && cost == 25
           && !('frost' in old.owned_skins) && new.owned_skins == old.owned_skins.concat(['frost']))
         || (changed.hasOnly(['christmas_tokens', 'coins', 'owned_trails', 'equipped_trail'])
           && trail is string && trail in trailPrices() && !(trail in owned)
           && new.get('owned_trails', []) == owned.concat([trail])
           && ((cost == 0 && new.coins == old.coins - trailPrices()[trail] && new.coins >= 0)
-           || (cost == 15 && trail == 'blizzard' && new.coins == old.coins)));
+           || (eventOpen() && cost == 15 && trail == 'blizzard' && new.coins == old.coins)));
+    }
+    function eventOpen() {
+      return request.time >= timestamp.date(2026, 12, 22) + duration.value(3, 'h')
+        && request.time < timestamp.date(2026, 12, 28) + duration.value(3, 'h');
+    }
+    function holidayBuy(old, next, field, prices) {
+      let items = next.get(field, []);
+      let previous = old.get(field, []);
+      let item = items.size() > previous.size() ? items[items.size() - 1] : '';
+      return item in prices && !(item in previous)
+        && items == previous.concat([item])
+        && next.diff(old).affectedKeys().hasOnly([field, 'christmas_tokens'])
+        && next.christmas_tokens == old.get('christmas_tokens', 0) - prices[item];
+    }
+    function badgeAllowed(uid, p) {
+      let badge = p.get('equipped_badge', null);
+      return badge == null || badge in p.get('owned_holiday_badges', [])
+        || (exists(/databases/$(database)/documents/player_badges/$(uid))
+          && badge in get(/databases/$(database)/documents/player_badges/$(uid)).data.get('badges', []));
+    }
+    function holidayInventoryUnchanged(old, next) {
+      return next.get('owned_capes', []) == old.get('owned_capes', [])
+        && next.get('owned_holiday_badges', []) == old.get('owned_holiday_badges', []);
     }
     function ownProfileUpdate(uid) {
       let old = resource.data;
       let new = request.resource.data;
       return profileBasics(old, new)
-        && (new.get('last_gift', null) != old.get('last_gift', null)
+        && (new.get('equipped_badge', null) == old.get('equipped_badge', null) || badgeAllowed(uid, new))
+        && ((eventOpen() && (
+            holidayBuy(old, new, 'owned_skins', {'frosty': 60, 'elfo': 90, 'noel-drip': 130})
+            || holidayBuy(old, new, 'owned_capes', {'rena': 35, 'glacial': 55, 'real': 75})
+            || holidayBuy(old, new, 'owned_holiday_badges', {'floco': 25, 'estrela': 45})))
+          || (holidayInventoryUnchanged(old, new) && (new.get('last_gift', null) != old.get('last_gift', null)
           ? giftChange(uid, old, new)
           : ((new.last_run != old.last_run && runChange(uid, old, new))
           || shopChange(old, new)
           || (new.last_code != old.last_code && codeChange(uid, old, new))
           || (new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
             && new.get('owned_trails', []) == old.get('owned_trails', [])
-            && (plainChange(old, new) || buyChange(old, new)))));
+            && (plainChange(old, new) || buyChange(old, new)))))));
     }
 
     match /profiles/{uid} {
@@ -210,13 +246,42 @@ service cloud.firestore {
     // ---------- badges (public) ----------
     match /player_badges/{uid} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isCreator();
+    }
+    match /badge_definitions/{id} {
+      allow read: if true;
+      allow create, update: if isCreator()
+        && request.resource.data.keys().hasOnly(['name', 'icon', 'color', 'glow'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+        && request.resource.data.icon is string && request.resource.data.icon.size() <= 16
+        && request.resource.data.color.matches('^#[0-9a-fA-F]{6}$')
+        && request.resource.data.glow is bool;
+      allow delete: if isCreator();
+    }
+    match /badge_display/{uid} {
+      allow read: if true;
+      allow create, update: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(['equipped', 'purchased'])
+        && request.resource.data.purchased == (request.resource.data.equipped
+          in getAfter(/databases/$(database)/documents/profiles/$(uid)).data.get('owned_holiday_badges', []))
+        && request.resource.data.equipped == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.get('equipped_badge', null)
+        && badgeAllowed(uid, getAfter(/databases/$(database)/documents/profiles/$(uid)).data);
+      allow delete: if isSelf(uid) || isCreator();
+    }
+    match /game_suspensions/{uid} {
+      allow get: if (request.auth != null && request.auth.uid == uid) || isAdmin();
+      allow create, update: if isAdmin()
+        && uid != 'ZA1beawdjWWozW9QTCtb8raS5YI2'
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time;
+      allow delete: if isAdmin();
     }
 
     // ---------- Top Global (public): a copy of the profile's public fields ----------
     match /ranking/{uid} {
       allow read: if true;
-      allow create, update: if isAdmin() || (isSelf(uid)
+      allow create, update: if (isAdmin() && !exists(/databases/$(database)/documents/game_suspensions/$(uid))) || (isSelf(uid)
         && request.resource.data.keys().hasOnly(['display_name', 'best_time_ms', 'equipped_skin'])
         && request.resource.data.best_time_ms > 0
         && request.resource.data.best_time_ms == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.best_time_ms
@@ -233,10 +298,30 @@ service cloud.firestore {
         || (run.duration_ms >= 2500 && stars * 1000 <= run.duration_ms * 6
           && stars * 1000 <= elapsed * 6));
     }
+    function christmasRunAllowed(uid, mapId) {
+      let p = get(/databases/$(database)/documents/profiles/$(uid)).data;
+      return mapId is string && p.equipped_map == mapId
+        && mapAllowed(mapId, p.owned_maps)
+        && get(/databases/$(database)/documents/maps/$(mapId)).data.name.lower() == 'natal';
+    }
+    function activeChristmasRun(uid, runId) {
+      return get(/databases/$(database)/documents/active_christmas_runs/$(uid)).data.run == runId;
+    }
+    match /active_christmas_runs/{uid} {
+      allow get: if isSelf(uid);
+      allow create, update: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(['run'])
+        && request.resource.data.run is string
+        && getAfter(/databases/$(database)/documents/runs/$(request.resource.data.run)).data.user_id == uid
+        && getAfter(/databases/$(database)/documents/runs/$(request.resource.data.run)).data.started_at == request.time;
+    }
     match /runs/{runId} {
       allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward'])
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'christmas_map'])
+        && (!('christmas_map' in request.resource.data)
+          || (christmasRunAllowed(request.auth.uid, request.resource.data.christmas_map)
+            && getAfter(/databases/$(database)/documents/active_christmas_runs/$(request.auth.uid)).data.run == runId))
         && request.resource.data.user_id == request.auth.uid
         && request.resource.data.started_at == request.time
         && request.resource.data.finished_at == null
@@ -244,10 +329,12 @@ service cloud.firestore {
         && request.resource.data.reward == null;
       allow update: if signedIn()
         && resource.data.user_id == request.auth.uid && resource.data.finished_at == null
+        && 'christmas_map' in resource.data
+        && activeChristmasRun(request.auth.uid, runId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
         && request.resource.data.tokens == resource.data.get('tokens', 0) + 1
         && request.time.toMillis() - resource.data.started_at.toMillis()
-          >= 5000 + resource.data.get('tokens', 0) * 12000
+          >= 20000 * request.resource.data.tokens
         && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_gift
           == {'run': runId, 'at': request.time};
       // A run is finished once, cannot last longer than the real time since it started
@@ -255,7 +342,10 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.user_id == request.auth.uid
         && resource.data.finished_at == null
-        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars', 'creator_coins'])
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars', 'creator_coins', 'christmas_map', 'no_rank'])
+        && request.resource.data.get('christmas_map', null) == resource.data.get('christmas_map', null)
+        && request.resource.data.get('no_rank', false) is bool
+        && (!request.resource.data.get('no_rank', false) || isCreator())
         && validStars(request.resource.data, request.time.toMillis() - resource.data.started_at.toMillis())
         && request.resource.data.get('creator_coins', 0) is int
         && request.resource.data.get('creator_coins', 0) >= 0
@@ -264,9 +354,12 @@ service cloud.firestore {
           && request.resource.data.creator_coins * 1000 <= (request.time.toMillis() - resource.data.started_at.toMillis()) * 60))
         && request.resource.data.get('tokens', 0) is int && request.resource.data.get('tokens', 0) >= resource.data.get('tokens', 0)
         && (request.resource.data.get('tokens', 0) == 0
-          || (request.resource.data.duration_ms >= 5000 + (request.resource.data.tokens - 1) * 12000
-            && request.time.toMillis() - resource.data.started_at.toMillis()
-              >= 5000 + (request.resource.data.tokens - 1) * 12000))
+          || (('christmas_map' in resource.data
+            && (request.resource.data.tokens == resource.data.get('tokens', 0)
+              || activeChristmasRun(request.auth.uid, runId))
+            && request.resource.data.duration_ms >= 20000 * request.resource.data.tokens
+            && request.time.toMillis() - resource.data.started_at.toMillis() >= 20000 * request.resource.data.tokens)
+            || (!('christmas_map' in resource.data) && request.resource.data.tokens == resource.data.get('tokens', 0))))
         && request.resource.data.user_id == resource.data.user_id
         && request.resource.data.started_at == resource.data.started_at
         && request.resource.data.finished_at == request.time
@@ -316,7 +409,7 @@ service cloud.firestore {
       allow read: if id == 'event';
       allow create, update: if id == 'event' && isAdmin()
         && request.resource.data.keys().hasOnly(['kind', 'at'])
-        && request.resource.data.kind in ['turbo', 'lunar', 'shield', 'rush', 'storm', 'stars']
+        && request.resource.data.kind in ['turbo', 'shield', 'storm', 'stars']
         && request.resource.data.at == request.time;
       allow delete: if false;
     }
@@ -409,7 +502,7 @@ service cloud.firestore {
       allow create: if isSelf(uid) && validOfflineBest(request.resource.data);
       allow update: if isSelf(uid) && validOfflineBest(request.resource.data)
         && request.resource.data.best_time_ms > resource.data.best_time_ms;
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
   }
 }

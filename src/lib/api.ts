@@ -2,6 +2,7 @@ import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "../game/s
 // Every read-modify-write of the game's Firestore data. firestore.rules re-checks each of these
 // on the server side, so a tampered client cannot grant itself coins, characters, maps or records.
 import { FirebaseError } from "firebase/app";
+import { ref, set } from "firebase/database";
 import type { User } from "firebase/auth";
 import {
   addDoc,
@@ -20,12 +21,14 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   type DocumentData,
   type Transaction,
 } from "firebase/firestore";
 import { skinRow } from "@/game/catalog";
+import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
 import { runReward } from "@/game/sim/reward";
-import { auth, db } from "./firebase";
+import { auth, db, realtime } from "./firebase";
 import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
 import type {
@@ -79,13 +82,17 @@ export function toProfile(d: DocumentData): Profile {
     coins: num(d["coins"]),
     best_time_ms: num(d["best_time_ms"]),
     runs_count: num(d["runs_count"]),
-    equipped_skin: str(d["equipped_skin"], "volt"),
+    equipped_skin: str(d["equipped_skin"], "corredor"),
     equipped_map: typeof d["equipped_map"] === "string" ? d["equipped_map"] : null,
     equipped_trail: typeof d["equipped_trail"] === "string" ? d["equipped_trail"] : null,
     owned_skins: list(d["owned_skins"]),
     owned_maps: list(d["owned_maps"]),
     owned_trails: list(d["owned_trails"]),
     christmas_tokens: num(d["christmas_tokens"]),
+    owned_capes: list(d["owned_capes"]),
+    equipped_cape: typeof d["equipped_cape"] === "string" ? d["equipped_cape"] : null,
+    owned_holiday_badges: list(d["owned_holiday_badges"]),
+    equipped_badge: typeof d["equipped_badge"] === "string" ? d["equipped_badge"] : null,
     created_at: iso(d["created_at"]),
   };
 }
@@ -155,10 +162,10 @@ export function ensureAccount(user: User): Promise<void> {
         coins: 0,
         best_time_ms: 0,
         runs_count: 0,
-        equipped_skin: "volt",
+        equipped_skin: "corredor",
         equipped_map: null,
         equipped_trail: null,
-        owned_skins: ["volt"],
+        owned_skins: ["corredor"],
         owned_maps: [],
         last_run: null,
         last_code: null,
@@ -168,7 +175,7 @@ export function ensureAccount(user: User): Promise<void> {
     if (!isOwnerEmail(user.email)) return;
     const role = doc(db(), "user_roles", user.uid);
     if (!(await getDoc(role)).exists()) await setDoc(role, { role: "admin" });
-    if (!(await readBadges(user.uid)).includes("admin")) {
+  if (user.uid === CREATOR_UID && user.emailVerified && !(await readBadges(user.uid)).includes("admin")) {
       await setDoc(badgesRef(user.uid), { badges: arrayUnion("admin") }, { merge: true });
     }
   })().finally(() => pending.delete(user.uid));
@@ -178,15 +185,22 @@ export function ensureAccount(user: User): Promise<void> {
 
 /* ---------------- runs ---------------- */
 
-export async function startRun(uid: string): Promise<string> {
-  const ref = await addDoc(collection(db(), "runs"), {
+export async function startRun(uid: string, christmasMap?: string): Promise<string> {
+  const runs = collection(db(), "runs");
+  const record = {
     user_id: uid,
     started_at: serverTimestamp(),
     finished_at: null,
     duration_ms: null,
     reward: null,
+  };
+  if (!christmasMap) return (await addDoc(runs, record)).id;
+  const run = doc(runs);
+  await runTransaction(db(), async tx => {
+    tx.set(run, { ...record, christmas_map: christmasMap });
+    tx.set(doc(db(), "active_christmas_runs", uid), { run: run.id });
   });
-  return ref.id;
+  return run.id;
 }
 
 export interface RunResult {
@@ -202,7 +216,7 @@ export function claimGift(uid: string, runId: string, count: number) {
   return runTransaction(db(), async (tx) => {
     const ref = doc(db(), "runs", runId);
     const run = (await tx.get(ref)).data();
-    if (!run || run["finished_at"] || run["user_id"] !== uid) return;
+    if (!run || run["finished_at"] || run["user_id"] !== uid || !run["christmas_map"]) return;
     if (count !== num(run["tokens"]) + 1) return;
     const p = await myProfile(tx, uid);
     tx.update(ref, { tokens: count });
@@ -217,7 +231,13 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
-    const paid = tokens ? num((await tx.get(run)).data()?.["tokens"]) : 0;
+    const receipt = tokens ? (await tx.get(run)).data() : undefined;
+    const paid = num(receipt?.["tokens"]);
+    let earned = tokens;
+    if (receipt?.["christmas_map"]) {
+      const active = (await tx.get(doc(db(), "active_christmas_runs", uid))).data()?.["run"];
+      if (active !== runId) earned = paid;
+    }
     const d = Math.max(0, Math.floor(ms));
     const reward = runReward(d, stars, collected);
     const next = {
@@ -228,15 +248,16 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
     tx.update(run, {
       finished_at: serverTimestamp(),
       duration_ms: d,
-      ...(tokens ? { tokens } : {}),
+      ...(earned ? { tokens: earned } : {}),
       ...(stars ? { stars } : {}),
       ...(collected ? { creator_coins: collected } : {}),
+      ...(noRank ? { no_rank: true } : {}),
       reward,
     });
     tx.update(profileRef(uid), {
       ...next,
       last_run: runId,
-      ...(tokens > paid ? { christmas_tokens: p.christmas_tokens + tokens - paid } : {}),
+      ...(earned > paid ? { christmas_tokens: p.christmas_tokens + earned - paid } : {}),
     });
     if (!noRank) syncRanking(tx, uid, { ...p, ...next });
     return { reward, ...next, duration_ms: d, new_record: !noRank && d > p.best_time_ms };
@@ -267,7 +288,9 @@ export function buySkin(uid: string, skin: string): Promise<number> {
 export function equipSkin(uid: string, skin: string): Promise<void> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
-    if (!p.owned_skins.includes(skin)) throw new GameError("Você ainda não tem este personagem");
+    if (!skinRow(skin) || (skin !== "corredor" && !p.owned_skins.includes(skin))) {
+      throw new GameError("Você ainda não tem este personagem");
+    }
     tx.update(profileRef(uid), { equipped_skin: skin });
     syncRanking(tx, uid, { ...p, equipped_skin: skin });
   });
@@ -300,6 +323,66 @@ export function purchaseExtra(uid: string, item: { trail: string } | { exchange:
     }
     tx.update(profileRef(uid), next);
   });
+}
+
+const holidayItems = {
+  skin: { items: CHRISTMAS_SKINS, field: "owned_skins" },
+  cape: { items: CHRISTMAS_CAPES, field: "owned_capes" },
+  badge: { items: CHRISTMAS_BADGES, field: "owned_holiday_badges" },
+} as const;
+
+export function buyHolidayItem(uid: string, kind: keyof typeof holidayItems, id: string) {
+  return runTransaction(db(), async (tx) => {
+    if (!christmasOpen(Date.now())) throw new GameError("Compras do evento indisponíveis.");
+    const { items, field } = holidayItems[kind];
+    const offer = items.find(item => item.id === id);
+    if (!offer?.tokens) throw new GameError("Item indisponível.");
+    const p = await myProfile(tx, uid);
+    const owned = p[field] ?? [];
+    if (owned.includes(id)) throw new GameError("Você já tem este item.");
+    if (p.christmas_tokens < offer.tokens) throw new GameError("Tokens insuficientes.");
+    tx.update(profileRef(uid), {
+      [field]: [...owned, id],
+      christmas_tokens: p.christmas_tokens - offer.tokens,
+    });
+  });
+}
+
+export function equipCape(uid: string, id: string | null) {
+  return updateDoc(profileRef(uid), { equipped_cape: id });
+}
+
+export async function equipBadge(uid: string, id: string | null) {
+  await runTransaction(db(), async tx => {
+    const p = await myProfile(tx, uid);
+    tx.update(profileRef(uid), { equipped_badge: id });
+    tx.set(doc(db(), "badge_display", uid), {
+      equipped: id, purchased: id !== null && (p.owned_holiday_badges ?? []).includes(id),
+    });
+  });
+}
+
+export async function gameSuspended(uid: string) {
+  return (await getDoc(doc(db(), "game_suspensions", uid))).exists();
+}
+
+export async function setGameSuspension(uid: string, suspended: boolean) {
+  if (uid === CREATOR_UID) throw new GameError("A conta do criador está protegida.");
+  const roomLock = ref(realtime(), `game_suspensions/${uid}`);
+  const suspension = doc(db(), "game_suspensions", uid);
+  if (suspended) {
+    await runTransaction(db(), async tx => {
+      tx.set(suspension, { at: serverTimestamp() });
+      tx.delete(rankingRef(uid));
+      tx.delete(doc(db(), "offlineRanking", uid));
+    });
+  }
+  try {
+    await set(roomLock, suspended ? true : null);
+  } catch {
+    throw new GameError("O bloqueio do X1 não foi atualizado. Confira as regras do Realtime Database e tente novamente.");
+  }
+  if (!suspended) await deleteDoc(suspension);
 }
 
 export async function equipTrail(uid: string, trail: string | null): Promise<void> {
@@ -382,11 +465,14 @@ export async function redeemCode(
 /* ---------------- admin ---------------- */
 
 export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
-  const snap = await getDocs(
-    query(collection(db(), "profiles"), orderBy("best_time_ms", "desc"), limit(500)),
-  );
   const needle = q.trim().toLowerCase();
-  const found = snap.docs
+  const direct = q.trim() && !q.includes("/") ? await getDoc(profileRef(q.trim())) : null;
+  const profiles = collection(db(), "profiles");
+  const exact = !direct?.exists() && needle
+    ? await getDocs(query(profiles, where("display_name", "==", q.trim()), limit(50))) : null;
+  const docs = direct?.exists() ? [direct] : exact?.size ? exact.docs
+    : (await getDocs(query(profiles, orderBy("best_time_ms", "desc"), limit(500)))).docs;
+  const found = docs
     .map((d) => ({ id: d.id, p: toProfile(d.data()) }))
     .filter(
       ({ id, p }) =>

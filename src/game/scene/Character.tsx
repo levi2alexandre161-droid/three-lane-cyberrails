@@ -2,6 +2,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { Group } from "three";
 import { Outfit } from "./Outfit";
+import { ChristmasOutfit, HolidayCape } from "./ChristmasOutfit";
 import { getSkin } from "../skins";
 import {
   blockyFaceTexture,
@@ -47,11 +48,15 @@ export function Character({
   skinId,
   motion,
   rank,
+  capeId = null,
+  effects = 1,
 }: {
   skinId: string;
   motion: { current: Motion };
   /** Ranking position; the top 10 get a glowing tag above the head. */
   rank?: number | null;
+  capeId?: string | null;
+  effects?: number;
 }) {
   const skin = getSkin(skinId);
   const root = useRef<Group>(null);
@@ -71,7 +76,8 @@ export function Character({
   const dona = skin.style === "streamer";
   const seasonal = skin.style === "seasonal";
   const spikeHair = seasonal ? hairColor(skin.id) : dona ? DONA_HAIR : BROWN_HAIR;
-  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal;
+  const christmas = skin.style === "christmas";
+  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas;
   const mage = skin.style === "mage";
   const tex = useMemo(
     () =>
@@ -117,9 +123,11 @@ export function Character({
                       logoRed: null,
                       tattoo: null,
                     }
-                  : seasonal
+                  : seasonal || christmas
                     ? {
-                        face: blockyFaceTexture(skin.head, spikeHair),
+                        face: blockyFaceTexture(skin.head, christmas
+                          ? skin.id === "frosty" ? skin.head : skin.id === "astro-rei" ? "#e9d3a9" : "#20202d"
+                          : spikeHair),
                         logo: null,
                         logoRed: null,
                         tattoo: null,
@@ -127,6 +135,8 @@ export function Character({
                     : null,
     [
       seasonal,
+      christmas,
+      skin.id,
       spikeHair,
       dona,
       hoodie,
@@ -244,6 +254,8 @@ export function Character({
   return (
     <>
       <group ref={root}>
+        {christmas && <ChristmasOutfit id={skin.id} coverBack={!!capeId} />}
+        {capeId && <HolidayCape id={capeId} motion={motion} effects={effects} />}
         {/* torso */}
         <mesh position={[0, 1.15, 0]} castShadow>
           {skin.style === "robot" ? (
@@ -370,6 +382,22 @@ export function Character({
                 <mesh position={[0, -0.36, 0]} castShadow>
                   <boxGeometry args={[0.235, 0.38, 0.255]} />
                   <meshStandardMaterial color={skin.head} roughness={0.6} />
+                </mesh>
+              </>
+            ) : christmas ? (
+              <>
+                <mesh position={[0, -0.14, 0]}>
+                  <boxGeometry args={[0.25, 0.42, 0.27]} />{body}
+                </mesh>
+                {(skin.id === "elfo" ? [-0.17, -0.24, -0.31] : [-0.33]).map((y, index) => (
+                  <mesh key={y} position={[0, y, 0]}>
+                    <boxGeometry args={[0.255, 0.043, 0.275]} />
+                    <meshStandardMaterial color={skin.id === "elfo" ? index % 2 ? "#b22234" : "#fff3dc" : skin.accent} />
+                  </mesh>
+                ))}
+                <mesh position={[0, -0.47, 0]}>
+                  <boxGeometry args={[0.235, 0.18, 0.255]} />
+                  <meshStandardMaterial color={skin.id === "frosty" ? "#4a362b" : skin.head} />
                 </mesh>
               </>
             ) : blocky ? (

@@ -19,6 +19,10 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/game/sim/reward";
 import { SOLO_EVENTS } from "@/game/sim/soloEvents";
+import { CHRISTMAS_BADGES } from "@/game/christmas";
+import { InsigniaIcon } from "@/components/Insignia";
+import { deleteInsignia, grantInsignia, insigniaCatalog, insigniaGrants, saveInsignia, legacyInsignias, type Insignia } from "@/lib/insignias";
+import { gameSuspended, setGameSuspension } from "@/lib/api";
 import {
   adminCreateAnnouncement,
   adminCreateCode,
@@ -43,7 +47,7 @@ import {
 } from "@/lib/api";
 import { leaderboardQuery, skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
 import { db } from "@/lib/firebase";
-import { isCreator, creatorOptions, saveCreatorOptions, type CreatorOptions } from "@/game/creator";
+import { CREATOR_UID, isCreator, creatorOptions, saveCreatorOptions, type CreatorOptions } from "@/game/creator";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
@@ -93,29 +97,111 @@ function AdminPage() {
       <Tabs defaultValue="overview">
         <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-2 rounded-xl border border-cyan-400/20 bg-slate-950/90 p-2">
           <TabsTrigger className="min-h-11 flex-1" value="overview">📊 Visão Geral</TabsTrigger>
-          <TabsTrigger className="min-h-11 flex-1" value="codes">🎟️ Códigos & Recompensas</TabsTrigger>
-          <TabsTrigger className="min-h-11 flex-1" value="news">⚡ Eventos & Avisos</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="codes">🎟️ Códigos & Eventos</TabsTrigger>
+          {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="badges">🏅 Gerenciar Insígnias</TabsTrigger>}
           <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview"><Overview /></TabsContent>
-        {isCreator(user) && <TabsContent value="creator"><CreatorPanel /></TabsContent>}
+        {isCreator(user) && <>
+          <TabsContent value="creator"><CreatorPanel /></TabsContent>
+          <TabsContent value="badges"><ManageInsignias /></TabsContent>
+        </>}
         <TabsContent value="players">
           <Players />
         </TabsContent>
-        <TabsContent value="codes">
-          <Codes />
+        <TabsContent value="codes" className="space-y-4">
+          <Codes /><LiveEvents /><News />
         </TabsContent>
         <TabsContent value="maps">
           <Maps />
         </TabsContent>
-        <TabsContent value="news">
-          <LiveEvents /><News />
-        </TabsContent>
       </Tabs>
     </SiteShell>
   );
+}
+
+const emptyInsignia: Insignia = { id: "", name: "", icon: "✦", color: "#7dd3fc", glow: false };
+function ManageInsignias() {
+  const queryClient = useQueryClient();
+  const [input, setInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [target, setTarget] = useState("");
+  const [draft, setDraft] = useState(emptyInsignia);
+  const [pending, setPending] = useState(false);
+  const catalog = useQuery({ queryKey: ["insignia-catalog"], queryFn: insigniaCatalog });
+  const players = useQuery({
+    queryKey: ["insignia-players", search],
+    queryFn: () => adminSearchPlayers(search),
+    enabled: !!search,
+  });
+  const grants = useQuery({
+    queryKey: ["insignia-grants", target],
+    queryFn: () => insigniaGrants(target),
+    enabled: !!target,
+  });
+  const act = async (work: () => Promise<void>) => {
+    setPending(true);
+    try {
+      const { error } = await attempt(work);
+      if (fail(error)) return;
+      toast.success("Insígnias atualizadas.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["insignia-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["insignia-grants"] }),
+        queryClient.invalidateQueries({ queryKey: ["insignia"] }),
+      ]);
+    } finally {
+      setPending(false);
+    }
+  };
+  return <div className="grid gap-4 lg:grid-cols-2">
+    <form className="clear-panel grid gap-3 border-cyan-400/30 p-4" onSubmit={event => {
+      event.preventDefault();
+      if (!draft.name.trim() || !draft.icon.trim()) return;
+      void act(async () => {
+        await saveInsignia({ ...draft, id: draft.id || crypto.randomUUID() });
+        setDraft(emptyInsignia);
+      });
+    }}>
+      <h2 className="font-display font-bold">{draft.id ? "Editar insígnia" : "Criar insígnia"}</h2>
+      <Input aria-label="Nome da insígnia" placeholder="Nome" required maxLength={40} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Input aria-label="Ícone" className="w-20" required maxLength={8} value={draft.icon} onChange={e => setDraft({ ...draft, icon: e.target.value })} />
+        <Input aria-label="Cor" className="w-14" type="color" value={draft.color} onChange={e => setDraft({ ...draft, color: e.target.value })} />
+        <label className="flex items-center gap-1"><input type="checkbox" checked={draft.glow} onChange={e => setDraft({ ...draft, glow: e.target.checked })} /> Brilho</label>
+        <InsigniaIcon item={draft} />
+      </div>
+      <Button variant="hero" type="submit" disabled={pending}>Salvar insígnia</Button>
+      {draft.id && <Button type="button" variant="outline" onClick={() => setDraft(emptyInsignia)}>Cancelar edição</Button>}
+    </form>
+    <section className="clear-panel grid gap-3 border-violet-400/30 p-4">
+      <h2 className="font-display font-bold">Entregar e retirar insígnias</h2>
+      <form className="flex gap-2" onSubmit={event => { event.preventDefault(); setSearch(input.trim()); setTarget(""); }}>
+        <Input aria-label="Jogador por nick ou UID" placeholder="Nick ou UID" value={input} onChange={e => setInput(e.target.value)} />
+        <Button type="submit">Buscar</Button>
+      </form>
+      {!!search && <select className="w-full rounded-lg border border-border bg-background p-2" aria-label="Jogador" value={target} onChange={event => setTarget(event.target.value)}>
+        <option value="">Selecione o jogador</option>
+        {players.data?.map(player => <option key={player.id} value={player.id}>{player.display_name} · {player.id}</option>)}
+      </select>}
+      {catalog.data?.map(item => {
+        const custom = !legacyInsignias.some(badge => badge.id === item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id);
+        const has = grants.data?.includes(item.id) === true;
+        return <div key={item.id} className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm">
+          <span className="mr-auto"><InsigniaIcon item={item} /> {item.name}</span>
+          {target && target !== CREATOR_UID && <Button size="sm" disabled={pending || grants.isPending} onClick={() => void act(() => grantInsignia(target, item.id, !has))}>{has ? "Retirar" : "Entregar"}</Button>}
+          {custom && <>
+            <Button size="sm" variant="outline" onClick={() => setDraft(item)}>Editar</Button>
+            <Button size="sm" variant="destructive" disabled={pending} onClick={() => {
+              if (window.confirm("Excluir esta insígnia de todas as contas?")) void act(() => deleteInsignia(item.id));
+            }}>Excluir</Button>
+          </>}
+        </div>;
+      })}
+    </section>
+  </div>;
 }
 
 function CreatorPanel() {
@@ -275,6 +361,8 @@ function PlayerTools({
   const [amount, setAmount] = useState("100");
   const [skin, setSkin] = useState("");
   const [map, setMap] = useState("");
+  const { user } = useMe();
+  const suspension = useQuery({ queryKey: ["game-suspension", player.id], queryFn: () => gameSuspended(player.id) });
 
   const toggleBadge = async (badge: BadgeKind) => {
     const has = player.badges.includes(badge);
@@ -307,7 +395,7 @@ function PlayerTools({
     toast.success("Mapa enviado");
     setMap("");
   };
-  const missing = skins.filter((s) => !player.skins.includes(s.id));
+  const missing = skins.filter(s => !player.skins.includes(s.id) && s.id !== "cyber-noel" && s.id !== "astro-rei");
 
   return (
     <div className="mt-3 grid gap-4 border-t border-border pt-3">
@@ -316,7 +404,14 @@ function PlayerTools({
         const { error } = await attempt(() => adminResetRecord(player.id));
         if (!fail(error)) { toast.success("Recorde zerado"); await onChange(); }
       }}>Zerar recorde do Top Global</Button>
-      <div>
+      {player.id !== CREATOR_UID && <Button variant="destructive" disabled={suspension.isPending} onClick={async () => {
+        const suspended = !suspension.data;
+        if (!window.confirm(suspended ? "Suspender o acesso online desta conta?" : "Reativar o acesso online desta conta?")) return;
+        const { error } = await attempt(() => setGameSuspension(player.id, suspended));
+        await suspension.refetch();
+        if (!fail(error)) { toast.success(suspended ? "Conta suspensa" : "Conta reativada"); await onChange(); }
+      }}>{suspension.data ? "Reativar conta" : "Suspender conta"}</Button>}
+      {isCreator(user) && <div>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           Símbolos e títulos
         </p>
@@ -337,7 +432,7 @@ function PlayerTools({
             );
           })}
         </div>
-      </div>
+      </div>}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="grid gap-1.5">
           <Label htmlFor={`coins-${player.id}`}>Moedas</Label>

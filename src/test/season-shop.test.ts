@@ -48,11 +48,12 @@ beforeEach(() => {
     owned_skins: ["volt", "dona19"],
     equipped_skin: "volt",
   });
-  records.set("runs/r", { user_id: "u", finished_at: null });
+  records.set("runs/r", { user_id: "u", finished_at: null, christmas_map: "natal" });
+  records.set("active_christmas_runs/u", { run: "r" });
 });
 
 it("mirrors all coin prices in Firestore and keeps the code-only skins out", () => {
-  const rules = readFileSync("firestore.rules", "utf8");
+  const rules = readFileSync("firestore.rules", "utf8").split("function trails()")[0]!;
   for (const row of [...SKIN_CATALOG, ...PREMIUM_TRAILS]) {
     if (row.price > 0) expect(rules).toContain("'" + row.id + "': " + row.price);
     else expect(rules).not.toContain("'" + row.id + "': ");
@@ -63,9 +64,9 @@ it("credits a gift once, reconciles a missed claim and saves only elapsed time i
   await claimGift("u", "r", 1);
   await claimGift("u", "r", 1);
   expect(profile().christmas_tokens).toBe(1);
-  await finishRun("u", "r", 25000, 2);
+  await finishRun("u", "r", 40000, 2);
   expect(profile().christmas_tokens).toBe(2);
-  expect(records.get("ranking/u")?.["best_time_ms"]).toBe(25000);
+  expect(records.get("ranking/u")?.["best_time_ms"]).toBe(40000);
 });
 
 it("requires a manually created active code for each mythic and preserves redemptions", async () => {

@@ -12,7 +12,7 @@ export type SkinStyle =
   | "santa"
   | "baller"
   | "streamer"
-  | "seasonal";
+  | "seasonal" | "christmas";
 
 export interface SkinDef {
   id: string;
@@ -31,25 +31,15 @@ export interface SkinDef {
 
 // The characters. Names and prices live in the database (table skins).
 export const SKINS: Record<string, SkinDef> = {
-  volt: {
-    id: "volt",
+  corredor: {
+    id: "corredor",
     style: "runner",
     tagline: "Corredor de rua com boné e mochila",
-    body: "#7c3aed",
-    limbs: "#1e1b4b",
+    body: "#18649e",
+    limbs: "#161b30",
     head: "#f2c9a0",
     accent: "#38bdf8",
     shoes: "#f8fafc",
-  },
-  byte: {
-    id: "byte",
-    style: "robot",
-    tagline: "Robô de manutenção com antena",
-    body: "#3b82f6",
-    limbs: "#94a3b8",
-    head: "#cbd5e1",
-    accent: "#22d3ee",
-    shoes: "#1e293b",
   },
   kage: {
     id: "kage",
@@ -61,26 +51,11 @@ export const SKINS: Record<string, SkinDef> = {
     accent: "#a855f7",
     shoes: "#0a0a12",
   },
-  nova: {
-    id: "nova",
-    style: "astro",
-    tagline: "Astronauta com capacete dourado",
-    body: "#e2e8f0",
-    limbs: "#cbd5e1",
-    head: "#f1f5f9",
-    accent: "#fbbf24",
-    shoes: "#2563eb",
-  },
-  rex: {
-    id: "rex",
-    style: "king",
-    tagline: "Rei dos trilhos com coroa e capa",
-    body: "#fbbf24",
-    limbs: "#7c2d12",
-    head: "#e8b88a",
-    accent: "#e11d48",
-    shoes: "#fbbf24",
-  },
+  frosty: { id: "frosty", style: "christmas", tagline: "Cartola, cachecol de tricô e trenó de madeira.", body: "#f4f0ea", limbs: "#e2ded8", head: "#fffaf3", accent: "#a92534", shoes: "#46302a" },
+  elfo: { id: "elfo", style: "christmas", tagline: "Gorro com guizo e mochila de brinquedos.", body: "#29522f", limbs: "#23442b", head: "#e8a971", accent: "#d9a954", shoes: "#26381e" },
+  "noel-drip": { id: "noel-drip", style: "christmas", tagline: "Jaqueta de veludo, corrente dourada e saco de presentes.", body: "#961728", limbs: "#18151d", head: "#c68853", accent: "#fff5dc", shoes: "#a51f2b" },
+  "cyber-noel": { id: "cyber-noel", style: "christmas", tagline: "Visor de equalizador e árvore de Natal neon.", body: "#23203a", limbs: "#161329", head: "#dca778", accent: "#11f9ed", shoes: "#11f9ed" },
+  "astro-rei": { id: "astro-rei", style: "christmas", tagline: "Terno de gala, coroa de estrelas e bordados dourados.", body: "#faf0dd", limbs: "#eee4d1", head: "#9f653c", accent: "#f9c357", shoes: "#b87b20" },
   enaljack: {
     id: "enaljack",
     style: "blocky",
@@ -218,4 +193,4 @@ export const SKINS: Record<string, SkinDef> = {
 
 export const SKIN_IDS = Object.keys(SKINS);
 export const getSkin = (id: string | null | undefined): SkinDef =>
-  SKINS[id ?? "volt"] ?? SKINS["volt"]!;
+  SKINS[id ?? "corredor"] ?? SKINS["corredor"]!;
