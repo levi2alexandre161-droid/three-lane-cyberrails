@@ -20,6 +20,7 @@ import { formatTime } from "@/game/sim/reward";
 import {
   adminCreateAnnouncement,
   adminCreateCode,
+  adminRegisterMythics,
   adminCreateMap,
   adminDeleteAnnouncement,
   adminDeleteCode,
@@ -377,6 +378,17 @@ function Codes() {
 
   return (
     <div className="grid gap-4">
+      <Button
+        variant="outline"
+        onClick={async () => {
+          const { error } = await attempt(adminRegisterMythics);
+          if (fail(error)) return;
+          toast.success("Códigos cadastrados. Os já existentes foram preservados.");
+          await refresh();
+        }}
+      >
+        Cadastrar códigos míticos
+      </Button>
       <form
         onSubmit={(e) => void create(e)}
         className="panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3"

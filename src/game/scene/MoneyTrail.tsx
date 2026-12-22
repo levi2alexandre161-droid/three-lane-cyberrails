@@ -9,8 +9,16 @@ import {
   type Mesh,
   type MeshBasicMaterial,
 } from "three";
+import { PREMIUM_TRAILS } from "../season";
 import type { Motion } from "./Character";
-import { ballTexture, billTexture, snowTexture, starTexture, trailTexture } from "./textures";
+import {
+  ballTexture,
+  billTexture,
+  energyTexture,
+  snowTexture,
+  starTexture,
+  trailTexture,
+} from "./textures";
 
 const BILLS = 14;
 const SPARKS = 18;
@@ -62,18 +70,41 @@ export function MoneyTrail({
 }) {
   const xmas = kind === "natal";
   const bw = kind === "alvinegra";
-  const flat = xmas || bw;
+  const premium = PREMIUM_TRAILS.find((t) => t.id === kind);
+  const flat = xmas || bw || !!premium;
   const bills = useRef<InstancedMesh>(null);
   const sparks = useRef<InstancedMesh>(null);
   const strip = useRef<Mesh>(null);
   const billTex = useMemo(
-    () => (bw ? ballTexture() : xmas ? snowTexture() : billTexture()),
-    [xmas, bw],
+    () =>
+      bw
+        ? ballTexture()
+        : xmas || kind === "blizzard"
+          ? snowTexture()
+          : kind === "champion"
+            ? starTexture()
+            : premium
+              ? energyTexture(kind)
+              : billTexture(),
+    [xmas, bw, premium, kind],
   );
   const starTex = useMemo(() => (bw ? starTexture() : null), [bw]);
   const stripTex = useMemo(
-    () => trailTexture(bw ? "255,255,255" : xmas ? "186,230,253" : undefined),
-    [xmas, bw],
+    () =>
+      trailTexture(
+        premium
+          ? premium.color
+              .slice(1)
+              .match(/../g)!
+              .map((x) => parseInt(x, 16))
+              .join(",")
+          : bw
+            ? "255,255,255"
+            : xmas
+              ? "186,230,253"
+              : undefined,
+      ),
+    [xmas, bw, premium],
   );
   useEffect(
     () => () => {
@@ -162,7 +193,10 @@ export function MoneyTrail({
 
     if (strip.current) {
       const mat = strip.current.material as MeshBasicMaterial;
-      const target = active && mode !== "air" ? 0.8 : 0;
+      const target = active && (premium || mode !== "air") ? 0.8 : 0;
+      if (kind === "cyber") strip.current.scale.x = 1.2 + 0.35 * Math.sin(_.clock.elapsedTime * 15);
+      else strip.current.scale.x = 1;
+      strip.current.position.y = py + 0.04;
       mat.opacity += (target - mat.opacity) * (1 - Math.exp(-10 * dt));
       strip.current.visible = mat.opacity > 0.02;
       strip.current.position.x = px;
@@ -187,18 +221,20 @@ export function MoneyTrail({
         <meshStandardMaterial
           map={billTex}
           emissiveMap={billTex}
-          emissive="#ffffff"
+          color={premium?.color ?? "#ffffff"}
+          emissive={premium?.color ?? "#ffffff"}
           emissiveIntensity={0.55}
           roughness={0.8}
           side={DoubleSide}
           transparent={flat}
-          alphaTest={flat ? 0.35 : 0}
+          depthWrite={kind !== "dragon"}
+          alphaTest={kind === "dragon" ? 0.02 : flat ? 0.35 : 0}
         />
       </instancedMesh>
       <instancedMesh ref={sparks} args={[undefined, undefined, SPARKS]} frustumCulled={false}>
         {bw ? <planeGeometry args={[0.17, 0.17]} /> : <octahedronGeometry args={[0.04]} />}
         <meshBasicMaterial
-          color={bw ? "#ffffff" : xmas ? "#fde68a" : "#4ade80"}
+          color={premium?.fg ?? (bw ? "#ffffff" : xmas ? "#fde68a" : "#4ade80")}
           map={starTex}
           transparent={bw}
           alphaTest={bw ? 0.35 : 0}

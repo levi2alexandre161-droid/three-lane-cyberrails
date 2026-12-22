@@ -11,7 +11,8 @@ export type SkinStyle =
   | "gamer"
   | "santa"
   | "baller"
-  | "streamer";
+  | "streamer"
+  | "seasonal";
 
 export interface SkinDef {
   id: string;
@@ -160,6 +161,46 @@ export const SKINS: Record<string, SkinDef> = {
     shoes: "#f8fafc",
     label: "PRIME 2012",
     labelColor: "#111827",
+  },
+  apex07: {
+    id: "apex07",
+    style: "seasonal",
+    tagline: "Jaqueta de corrida, lentes rubi e o número 07",
+    body: "#ab1023",
+    limbs: "#181720",
+    head: "#e8a270",
+    accent: "#fff8ec",
+    shoes: "#c21a29",
+  },
+  frost: {
+    id: "frost",
+    style: "seasonal",
+    tagline: "Colete de neve e mochila polar com um pequeno companheiro",
+    body: "#62b0ef",
+    limbs: "#3264a4",
+    head: "#de9666",
+    accent: "#f5fbff",
+    shoes: "#438fdb",
+  },
+  ryujin: {
+    id: "ryujin",
+    style: "seasonal",
+    tagline: "O dragão dourado surge entre nuvens de ametista",
+    body: "#1d112e",
+    limbs: "#14111f",
+    head: "#ebb27f",
+    accent: "#f5be53",
+    shoes: "#5a2582",
+  },
+  dona19vip: {
+    id: "dona19vip",
+    style: "seasonal",
+    tagline: "Camisa listrada 19, escudo dourado e headset com microfone",
+    body: "#132963",
+    limbs: "#14151a",
+    head: "#dc976a",
+    accent: "#edb954",
+    shoes: "#101018",
   },
   dona19: {
     id: "dona19",

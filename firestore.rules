@@ -28,9 +28,13 @@ service cloud.firestore {
     // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
     function skinPrices() {
       return {
-        'byte': 250, 'kage': 600, 'nova': 1000, 'rex': 2000, 'enaljack': 3000,
-        'yuri22': 3500, 'arlequim': 4000, 'coringa': 4500, 'dona19': 5000
+        'byte': 5000, 'kage': 8000, 'nova': 12000, 'rex': 16000, 'enaljack': 21000,
+        'yuri22': 26000, 'arlequim': 32000, 'coringa': 42000, 'dona19': 50000,
+        'apex07': 35000, 'frost': 35000
       };
+    }
+    function trailPrices() {
+      return { 'flame': 15000, 'blizzard': 20000, 'cyber': 25000, 'champion': 35000, 'dragon': 45000 };
     }
     function trails() {
       return ['money', 'natal', 'alvinegra'];
@@ -73,11 +77,14 @@ service cloud.firestore {
     }
     // True for every change a player may make: what is equipped and the name must always be valid.
     function profileBasics(old, new) {
-      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys())
+      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys().concat(['owned_trails', 'christmas_tokens', 'last_gift']))
+        && new.get('christmas_tokens', 0) is int && new.get('christmas_tokens', 0) >= 0
+        && new.get('owned_trails', []) is list
         && new.email == old.email && new.created_at == old.created_at
         && validName(new.display_name)
         && new.equipped_skin in new.owned_skins
-        && (new.equipped_trail == null || new.equipped_trail in trails())
+        && (new.equipped_trail == null || new.equipped_trail in trails()
+            || new.equipped_trail in new.get('owned_trails', []))
         && (new.equipped_map == old.equipped_map || new.equipped_map == null
             || mapAllowed(new.equipped_map, new.owned_maps));
     }
@@ -107,6 +114,9 @@ service cloud.firestore {
       return new.last_run is string && new.last_run != old.last_run
         && before.user_id == uid && before.finished_at == null
         && after.finished_at == request.time
+        && new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
+          + after.get('tokens', 0) - before.get('tokens', 0)
+        && new.get('owned_trails', []) == old.get('owned_trails', [])
         && new.coins == old.coins + after.reward
         && new.runs_count == old.runs_count + 1
         && new.best_time_ms == (after.duration_ms > old.best_time_ms ? after.duration_ms : old.best_time_ms)
@@ -131,12 +141,47 @@ service cloud.firestore {
         && new.best_time_ms == old.best_time_ms && new.runs_count == old.runs_count
         && new.last_run == old.last_run;
     }
+    // Only one gift per claim, linked to a live run and throttled across devices.
+    function giftChange(uid, old, new) {
+      let gift = new.last_gift;
+      let run = /databases/$(database)/documents/runs/$(gift.run);
+      let before = get(run).data;
+      return new.diff(old).affectedKeys().hasOnly(['christmas_tokens', 'last_gift'])
+        && gift.keys().hasOnly(['run', 'at']) && gift.at == request.time
+        && (!('last_gift' in old) || gift.at.toMillis() >= old.last_gift.at.toMillis() + 12000)
+        && new.christmas_tokens == old.get('christmas_tokens', 0) + 1
+        && before.user_id == uid && before.finished_at == null
+        && getAfter(run).data.finished_at == null
+        && getAfter(run).data.tokens == before.get('tokens', 0) + 1;
+    }
+    function shopChange(old, new) {
+      let changed = new.diff(old).affectedKeys();
+      let cost = old.get('christmas_tokens', 0) - new.get('christmas_tokens', 0);
+      let trail = new.equipped_trail;
+      let owned = old.get('owned_trails', []);
+      return (changed.hasOnly(['christmas_tokens', 'coins'])
+          && ((cost == 3 && new.coins == old.coins + 1500)
+           || (cost == 8 && new.coins == old.coins + 5000)))
+        || (changed.hasOnly(['christmas_tokens', 'owned_skins']) && cost == 25
+          && !('frost' in old.owned_skins) && new.owned_skins == old.owned_skins.concat(['frost']))
+        || (changed.hasOnly(['christmas_tokens', 'coins', 'owned_trails', 'equipped_trail'])
+          && trail is string && trail in trailPrices() && !(trail in owned)
+          && new.get('owned_trails', []) == owned.concat([trail])
+          && ((cost == 0 && new.coins == old.coins - trailPrices()[trail] && new.coins >= 0)
+           || (cost == 15 && trail == 'blizzard' && new.coins == old.coins)));
+    }
     function ownProfileUpdate(uid) {
       let old = resource.data;
       let new = request.resource.data;
       return profileBasics(old, new)
-        && (plainChange(old, new) || buyChange(old, new) || runChange(uid, old, new)
-            || codeChange(uid, old, new));
+        && (new.get('last_gift', null) != old.get('last_gift', null)
+          ? giftChange(uid, old, new)
+          : ((new.last_run != old.last_run && runChange(uid, old, new))
+          || shopChange(old, new)
+          || (new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
+            && new.get('owned_trails', []) == old.get('owned_trails', [])
+            && (plainChange(old, new) || buyChange(old, new)
+              || (new.last_code != old.last_code && codeChange(uid, old, new))))));
     }
 
     match /profiles/{uid} {
@@ -183,12 +228,25 @@ service cloud.firestore {
         && request.resource.data.finished_at == null
         && request.resource.data.duration_ms == null
         && request.resource.data.reward == null;
+      allow update: if signedIn()
+        && resource.data.user_id == request.auth.uid && resource.data.finished_at == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
+        && request.resource.data.tokens == resource.data.get('tokens', 0) + 1
+        && request.time.toMillis() - resource.data.started_at.toMillis()
+          >= 5000 + resource.data.get('tokens', 0) * 12000
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_gift
+          == {'run': runId, 'at': request.time};
       // A run is finished once, cannot last longer than the real time since it started
       // (10 s of tolerance) and its reward is recomputed here.
       allow update: if signedIn()
         && resource.data.user_id == request.auth.uid
         && resource.data.finished_at == null
-        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward'])
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens'])
+        && request.resource.data.get('tokens', 0) is int && request.resource.data.get('tokens', 0) >= resource.data.get('tokens', 0)
+        && (request.resource.data.get('tokens', 0) == 0
+          || (request.resource.data.duration_ms >= 5000 + (request.resource.data.tokens - 1) * 12000
+            && request.time.toMillis() - resource.data.started_at.toMillis()
+              >= 5000 + (request.resource.data.tokens - 1) * 12000))
         && request.resource.data.user_id == resource.data.user_id
         && request.resource.data.started_at == resource.data.started_at
         && request.resource.data.finished_at == request.time

@@ -1,3 +1,5 @@
+import { createSoloEvents, updateSoloEvents } from "./soloEvents";
+
 // Pure game rules: no React, no three.js. The scene only draws this state.
 // The player stays at z = 0 and runs toward -z; everything else moves toward +z.
 
@@ -7,9 +9,9 @@ export const BASE_SPEED = 14;
 export const MAX_SPEED = 30;
 export const ACCEL = 0.16; // m/s gained per second survived
 export const LANE_SWITCH_SPEED = 15;
-export const JUMP_V = 11;
-export const GRAVITY = 30;
-export const FAST_FALL_V = -20;
+export const JUMP_V = 17.6;
+export const GRAVITY = 47;
+export const FAST_FALL_V = -34;
 export const SLIDE_TIME = 0.7;
 export const PLAYER_H = 1.7;
 export const SLIDE_H = 0.7;
@@ -19,7 +21,8 @@ export const SPAWN_Z = -110;
 export const DESPAWN_Z = 30;
 export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
-export const TRAIN_H = 3.1;
+export const TRAIN_H = 2.728; // 3.1 m minus 12%
+const TRAIN_LENGTHS = [20, 26, 32];
 export const BARRIER_H = 0.95;
 export const BAR_BOTTOM = 1.1;
 export const COIN_Y = 0.8;
@@ -31,7 +34,7 @@ const COIN_SPACING = 1.6;
 const MAX_APPROACH = 14;
 export const BARRIER_POOL = 14;
 
-export type EntityKind = "train" | "barrier" | "bar" | "coin";
+export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token";
 export type DeathCause = "coin" | "train" | "obstacle";
 export type Action = "left" | "right" | "jump" | "slide";
 
@@ -46,11 +49,21 @@ export interface Entity {
   contacted?: boolean;
   coinLine?: number | undefined;
   y?: number;
+  platform?: "blue" | "white";
+  broken?: boolean;
   ramp?: number; // horizontal length ahead of the train nose
 }
 
 interface SoloState {
   roof: boolean;
+  events: ReturnType<typeof createSoloEvents> | null;
+  points: number;
+  airJump: boolean;
+  tokens: number;
+  shieldUntil: number;
+  nextGift: number;
+  bursts: number;
+  extraSeed: number;
   slope: number;
   follow: number[];
   classicLeft: number;
@@ -59,6 +72,7 @@ interface SoloState {
 
 export interface SimState {
   solo?: SoloState;
+  onTrain: boolean;
   time: number; // seconds survived
   speed: number;
   speedMul: number;
@@ -85,6 +99,7 @@ export interface SimState {
 export function createSim(seed = 1, speedMul = 1): SimState {
   return {
     time: 0,
+    onTrain: false,
     speed: BASE_SPEED * speedMul,
     speedMul,
     distance: 0,
@@ -107,8 +122,24 @@ export function createSim(seed = 1, speedMul = 1): SimState {
   };
 }
 
-export function createSoloSim(seed: number, speedMul = 1): SimState {
-  return { ...createSim(seed, speedMul), solo: { roof: false, slope: 0, follow: [], classicLeft: 0 } };
+export function createSoloSim(seed: number, speedMul = 1, events = true): SimState {
+  return {
+    ...createSim(seed, speedMul),
+    solo: {
+      roof: false,
+      slope: 0,
+      follow: [],
+      classicLeft: 0,
+      points: 0,
+      airJump: false,
+      tokens: 0,
+      shieldUntil: 0,
+      nextGift: 5,
+      bursts: 0,
+      extraSeed: seed ^ 0x124abf,
+      events: events ? createSoloEvents(seed) : null,
+    },
+  };
 }
 
 function rand(s: SimState): number {
@@ -121,7 +152,19 @@ function rand(s: SimState): number {
 }
 
 export function grounded(s: SimState) {
-  return s.y <= 0.001 || !!(s.solo?.roof || s.solo?.slope);
+  return s.y <= 0.001 || s.onTrain || !!s.solo?.slope;
+}
+
+export function shieldTime(s: SimState) {
+  const solo = s.solo;
+  if (!solo) return 0;
+  const end = solo.events?.kind === "shield" ? solo.events.end : 0;
+  return Math.max(0, Math.max(solo.shieldUntil, end) - s.time);
+}
+
+export function pace(s: SimState) {
+  const event = s.solo?.events?.kind;
+  return event === "turbo" ? 2 : event === "slow" ? 0.65 : 1;
 }
 
 export function applyAction(s: SimState, a: Action): void {
@@ -133,12 +176,14 @@ export function applyAction(s: SimState, a: Action): void {
       s.boostUntil = 0;
       s.vy = JUMP_V * 1.25;
       s.slideT = 0;
-    } else if (grounded(s)) {
+    } else if (grounded(s) || (s.solo?.events?.kind === "double" && !s.solo.airJump)) {
+      if (s.solo) s.solo.airJump = !grounded(s);
+      s.onTrain = false;
       if (s.solo) {
         s.solo.roof = false;
         s.solo.slope = 0;
       }
-      s.vy = JUMP_V;
+      s.vy = JUMP_V * (s.solo?.events?.kind === "spring" ? 1.18 : 1);
       s.slideT = 0;
     }
   } else if (a === "slide") {
@@ -234,6 +279,8 @@ function spawnSolo(s: SimState, solo: SoloState) {
   for (let retry = 0; retry < 2 && first === s.entities.length; retry++) spawnSoftRow(s);
   if (first === s.entities.length) addCoinLine(s, Math.floor(rand(s) * 3), SPAWN_Z);
 
+  if (s.time >= 5 && s.entities[first]!.id > 1) addExtras(s, solo, first, speed);
+
   let depth = 0;
   let tailClearance = 0;
   let blocked = 0;
@@ -241,6 +288,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   let exit = eta;
   for (let i = first; i < s.entities.length; i++) {
     const e = s.entities[i]!;
+    if (e.kind === "token") continue;
     blocked |= 1 << e.lane;
     const back = -e.z + e.len / 2;
     const leaves = arrival(s, back + PLAYER_HALF_D, e.vz);
@@ -272,6 +320,48 @@ function spawnSolo(s: SimState, solo: SoloState) {
   }
 }
 
+// Optional pickups and rooftop obstacles never consume the seeded classic draws.
+function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
+  const roll = () => {
+    solo.extraSeed = (Math.imul(solo.extraSeed, 1664525) + 1013904223) >>> 0;
+    return solo.extraSeed / 4294967296;
+  };
+  const row = s.entities.slice(first);
+  const roof = row.find((e) => e.kind === "train" && !e.vz && !e.platform);
+  const free = LANES.map((_, i) => i).filter((lane) => !row.some((e) => e.lane === lane));
+  if (s.time >= solo.nextGift && roll() < 0.22 && !s.entities.some((e) => e.kind === "token")) {
+    const above = roof && (!free.length || roll() < 0.65) ? roof : null;
+    const lane = above?.lane ?? free[Math.floor(roll() * free.length)];
+    if (lane !== undefined) {
+      s.entities.push({
+        kind: "token",
+        id: s.nextId++,
+        lane,
+        z: above?.z ?? SPAWN_Z - 0.5,
+        len: 0.7,
+        vz: 0,
+        variant: 0,
+        y: (above ? TRAIN_H : 0) + COIN_Y,
+      });
+      solo.nextGift = s.time + 12;
+      return;
+    }
+  }
+  // Only add a hurdle when there is room to land before it and a free alternative.
+  if (roof && free.length && roof.len > speed * 0.7 && roll() < 0.38) {
+    s.entities.push({
+      kind: roll() < 0.5 ? "barrier" : "bar",
+      id: s.nextId++,
+      lane: roof.lane,
+      z: roof.z - roof.len * 0.18,
+      y: TRAIN_H,
+      len: 0.4,
+      vz: 0,
+      variant: 0,
+    });
+  }
+}
+
 function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed: number) {
   const rolls = LANES.map(() => rand(s));
   const lines = rolls.filter((r) => r < 0.3).length;
@@ -293,7 +383,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     }
   }
   function trains(lanes: number[], pairedJump = false) {
-    let len = 10 + 3 * Math.floor(rand(s) * 3);
+    let len = TRAIN_LENGTHS[Math.floor(rand(s) * 3)]!;
     const vz = rand(s) < 0.8 ? 0 : 5 + rand(s) * 9;
     // Reserve the ramp inside this wave. Keep pairs level for lateral jumps.
     const ramp = !vz && (s.seed >>> 0) % 5 < 2 ? Math.max(9, crossingSpeed * 0.38) : 0;
@@ -306,7 +396,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     // A short gap inside a train-only formation fits the existing jump arc.
     if (pairedJump && ramp && lanes.length === 1) {
       const back = lead + len + crossingSpeed * 0.42;
-      add(s, "train", lanes[0]!, SPAWN_Z - back - 8, 16);
+      add(s, "train", lanes[0]!, SPAWN_Z - back - 12, 24);
     }
     return ramp;
   }
@@ -342,6 +432,25 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     solo.follow = [lane];
   } else if (!lines && pick < 0.8) {
     trains(rand(s) < 0.4 ? others : [lane], true);
+  } else if (!lines && pick < 0.96) {
+    const ramp = Math.max(10, crossingSpeed * 0.45);
+    const length = 28;
+    const front = SPAWN_Z - ramp;
+    const left = add(s, "train", 0, front - length / 2, length);
+    left.platform = "blue";
+    left.ramp = ramp;
+    // Right edge starts 4 m later, ends 8 m later. The center stays empty.
+    add(s, "train", 2, front - 4 - (length + 4) / 2, length + 4).platform = "white";
+    const line = s.nextId;
+    for (let j = 0; j < 3; j++) {
+      const along = ramp * 0.5 + (j - 1) * COIN_SPACING;
+      const coin = add(s, "coin", 0, SPAWN_Z - along, 2 * COIN_R, 0, line);
+      // Coins are lethal. Keep the curved line above a running player's head.
+      coin.y = (TRAIN_H * along) / (ramp - PLAYER_HALF_D) + 2.45 + (j === 1 ? 0.35 : 0);
+    }
+  } else if (!lines) {
+    barrier(others[0]!);
+    barrier(others[1]!, true, crossingSpeed * 0.45);
   } else {
     rolls.forEach((r, i) => {
       if (r < 0.3) coins(i);
@@ -407,7 +516,7 @@ function nearestBarrier(s: SimState, lane: number, front: number) {
   let barrier: Entity | undefined;
   let gap = Infinity;
   for (const e of s.entities) {
-    if (e.lane !== lane || (e.kind !== "barrier" && e.kind !== "bar")) continue;
+    if (e.y || e.lane !== lane || (e.kind !== "barrier" && e.kind !== "bar")) continue;
     const distance = e.z - e.len / 2 - front;
     if (distance >= -1e-8 && distance < gap) {
       gap = Math.max(0, distance);
@@ -418,7 +527,7 @@ function nearestBarrier(s: SimState, lane: number, front: number) {
 }
 
 function spawnTrains(s: SimState): boolean {
-  const len = [10, 13, 16][Math.floor(rand(s) * 3)] ?? 13;
+  const len = TRAIN_LENGTHS[Math.floor(rand(s) * 3)]!;
   // Keep the roll if spacing rejects a spawn, so retries don't favor parked trains.
   s.nextTrainMoving ??= rand(s) >= 0.8;
   const vz = s.nextTrainMoving ? 5 + rand(s) * 9 : 0;
@@ -446,7 +555,7 @@ function spawnTrains(s: SimState): boolean {
     const stops: number[] = [];
     for (const lane of lanes) {
       const { gap, barrier } = nearestBarrier(s, lane, front);
-      if (!barrier || gap > vz * (exit - s.time)) continue;
+      if (!barrier || gap > vz * (enter - s.time)) continue;
       end = Math.max(end, arrival(s, -front - gap + len + PLAYER_HALF_D, 0));
       stops.push(barrier.id);
     }
@@ -512,7 +621,8 @@ function sweepLegacyRows(s: SimState) {
 
 function overlaps(s: SimState, e: Entity): boolean {
   const ex = LANES[e.lane] ?? 0;
-  const halfW = e.kind === "coin" ? COIN_R : OBSTACLE_HALF_W;
+  if (e.kind === "token" && s.solo?.events?.kind === "magnet") return Math.abs(e.z) < 2;
+  const halfW = e.kind === "coin" || e.kind === "token" ? COIN_R : OBSTACLE_HALF_W;
   if (Math.abs(s.x - ex) > halfW + PLAYER_HALF_W) return false;
   return Math.abs(e.z) <= e.len / 2 + PLAYER_HALF_D;
 }
@@ -520,18 +630,57 @@ function overlaps(s: SimState, e: Entity): boolean {
 function hits(s: SimState, e: Entity): boolean {
   if (!overlaps(s, e)) return false;
   const bottom = s.y;
-  const top = s.y + (s.slideT > 0 && s.y <= 0.001 ? SLIDE_H : PLAYER_H);
+  const top = s.y + (s.slideT > 0 && grounded(s) ? SLIDE_H : PLAYER_H);
   if (e.kind === "train") return bottom < TRAIN_H;
-  if (e.kind === "barrier") return bottom < BARRIER_H;
-  if (e.kind === "bar") return top > BAR_BOTTOM;
+  const floor = e.y ?? 0;
+  if (e.kind === "barrier") return top > floor && bottom < floor + BARRIER_H;
+  if (e.kind === "bar") return top > floor + BAR_BOTTOM;
+  if (e.kind === "token" && s.solo?.events?.kind === "magnet") return true;
   const y = e.y ?? COIN_Y;
   return bottom < y + COIN_R && top > y - COIN_R;
+}
+
+function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
+  const solo = s.solo;
+  s.onTrain = false;
+  if (solo) {
+    solo.roof = false;
+    solo.slope = 0;
+  }
+  for (const train of s.entities) {
+    if (train.kind !== "train") continue;
+    const front = train.z + train.len / 2;
+    const ramp = train.ramp ?? 0;
+    if (front > train.len + PLAYER_HALF_D || front < -Math.max(ramp, PLAYER_HALF_D)) continue;
+    const center = LANES[train.lane]!;
+    if (Math.abs(s.x - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) continue;
+    const climbing = front < -PLAYER_HALF_D;
+    const slope = ramp ? TRAIN_H / (ramp - PLAYER_HALF_D) : 0;
+    const height = climbing ? (front + ramp) * slope : TRAIN_H;
+    if (s.y > height) continue;
+    // Compare the feet to the previous surface, even if a fast ramp overtakes a jump.
+    const previous = ramp ? Math.min(TRAIN_H, (front + ramp - scroll) * slope) : TRAIN_H;
+    if (oldY + 1e-6 < previous) {
+      if (climbing && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) s.x = oldX;
+      continue;
+    }
+    s.y = height;
+    s.vy = 0;
+    s.onTrain = !climbing;
+    if (solo) {
+      solo.roof = s.onTrain;
+      solo.slope = climbing ? slope : 0;
+    }
+    break;
+  }
 }
 
 export function step(s: SimState, dtRaw: number): void {
   // At 1.6x a long frame can skip an entire barrier.
   const elapsed = Math.min(dtRaw, 0.05);
-  const ticks = Math.ceil(elapsed * 60);
+  const clock = s.solo?.events;
+  const fast = clock && (clock.kind === "turbo" || clock.next <= s.time + elapsed);
+  const ticks = Math.ceil(elapsed * (fast ? 120 : 60));
   for (let i = 0; i < ticks && !s.dead; i++) advance(s, elapsed / ticks);
 }
 
@@ -545,7 +694,12 @@ function advance(s: SimState, dt: number): void {
     s.boostUntil = 0;
   }
   s.speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * s.time) * s.speedMul;
-  s.distance += s.speed * dt;
+  const solo = s.solo;
+  if (solo?.events) updateSoloEvents(solo.events, s.time);
+  const rate = pace(s);
+  const travelDt = dt * rate;
+  if (solo) solo.points += dt * (rate === 2 ? 2 : 1);
+  s.distance += s.speed * travelDt;
 
   // player
   const tx = LANES[s.lane] ?? 0;
@@ -567,41 +721,18 @@ function advance(s: SimState, dt: number): void {
     if (train.kind !== "train" || train.vz <= 0) continue;
     const front = train.z + train.len / 2;
     const { gap } = nearestBarrier(s, train.lane, front);
-    const travel = train.vz * dt;
+    const travel = train.vz * travelDt;
     train.z += Math.min(travel, gap);
     if (travel >= gap) train.vz = 0;
   }
-  for (const e of s.entities) e.z += s.speed * dt;
-  s.entities = s.entities.filter((e) => e.z - e.len / 2 < DESPAWN_Z);
-  if (!s.solo) {
-    sweepLegacyRows(s);
-  } else {
-    s.solo.roof = false;
-    s.solo.slope = 0;
-    for (const train of s.entities) {
-      if (train.kind !== "train") continue;
-      const front = train.z + train.len / 2;
-      const ramp = train.ramp ?? 0;
-      if (front > train.len + PLAYER_HALF_D || front < -Math.max(ramp, PLAYER_HALF_D)) continue;
-      const center = LANES[train.lane]!;
-      if (Math.abs(s.x - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) continue;
-      const climbing = front < -PLAYER_HALF_D;
-      const slope = ramp ? TRAIN_H / (ramp - PLAYER_HALF_D) : 0;
-      const height = climbing ? (front + ramp) * slope : TRAIN_H;
-      if (s.y > height) continue;
-      // Compare the feet to the previous surface, even if a fast ramp overtakes a jump.
-      const previous = ramp ? Math.min(TRAIN_H, (front + ramp - s.speed * dt) * slope) : TRAIN_H;
-      if (oldY + 1e-6 < previous) {
-        if (climbing && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) s.x = oldX;
-        continue;
-      }
-      s.y = height;
-      s.vy = 0;
-      s.solo.roof = !climbing;
-      s.solo.slope = climbing ? slope : 0;
-      break;
-    }
+  for (const e of s.entities) e.z += s.speed * travelDt;
+  let live = 0;
+  for (const e of s.entities) {
+    if (!e.broken && e.z - e.len / 2 < DESPAWN_Z) s.entities[live++] = e;
   }
+  s.entities.length = live;
+  if (!solo) sweepLegacyRows(s);
+  resolveFloor(s, oldX, oldY, s.speed * travelDt);
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
 
   if (s.solo?.infill && s.distance >= s.solo.infill.at) {
@@ -614,15 +745,32 @@ function advance(s: SimState, dt: number): void {
     spawnClassic(s);
   }
 
+  // Resolve a gift before any hazard crossing the player on the same tick.
+  if (solo) {
+    for (const e of s.entities) {
+      if (e.kind !== "token" || !hits(s, e)) continue;
+      e.broken = true;
+      solo.tokens++;
+      solo.nextGift = s.time + 12;
+      solo.shieldUntil = s.time + 8;
+      solo.bursts++;
+      s.dizzyUntil = s.boostUntil = 0;
+    }
+  }
   for (const e of s.entities) {
-    if (!hits(s, e)) continue;
+    if (e.kind === "token" || !hits(s, e)) continue;
+    if (solo && shieldTime(s) > 0) {
+      e.broken = true;
+      solo.bursts++;
+      continue;
+    }
     if (e.kind === "train") {
       const center = LANES[e.lane] ?? 0;
-      const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;
+      const alreadyAlongside = e.z - (s.speed + e.vz) * travelDt >= -e.len / 2 - PLAYER_HALF_D;
       if (alreadyAlongside && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) {
         s.x = oldX;
         // Keep a rising side jump against the wall until the feet clear the roof.
-        if (s.solo && s.vy > 0) continue;
+        if (s.vy > 0) continue;
         s.lane = e.lane + Math.sign(oldX - center);
         if (e.contacted) continue;
       } else {
@@ -638,8 +786,8 @@ function advance(s: SimState, dt: number): void {
       s.cause = e.kind === "coin" ? "coin" : e.kind === "train" ? "train" : "obstacle";
       return;
     }
-    if (e.kind === "barrier" && diving && oldY >= BARRIER_H) {
-      s.y = BARRIER_H;
+    if (e.kind === "barrier" && diving && oldY >= (e.y ?? 0) + BARRIER_H) {
+      s.y = (e.y ?? 0) + BARRIER_H;
       s.vy = 0;
       s.boostUntil = s.time + BOOST_WINDOW;
     } else {

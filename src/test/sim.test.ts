@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { multiplierFor, rewardFor } from "@/game/sim/reward";
-import { applyAction, createSim, LANES, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
+import { applyAction, createSim, JUMP_V, LANES, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
 
 describe("reward", () => {
   it("grows the multiplier the longer the run lasts", () => {
@@ -202,7 +202,7 @@ describe("impacts and recovery", () => {
     expect(s.boostUntil).toBeGreaterThan(s.time);
     for (let i = 0; i < fps * 0.1; i++) step(s, 1 / fps);
     applyAction(s, "jump");
-    expect(s.vy).toBeCloseTo(11 * 1.25);
+    expect(s.vy).toBeCloseTo(JUMP_V * 1.25);
     expect(s.dizzyUntil).toBe(0);
     expect(s.boostUntil).toBe(0);
   });

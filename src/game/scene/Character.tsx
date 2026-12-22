@@ -1,6 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { Group } from "three";
+import { Outfit } from "./Outfit";
 import { getSkin } from "../skins";
 import {
   blockyFaceTexture,
@@ -24,6 +25,15 @@ const BROWN_HAIR = "#4a2a1a";
 const FUR = "#f8fafc";
 const DONA_HAIR = "#8a6642";
 const GOLD = "#d4a72c";
+const hairColor = (id: string) =>
+  id === "frost"
+    ? "#f6fcff"
+    : id === "apex07"
+      ? "#10101a"
+      : id === "ryujin"
+        ? "#39145a"
+        : "#54281a";
+
 const TUFTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (i / 11) * Math.PI * 2 + 0.3);
 const SPIKES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (i / 9) * Math.PI * 2 + 0.2);
 
@@ -59,8 +69,9 @@ export function Character({
   const santa = skin.style === "santa";
   const baller = skin.style === "baller";
   const dona = skin.style === "streamer";
-  const spikeHair = dona ? DONA_HAIR : BROWN_HAIR;
-  const blocky = hoodie || street || gamer || jester || santa || baller || dona;
+  const seasonal = skin.style === "seasonal";
+  const spikeHair = seasonal ? hairColor(skin.id) : dona ? DONA_HAIR : BROWN_HAIR;
+  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal;
   const mage = skin.style === "mage";
   const tex = useMemo(
     () =>
@@ -106,8 +117,17 @@ export function Character({
                       logoRed: null,
                       tattoo: null,
                     }
-                  : null,
+                  : seasonal
+                    ? {
+                        face: blockyFaceTexture(skin.head, spikeHair),
+                        logo: null,
+                        logoRed: null,
+                        tattoo: null,
+                      }
+                    : null,
     [
+      seasonal,
+      spikeHair,
       dona,
       hoodie,
       street,
@@ -325,8 +345,9 @@ export function Character({
                   <meshStandardMaterial color={skin.head} roughness={0.6} />
                 </mesh>
               </>
-            ) : dona ? (
+            ) : dona || seasonal ? (
               <>
+                {seasonal && <Outfit id={skin.id} part="arm" side={side} />}
                 <mesh position={[0, -0.14, 0]} castShadow>
                   <boxGeometry args={[0.25, 0.42, 0.27]} />
                   {body}
@@ -491,16 +512,16 @@ export function Character({
                   <meshStandardMaterial color="#fbbf24" metalness={0.9} roughness={0.25} />
                 </mesh>
               </>
-            ) : dona ? (
+            ) : dona || seasonal ? (
               <>
-                {/* black pants, black sneakers with a white sole and toe */}
+                {seasonal && <Outfit id={skin.id} part="leg" side={side} />}
                 <mesh position={[0, -0.34, 0]} castShadow>
                   <boxGeometry args={[0.28, 0.62, 0.28]} />
                   {limbs}
                 </mesh>
                 <mesh position={[0, -0.72, -0.06]} castShadow>
                   <boxGeometry args={[0.29, 0.15, 0.4]} />
-                  {black}
+                  {seasonal ? <meshStandardMaterial color={skin.shoes} /> : black}
                 </mesh>
                 <mesh position={[0, -0.7, -0.2]}>
                   <boxGeometry args={[0.2, 0.1, 0.13]} />
@@ -839,7 +860,8 @@ export function Character({
             </mesh>
           </>
         )}
-        {(baller || dona) && (
+        {seasonal && <Outfit id={skin.id} part="body" />}
+        {(baller || dona || seasonal) && (
           <>
             {/* spiky brown hair with a fringe */}
             <mesh position={[0, 1.88, 0]} scale={[1, 0.55, 1]}>

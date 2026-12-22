@@ -25,6 +25,8 @@ export interface Profile {
   equipped_trail: string | null;
   owned_skins: string[];
   owned_maps: string[];
+  owned_trails: string[];
+  christmas_tokens: number;
   created_at: string;
 }
 
