@@ -78,7 +78,7 @@ export function RunnerEffects({
       ground.position.x = s.x;
       if (active) {
         const slope = s.solo?.slope ?? 0;
-        ground.position.y = (s.solo ? s.y : 0) + (s.solo?.roof ? 0.145 : 0.045) - slope * 0.65;
+        ground.position.y = (s.solo ? s.y : 0) + 0.045 - slope * 0.65;
         ground.rotation.x = -Math.PI / 2 + Math.atan(slope);
       }
       if (warmFrames.current < 2) {

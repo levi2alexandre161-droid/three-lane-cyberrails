@@ -1,0 +1,108 @@
+import { readFileSync } from "node:fs";
+import { beforeEach, expect, it, vi } from "vitest";
+import { SKIN_CATALOG } from "@/game/catalog";
+import { PREMIUM_TRAILS } from "@/game/season";
+import {
+  adminCreateCode,
+  adminSetCodeActive,
+  buySkin,
+  claimGift,
+  finishRun,
+  purchaseExtra,
+  redeemCode,
+  toProfile,
+} from "@/lib/api";
+
+// Exercise the actual transaction callbacks without credentials or live writes.
+const records = new Map<string, Record<string, unknown>>();
+vi.mock("@/lib/firebase", () => ({ db: () => null }));
+vi.mock("firebase/firestore", async (original) => ({
+  ...(await original<typeof import("firebase/firestore")>()),
+  doc: (_: unknown, ...path: string[]) => path.join("/"),
+  getDoc: async (ref: string) => ({ exists: () => records.has(ref) }),
+  setDoc: async (ref: string, data: Record<string, unknown>) => records.set(ref, data),
+  updateDoc: async (ref: string, data: Record<string, unknown>) =>
+    records.set(ref, { ...records.get(ref), ...data }),
+  runTransaction: async (_: unknown, callback: (tx: unknown) => Promise<unknown>) => {
+    const draft = new Map(records);
+    const result = await callback({
+      get: async (ref: string) => ({
+        ref,
+        exists: () => draft.has(ref),
+        data: () => draft.get(ref),
+      }),
+      set: (ref: string, data: Record<string, unknown>) => draft.set(ref, data),
+      update: (ref: string, data: Record<string, unknown>) =>
+        draft.set(ref, { ...draft.get(ref), ...data }),
+    });
+    draft.forEach((value, key) => records.set(key, value));
+    return result;
+  },
+}));
+
+const profile = () => toProfile(records.get("profiles/u")!);
+beforeEach(() => {
+  records.clear();
+  records.set("profiles/u", {
+    coins: 60000,
+    owned_skins: ["volt", "dona19"],
+    equipped_skin: "volt",
+  });
+  records.set("runs/r", { user_id: "u", finished_at: null });
+});
+
+it("mirrors all coin prices in Firestore and keeps the code-only skins out", () => {
+  const rules = readFileSync("firestore.rules", "utf8");
+  for (const row of [...SKIN_CATALOG, ...PREMIUM_TRAILS]) {
+    if (row.price > 0) expect(rules).toContain("'" + row.id + "': " + row.price);
+    else expect(rules).not.toContain("'" + row.id + "': ");
+  }
+});
+
+it("credits a gift once, reconciles a missed claim and saves only elapsed time in the ranking", async () => {
+  await claimGift("u", "r", 1);
+  await claimGift("u", "r", 1);
+  expect(profile().christmas_tokens).toBe(1);
+  await finishRun("u", "r", 25000, 2);
+  expect(profile().christmas_tokens).toBe(2);
+  expect(records.get("ranking/u")?.["best_time_ms"]).toBe(25000);
+});
+
+it("requires a manually created active code for each mythic and preserves redemptions", async () => {
+  for (const skin of ["ryujin", "dona19vip"]) {
+    const code = "TEST-" + skin.toUpperCase();
+    await expect(buySkin("u", skin)).rejects.toThrow();
+    await expect(redeemCode("u", code)).rejects.toThrow("Código inválido");
+    await adminCreateCode({
+      code,
+      reward_skin: skin,
+      reward_coins: 0,
+      reward_map: null,
+      expires_at: null,
+      max_uses: null,
+    });
+    await adminSetCodeActive(code, false);
+    await expect(redeemCode("u", code)).rejects.toThrow("Código desativado");
+    expect(profile().owned_skins).not.toContain(skin);
+    await adminSetCodeActive(code, true);
+    await redeemCode("u", code);
+    await expect(redeemCode("u", code)).rejects.toThrow("Você já resgatou");
+    expect(records.get("codes/" + code)?.["uses"]).toBe(1);
+    expect(profile().owned_skins).toContain(skin);
+  }
+  expect(profile().owned_skins).toContain("dona19");
+});
+
+it("charges exact exchange rates, prevents duplicate purchases, and preserves paid trails", async () => {
+  records.set("profiles/u", { ...records.get("profiles/u"), christmas_tokens: 51 });
+  for (const exchange of ["frost", "blizzard", "small", "large"] as const)
+    await purchaseExtra("u", { exchange });
+  expect(profile().coins).toBe(66500);
+  expect(profile().christmas_tokens).toBe(0);
+  expect(profile().owned_skins).toContain("frost");
+  await expect(purchaseExtra("u", { trail: "blizzard" })).rejects.toThrow();
+  await expect(purchaseExtra("u", { exchange: "small" })).rejects.toThrow();
+  await purchaseExtra("u", { trail: "dragon" });
+  expect(profile().coins).toBe(21500);
+  expect(profile().owned_trails).toEqual(["blizzard", "dragon"]);
+});

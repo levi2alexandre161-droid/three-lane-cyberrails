@@ -8,7 +8,8 @@ import { SiteShell } from "@/components/SiteShell";
 import SkinPreview from "@/components/SkinPreview";
 import { Button } from "@/components/ui/button";
 import { getSkin } from "@/game/skins";
-import { buySkin, equipSkin, equipTrail, attempt } from "@/lib/api";
+import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
+import { purchaseExtra, buySkin, equipSkin, equipTrail, attempt } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/loja")({
@@ -58,7 +59,13 @@ const TRAILS = [
     fg: "#9ca3af",
     text: "Rastro preto e branco com bolas de futebol e estrelas atrás de você. Grátis.",
   },
+  ...PREMIUM_TRAILS.map((t) => ({ ...t, bg: `linear-gradient(135deg, #101024, ${t.color}99)` })),
 ];
+
+function rarity(id: string) {
+  if (id === "ryujin" || id === "dona19vip") return "MÍTICA / EXCLUSIVA POR CÓDIGO";
+  return id === "apex07" ? "ÉPICA" : id === "frost" ? "ÉPICA / NATAL" : null;
+}
 
 function Shop() {
   const { user, me } = useMe();
@@ -91,6 +98,18 @@ function Shop() {
 
   const [trailPreview, setTrailPreview] = useState<string | null>(null);
   const equippedTrail = me?.profile.equipped_trail ?? null;
+  const tokens = me?.profile.christmas_tokens ?? 0;
+  const purchase = async (item: Parameters<typeof purchaseExtra>[1]) => {
+    if (!user || busy) return;
+    setBusy(true);
+    const { error } = await attempt(() => purchaseExtra(user.id, item));
+    if (error) toast.error(error.message);
+    else {
+      toast.success("trail" in item ? "Trilha comprada e equipada!" : "Troca realizada!");
+      await queryClient.invalidateQueries({ queryKey: ["me"] });
+    }
+    setBusy(false);
+  };
   const toggleTrail = async (id: string, name: string) => {
     if (!user) return;
     const on = equippedTrail === id;
@@ -108,7 +127,7 @@ function Shop() {
   return (
     <SiteShell
       title="Loja"
-      subtitle="Treze personagens e três trilhas. Ganhe moedas sobrevivendo e escolha o seu."
+      subtitle="Ganhe moedas sobrevivendo e troque tokens no Especial de Natal."
       wide
       clean
     >
@@ -122,6 +141,7 @@ function Shop() {
           </div>
           <div className="border-t border-border p-4">
             <h2 className="text-2xl font-bold">{selected?.name ?? "..."}</h2>
+            <span className="text-xs font-bold text-gold">{rarity(selectedId)}</span>
             <p className="text-sm text-muted-foreground">{getSkin(selectedId).tagline}</p>
             <div className="mt-4">
               {exclusive && !owned ? (
@@ -173,6 +193,38 @@ function Shop() {
         </div>
 
         <div className="grid content-start gap-5">
+          <section className="clear-panel grid gap-2 border-cyan-300/30 bg-linear-to-br from-cyan-950/60 to-indigo-950/40 p-4">
+            <h2 className="flex flex-wrap items-center justify-between gap-2 font-display text-xl font-semibold">
+              Especial de Natal <span className="text-sm text-cyan-200">❄ {tokens} tokens</span>
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Pegue presentes dourados na corrida solo online. Cada um vale um token e 8 s de
+              escudo.
+            </p>
+            {(Object.keys(CHRISTMAS_OFFERS) as ChristmasOffer[]).map((exchange) => {
+              const offer = CHRISTMAS_OFFERS[exchange];
+              const has =
+                exchange === "frost"
+                  ? me?.ownedSkins.includes(exchange)
+                  : exchange === "blizzard" && me?.profile.owned_trails.includes(exchange);
+              return (
+                <div
+                  key={exchange}
+                  className="flex flex-wrap items-center justify-between gap-1 text-sm"
+                >
+                  {offer.name}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !user || has || tokens < offer.tokens}
+                    onClick={() => void purchase({ exchange })}
+                  >
+                    {has ? "Adquirido" : `Trocar por ${offer.tokens} ❄`}
+                  </Button>
+                </div>
+              );
+            })}
+          </section>
           <ul className="grid gap-2">
             {skins.map((s) => {
               const def = getSkin(s.id);
@@ -193,6 +245,9 @@ function Shop() {
                     <span className="min-w-0">
                       <span className="block truncate font-display text-lg font-semibold">
                         {s.name}
+                      </span>
+                      <span className="block text-[10px] font-semibold text-gold">
+                        {rarity(s.id)}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {def.tagline}
@@ -220,6 +275,7 @@ function Shop() {
             <h2 className="font-display text-xl font-semibold">Trilhas</h2>
             {TRAILS.map((t) => {
               const on = equippedTrail === t.id;
+              const price = "price" in t && !me?.profile.owned_trails.includes(t.id) ? t.price : 0;
               const previewing = trailPreview === t.id;
               return (
                 <div
@@ -250,15 +306,27 @@ function Shop() {
                     </Button>
                     {user ? (
                       <Button
+                        aria-label={price ? `Comprar ${t.name} por ${price} moedas` : undefined}
                         variant={on ? "secondary" : "hero"}
-                        disabled={busy || !me}
-                        onClick={() => void toggleTrail(t.id, t.name)}
+                        disabled={busy || !me || price > coins}
+                        onClick={() =>
+                          void (price ? purchase({ trail: t.id }) : toggleTrail(t.id, t.name))
+                        }
                       >
-                        {on ? "Desequipar" : "Equipar"}
+                        {price ? (
+                          <>
+                            <CoinIcon className="size-4" /> {price.toLocaleString("pt-BR")}
+                          </>
+                        ) : on ? (
+                          "Desequipar"
+                        ) : (
+                          "Equipar"
+                        )}
                       </Button>
                     ) : (
                       <span className="text-xs text-muted-foreground">
-                        Entre na sua conta para equipar.
+                        {price ? price.toLocaleString("pt-BR") + " moedas. " : ""}Entre para
+                        equipar.
                       </span>
                     )}
                   </div>

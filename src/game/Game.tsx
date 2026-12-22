@@ -20,7 +20,7 @@ import { toast } from "sonner";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { attempt, equipMap, finishRun, startRun } from "@/lib/api";
+import { attempt, claimGift, equipMap, finishRun, startRun } from "@/lib/api";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
@@ -38,11 +38,13 @@ import { useDuel } from "./online/useDuel";
 import { duelResult } from "./online/rules";
 import type { DuelRoom } from "./online/types";
 import type { MapRow } from "@/lib/types";
+import { SOLO_EVENTS } from "./sim/soloEvents";
 import { skinRow } from "./catalog";
 import {
   applyAction,
   createSim,
   createSoloSim,
+  shieldTime,
   step,
   type Action,
   type DeathCause,
@@ -57,6 +59,8 @@ interface Result {
   newRecord: boolean;
   coins?: number;
   offlineAccount?: boolean;
+  tokens: number;
+  points: number;
 }
 
 const CAUSE_TEXT: Record<DeathCause, string> = {
@@ -83,7 +87,7 @@ export function Game() {
   const cached = !online ? readProfile() : null;
   const statsKey = user ? "uid:" + user.id : cached ? "uid:" + cached.uid : "guest";
   const stats = !online ? readStats(statsKey) : null;
-  const solo = useRef<{ local: boolean; key: string } | null>(null);
+  const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
     const disconnected = () => { if (solo.current) solo.current.local = true; };
@@ -137,6 +141,8 @@ export function Game() {
   const multEl = useRef<HTMLSpanElement>(null);
   const rewardEl = useRef<HTMLSpanElement>(null);
   const duelTimeEl = useRef<HTMLSpanElement>(null);
+  const eventHud = useRef<HTMLDivElement>(null);
+  const tokenHud = useRef<HTMLDivElement>(null);
   const eventBanner = useRef<HTMLDivElement>(null);
 
   const setPhase = useCallback((p: Phase) => {
@@ -168,7 +174,7 @@ export function Game() {
 
   const start = useCallback(() => {
     if (duel.code || phaseRef.current === "launch") return;
-    solo.current = { local: !navigator.onLine || !online, key: statsKey };
+    solo.current = { local: !navigator.onLine || !online, key: statsKey, submitted: 0 };
     setRunGear({ skin: skinId, trail, map });
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1);
     actions.current.length = 0;
@@ -179,21 +185,45 @@ export function Game() {
     runId.current = user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [map, skinId, trail, online, statsKey, user, setPhase, duel.code]);
 
-  const onFrame = useCallback((s: SimState) => {
-    soundFrame(s, !duel.code);
-    duel.publish(s);
-    const ms = s.time * 1000;
-    if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
-    if (timeEl.current) {
-      timeEl.current.textContent = formatTime(ms);
-      if (!duel.code) {
-        const tier = ms >= 180000 ? "gold" : ms >= 60000 ? "violet" : "cyan";
-        if (timeEl.current.dataset["tier"] !== tier) timeEl.current.dataset["tier"] = tier;
+  const onFrame = useCallback(
+    (s: SimState) => {
+      soundFrame(s, !duel.code);
+      duel.publish(s);
+      const ms = s.time * 1000;
+      const run = solo.current;
+      if (s.solo && run && !run.local && user && s.solo.tokens > run.submitted) {
+        const count = s.solo.tokens;
+        run.submitted = count;
+        void runId.current.then(async (id) => {
+          if (!id || run.local) return;
+          const { error } = await attempt(() => claimGift(user.id, id, count));
+          if (!error) void queryClient.invalidateQueries({ queryKey: ["me"] });
+        });
       }
-    }
-    if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
-    if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
-  }, [duel.publish, duel.code, soundFrame]);
+      if (s.solo && eventHud.current && tokenHud.current) {
+        const { events, tokens, points } = s.solo;
+        const shield = Math.ceil(shieldTime(s));
+        const label = events?.kind
+          ? SOLO_EVENTS[events.kind] + " · " + Math.ceil(events.end - s.time) + " s"
+          : "";
+        const score = Math.floor(points);
+        const stats = `❄ ${tokens}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
+        if (eventHud.current.textContent !== label) eventHud.current.textContent = label;
+        if (tokenHud.current.textContent !== stats) tokenHud.current.textContent = stats;
+      }
+      if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
+      if (timeEl.current) {
+        timeEl.current.textContent = formatTime(ms);
+        if (!duel.code) {
+          const tier = ms >= 180000 ? "gold" : ms >= 60000 ? "violet" : "cyan";
+          if (timeEl.current.dataset["tier"] !== tier) timeEl.current.dataset["tier"] = tier;
+        }
+      }
+      if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
+      if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
+    },
+    [duel.publish, duel.code, soundFrame, user, queryClient],
+  );
 
   const onDeath = useCallback(
     (s: SimState) => {
@@ -201,6 +231,8 @@ export function Game() {
       const ms = Math.floor(s.time * 1000);
       const base: Result = {
         ms,
+        tokens: s.solo?.tokens ?? 0,
+        points: Math.floor(s.solo?.points ?? 0),
         cause: s.cause ?? "obstacle",
         reward: rewardFor(ms),
         saved: user ? "saving" : "guest",
@@ -221,7 +253,7 @@ export function Game() {
       void runId.current.then(async (id) => {
         if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms));
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
@@ -416,8 +448,24 @@ export function Game() {
         </div>
       )}
 
-      <div ref={eventBanner} hidden data-testid="event-banner" role="status" aria-live="polite"
-        className={`clear-panel pointer-events-none absolute inset-x-5 ${duel.code ? "top-52" : "top-28"} z-10 mx-auto max-w-xs px-3 py-2 text-center font-display text-xs font-semibold tracking-wider text-azure`} />
+      {!duel.code && (phase === "running" || phase === "paused") && (
+        <div className="pointer-events-none absolute inset-x-1 top-[4.6rem] mx-auto flex flex-wrap justify-center gap-1 text-[11px] font-bold tabular-nums">
+          <div ref={tokenHud} className="rounded-full bg-slate-950/85 px-2 py-1 text-cyan-100" />
+          <div
+            ref={eventHud}
+            role="status"
+            className="rounded-full bg-slate-950/90 px-2 py-1 text-amber-200 empty:hidden"
+          />
+        </div>
+      )}
+      <div
+        ref={eventBanner}
+        hidden
+        data-testid="event-banner"
+        role="status"
+        aria-live="polite"
+        className={`clear-panel pointer-events-none absolute inset-x-5 ${duel.code ? "top-52" : "top-32"} z-10 mx-auto max-w-xs px-3 py-2 text-center font-display text-xs font-semibold tracking-wider text-azure`}
+      />
 
       {/* MENU */}
       {phase === "menu" && (
@@ -644,6 +692,15 @@ export function Game() {
                 </dd>
               </div>
             </dl>
+            {!duel.code && (
+              <p className="mt-2 text-center text-sm text-cyan-200">
+                {result.points} pts · ❄ {result.tokens} tokens
+                {result.tokens > 0 &&
+                  result.saved !== "saved" &&
+                  result.saved !== "saving" &&
+                  " (crédito não confirmado)"}
+              </p>
+            )}
             <p className="mt-3 min-h-5 text-sm text-muted-foreground">
               {result.saved === "guest" && (
                 <>

@@ -33,6 +33,8 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const barriers = useRef<Group>(null);
   const bars = useRef<Group>(null);
   const ramps = useRef<InstancedMesh>(null);
+  const blueRamps = useRef<InstancedMesh>(null);
+  const gift = useRef<Group>(null);
   const coins = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
 
@@ -40,7 +42,15 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const tex = useMemo(() => {
     const [side, sideE] = trainSideTextures(natal);
     const [front, frontE] = trainFrontTextures(natal);
-    return { side, sideE, front, frontE, hazard: hazardTexture(), ramp: rampTexture(natal) };
+    return {
+      side,
+      sideE,
+      front,
+      frontE,
+      hazard: hazardTexture(),
+      ramp: rampTexture(natal),
+      blue: rampTexture(false, true),
+    };
   }, [natal]);
   useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
 
@@ -75,6 +85,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       return [side, side, top, roof, end, end];
     });
     return {
+      ice: new MeshStandardMaterial({ color: "#f4fcff", emissive: "#96b6dc", roughness: 0.45 }),
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff7d6" }),
@@ -105,6 +116,8 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         );
       if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
     });
+    if (gift.current) gift.current.visible = false;
+    let blue = 0;
     let ri = 0;
     let ti = 0;
     let bi = 0;
@@ -113,19 +126,22 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
     const spin = state.clock.elapsedTime * 4;
     const coinMesh = coins.current;
     for (const e of s.entities) {
+      if (e.broken) continue;
       const x = LANES[e.lane] ?? 0;
       if (e.kind === "train") {
         const g = trains.current?.children[ti++];
         if (!g) continue;
         g.visible = true;
-        g.position.set(x, 0, e.z);
+        g.position.set(x, e.y ?? 0, e.z);
         if (e.ramp && ramps.current) {
-          const height = TRAIN_H + 0.1; // top of the existing body mesh
+          const height = TRAIN_H;
           dummy.position.set(x, height / 2, e.z + (e.len + e.ramp) / 2);
           dummy.rotation.set(-Math.atan2(e.ramp, height), 0, 0);
           dummy.scale.set(1.95, Math.hypot(e.ramp, height), 1);
           dummy.updateMatrix();
-          ramps.current.setMatrixAt(ri++, dummy.matrix);
+          if (e.platform === "blue" && blueRamps.current)
+            blueRamps.current.setMatrixAt(blue++, dummy.matrix);
+          else ramps.current.setMatrixAt(ri++, dummy.matrix);
         }
         const body = g.children[0] as Mesh | undefined;
         if (body) body.scale.z = e.len;
@@ -137,17 +153,24 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
           lights.position.z = e.len / 2 + 0.02;
         }
         const faces = parts.faces[e.variant % parts.faces.length];
-        if (body && faces) body.material = faces;
+        if (body && faces) body.material = e.platform === "white" ? parts.ice : faces;
       } else if (e.kind === "barrier") {
         const g = barriers.current?.children[bi++];
         if (!g) continue;
         g.visible = true;
-        g.position.set(x, 0, e.z);
+        g.position.set(x, e.y ?? 0, e.z);
       } else if (e.kind === "bar") {
         const g = bars.current?.children[oi++];
         if (!g) continue;
         g.visible = true;
-        g.position.set(x, 0, e.z);
+        g.position.set(x, e.y ?? 0, e.z);
+      } else if (e.kind === "token") {
+        const token = gift.current;
+        if (token) {
+          token.visible = true;
+          token.position.set(x, (e.y ?? COIN_Y) + Math.sin(spin) * 0.08, e.z);
+          token.rotation.y = spin * 0.7;
+        }
       } else if (coinMesh && ci < COINS) {
         dummy.position.set(x, e.y ?? COIN_Y + Math.sin(spin * 0.5 + e.id) * 0.06, e.z);
         dummy.rotation.set(Math.PI / 2, 0, spin + e.id);
@@ -167,6 +190,10 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
     for (; oi < BARS; oi++) {
       const g = bars.current?.children[oi];
       if (g) g.visible = false;
+    }
+    if (blueRamps.current) {
+      blueRamps.current.count = blue;
+      if (blue) blueRamps.current.instanceMatrix.needsUpdate = true;
     }
     if (ramps.current) {
       ramps.current.count = ri;
@@ -192,10 +219,46 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         <planeGeometry />
         <meshBasicMaterial map={tex.ramp} toneMapped={false} />
       </instancedMesh>
+      <instancedMesh ref={blueRamps} args={[undefined, undefined, TRAINS]} frustumCulled={false}>
+        <planeGeometry />
+        <meshBasicMaterial map={tex.blue} toneMapped={false} />
+      </instancedMesh>
+      {/* The simulation permits exactly one live gift at a time. */}
+      <group ref={gift} visible={false}>
+        <mesh geometry={parts.box} scale={0.6}>
+          <meshStandardMaterial color="#f51939" emissive="#a90820" />
+        </mesh>
+        <mesh geometry={parts.box} scale={[0.13, 0.62, 0.62]}>
+          <meshBasicMaterial color="#ffe479" />
+        </mesh>
+        <mesh geometry={parts.box} scale={[0.62, 0.62, 0.13]}>
+          <meshBasicMaterial color="#ffbf32" />
+        </mesh>
+        {[-1, 1].map((side) => (
+          <mesh
+            key={side}
+            position={[side * 0.11, 0.36, 0]}
+            scale={[1, 0.65, 1]}
+            rotation-z={side * 0.48}
+          >
+            <torusGeometry args={[0.105, 0.034, 5, 10]} />
+            <meshBasicMaterial color="#ffed72" />
+          </mesh>
+        ))}
+        <mesh rotation-x={Math.PI / 2}>
+          <torusGeometry args={[0.52, 0.018, 4, 24]} />
+          <meshBasicMaterial color="#ffed72" />
+        </mesh>
+      </group>
       <group ref={trains}>
         {Array.from({ length: TRAINS }, (_, i) => (
           <group key={i} visible={false}>
-            <mesh position={[0, TRAIN_H / 2 + 0.25, 0]} geometry={parts.box} material={parts.faces[0]!} scale={[1.95, TRAIN_H - 0.3, 1]} />
+            <mesh
+              position={[0, TRAIN_H / 2 + 0.15, 0]}
+              geometry={parts.box}
+              material={parts.faces[0]!}
+              scale={[1.95, TRAIN_H - 0.3, 1]}
+            />
             <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.under} scale={[1.6, 0.4, 0.96]} />
             {/* headlight glow, only on trains that are moving */}
             <group>

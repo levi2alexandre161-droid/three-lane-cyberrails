@@ -16,7 +16,7 @@ function course() {
 }
 
 function train(s: SimState, lane: number, front: number, vz = 0) {
-  s.entities.push({ id: s.nextId++, kind: "train", lane, z: front - 8, len: 16, vz, variant: 0 });
+  s.entities.push({ id: s.nextId++, kind: "train", lane, z: front - 10, len: 20, vz, variant: 0 });
 }
 
 function ticks(s: SimState, n: number) {
@@ -24,13 +24,14 @@ function ticks(s: SimState, n: number) {
 }
 
 describe("solo train roofs", () => {
-  it.each([0, 10])("cannot clear the original train height with a normal jump at vz=%s", (vz) => {
+  it.each([0, 10])("lands on a train with a normal jump at vz=%s", (vz) => {
     const s = course();
     train(s, 1, -(s.speed + vz) * 0.37, vz);
     applyAction(s, "jump");
     ticks(s, 32);
-    expect(s.solo?.roof).toBe(false);
-    expect(s.cause).toBe("train");
+    expect(s.solo?.roof).toBe(true);
+    expect(s.y).toBe(TRAIN_H);
+    expect(s.dead).toBe(false);
   });
 
   it("accepts a boosted side jump, then a second jump onto an adjacent train", () => {
@@ -43,7 +44,7 @@ describe("solo train roofs", () => {
     train(s, 2, -6);
     applyAction(s, "right");
     applyAction(s, "jump");
-    ticks(s, 43);
+    ticks(s, 52);
     expect(s.solo?.roof).toBe(true);
     expect(s.y).toBe(TRAIN_H);
     applyAction(s, "jump");
@@ -76,7 +77,7 @@ describe("solo train roofs", () => {
     applyAction(s, "jump");
     ticks(s, 55);
     expect(s.solo?.roof).toBe(true);
-    ticks(s, 85);
+    ticks(s, 95);
     expect(s.y).toBe(0);
     expect(s.dead).toBe(false);
   });
@@ -90,7 +91,7 @@ describe("solo train roofs", () => {
 });
 
 function firstWave(seed: number, speed = 1) {
-  const s = createSoloSim(seed, speed);
+  const s = createSoloSim(seed, speed, false);
   s.nextSpawnAt = 0;
   step(s, 1 / 60);
   return s;
@@ -221,7 +222,7 @@ describe("solo formations", () => {
         const row = s.entities.filter((e) => e.id >= next);
         next = s.nextId;
         group++;
-        occupied.set(group, new Set(row.map((e) => e.lane)).size);
+        occupied.set(group, new Set(row.filter((e) => e.kind !== "token").map((e) => e.lane)).size);
         for (const e of row) groups.set(e.id, group);
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
@@ -256,7 +257,7 @@ describe("solo neon ramps", () => {
     // 25 has adjacent trains. 180 has two successive roofs in the center lane.
     for (const seed of [25, 180]) {
       for (const time of [0, 110]) {
-        const s = createSoloSim(seed, mul);
+        const s = createSoloSim(seed, mul, false);
         s.time = time;
         s.nextSpawnAt = 0;
         step(s, 1 / 30);

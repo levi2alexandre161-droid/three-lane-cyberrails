@@ -1,3 +1,4 @@
+import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "../game/season";
 // Every read-modify-write of the game's Firestore data. firestore.rules re-checks each of these
 // on the server side, so a tampered client cannot grant itself coins, characters, maps or records.
 import { FirebaseError } from "firebase/app";
@@ -82,6 +83,8 @@ export function toProfile(d: DocumentData): Profile {
     equipped_trail: typeof d["equipped_trail"] === "string" ? d["equipped_trail"] : null,
     owned_skins: list(d["owned_skins"]),
     owned_maps: list(d["owned_maps"]),
+    owned_trails: list(d["owned_trails"]),
+    christmas_tokens: num(d["christmas_tokens"]),
     created_at: iso(d["created_at"]),
   };
 }
@@ -193,9 +196,27 @@ export interface RunResult {
   new_record: boolean;
 }
 
-export function finishRun(uid: string, runId: string, ms: number): Promise<RunResult> {
+// The run counter makes a retry idempotent, even if the response was lost.
+export function claimGift(uid: string, runId: string, count: number) {
+  return runTransaction(db(), async (tx) => {
+    const ref = doc(db(), "runs", runId);
+    const run = (await tx.get(ref)).data();
+    if (!run || run["finished_at"] || run["user_id"] !== uid) return;
+    if (count !== num(run["tokens"]) + 1) return;
+    const p = await myProfile(tx, uid);
+    tx.update(ref, { tokens: count });
+    tx.update(profileRef(uid), {
+      christmas_tokens: p.christmas_tokens + 1,
+      last_gift: { run: runId, at: serverTimestamp() },
+    });
+  });
+}
+
+export function finishRun(uid: string, runId: string, ms: number, tokens = 0): Promise<RunResult> {
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
+    const run = doc(db(), "runs", runId);
+    const paid = tokens ? num((await tx.get(run)).data()?.["tokens"]) : 0;
     const d = Math.max(0, Math.floor(ms));
     const reward = rewardFor(d);
     const next = {
@@ -203,12 +224,17 @@ export function finishRun(uid: string, runId: string, ms: number): Promise<RunRe
       runs_count: p.runs_count + 1,
       best_time_ms: Math.max(p.best_time_ms, d),
     };
-    tx.update(doc(db(), "runs", runId), {
+    tx.update(run, {
       finished_at: serverTimestamp(),
       duration_ms: d,
+      ...(tokens ? { tokens } : {}),
       reward,
     });
-    tx.update(profileRef(uid), { ...next, last_run: runId });
+    tx.update(profileRef(uid), {
+      ...next,
+      last_run: runId,
+      ...(tokens > paid ? { christmas_tokens: p.christmas_tokens + tokens - paid } : {}),
+    });
     syncRanking(tx, uid, { ...p, ...next });
     return { reward, ...next, duration_ms: d, new_record: d > p.best_time_ms };
   });
@@ -241,6 +267,35 @@ export function equipSkin(uid: string, skin: string): Promise<void> {
     if (!p.owned_skins.includes(skin)) throw new GameError("Você ainda não tem este personagem");
     tx.update(profileRef(uid), { equipped_skin: skin });
     syncRanking(tx, uid, { ...p, equipped_skin: skin });
+  });
+}
+
+export function purchaseExtra(uid: string, item: { trail: string } | { exchange: ChristmasOffer }) {
+  return runTransaction(db(), async (tx) => {
+    const p = await myProfile(tx, uid);
+    const next: Partial<Profile> = {};
+    if ("exchange" in item) {
+      const offer = CHRISTMAS_OFFERS[item.exchange];
+      if (p.christmas_tokens < offer.tokens) throw new GameError("Tokens insuficientes");
+      next.christmas_tokens = p.christmas_tokens - offer.tokens;
+      if (offer.coins) next.coins = p.coins + offer.coins;
+      else if (item.exchange === "frost") {
+        if (p.owned_skins.includes("frost")) throw new GameError("Você já tem Frost");
+        next.owned_skins = [...p.owned_skins, "frost"];
+      }
+    }
+    const id = "trail" in item ? item.trail : item.exchange === "blizzard" ? "blizzard" : null;
+    if (id !== null) {
+      const trail = PREMIUM_TRAILS.find((t) => t.id === id);
+      if (!trail || p.owned_trails.includes(id)) throw new GameError("Trilha indisponível");
+      if ("trail" in item) {
+        if (p.coins < trail.price) throw new GameError("Moedas insuficientes");
+        next.coins = p.coins - trail.price;
+      }
+      next.owned_trails = [...p.owned_trails, id];
+      next.equipped_trail = id;
+    }
+    tx.update(profileRef(uid), next);
   });
 }
 

@@ -609,11 +609,11 @@ export function ballTexture(): CanvasTexture {
 }
 
 // One shared strip. The top of the canvas points toward the roof.
-export function rampTexture(natal = false): CanvasTexture {
+export function rampTexture(natal = false, blue = false): CanvasTexture {
   const [c, g] = canvas(128, 512);
-  g.fillStyle = natal ? "#600e22" : "#101930";
+  g.fillStyle = blue ? "#114fa6" : natal ? "#600e22" : "#101930";
   g.fillRect(0, 0, 128, 512);
-  g.fillStyle = natal ? "#b12030" : "#233458";
+  g.fillStyle = blue ? "#4d93e6" : natal ? "#b12030" : "#233458";
   for (let y = 0; y < 512; y += 16) g.fillRect(8, y, 112, 2);
   g.shadowColor = natal ? "#ff4314" : "#00deff";
   g.shadowBlur = 12;
@@ -663,4 +663,137 @@ export function holidayTextures() {
   ribbon.fillStyle = "#fff095";
   ribbon.fillRect(109, 48, 38, 46);
   return { candy: finish(candy), gift: finish(gift), bow: finish(bow) };
+}
+
+export function energyTexture(kind: string) {
+  const [c, g] = canvas(64, 64);
+  g.fillStyle = "#fff";
+  if (kind === "dragon") {
+    const mist = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    mist.addColorStop(0, "#ffffffcb");
+    mist.addColorStop(1, "#ffffff00");
+    g.fillStyle = mist;
+    g.fillRect(0, 0, 64, 64);
+  } else {
+    g.fill(
+      new Path2D(
+        kind === "cyber"
+          ? "M36 1 L10 36 H29 L23 63 L53 24 H34 Z"
+          : "M38 1 Q8 24 17 37 L10 30 C4 70 60 72 55 30 L46 39 Q47 24 38 1",
+      ),
+    );
+  }
+  return finish(c);
+}
+
+// Small procedural shirt prints. The mesh always uses the standard block torso.
+export function jacketTexture(id: string, back: boolean) {
+  const [c, g] = canvas(256, 256);
+  const gold = "#ffd67e";
+  const rect = (color: string, x: number, y: number, w: number, h: number) => {
+    g.fillStyle = color;
+    g.fillRect(x, y, w, h);
+  };
+  const path = (color: string, d: string, width = 0) => {
+    const p = new Path2D(d);
+    if (width) {
+      g.lineWidth = width;
+      g.strokeStyle = color;
+      g.stroke(p);
+    } else {
+      g.fillStyle = color;
+      g.fill(p);
+    }
+  };
+  function number(n: string, ink: string) {
+    g.font = "900 162px sans-serif";
+    g.textAlign = "center";
+    g.lineWidth = 9;
+    g.strokeStyle = "#170f20";
+    g.strokeText(n, 128, 199);
+    g.fillStyle = ink;
+    g.fillText(n, 128, 199);
+  }
+  if (id === "dona19vip") {
+    rect("#090e1b", 0, 0, 256, 256);
+    for (let i = 0; i < 4; i++) rect("#163270", i * 64 + 16, 0, 32, 256);
+    path(gold, "M0 35 L85 0 Q128 45 171 0 L256 35 M15 60 L15 230 M241 60 L241 230", 4);
+    if (back) number("19", gold);
+    else {
+      // Original rail crest with gold tracks and a red pennant.
+      path(gold, "M166 54 H224 V98 Q220 117 195 122 Q170 117 166 98Z");
+      path("#a70e36", "M171 60 H219 V80 H171Z");
+      path("#123576", "M171 84 H219 V97 Q195 133 171 97Z");
+      path(gold, "M190 84 L182 107 M200 84 L208 107 M182 98 H208 M185 91 H205", 4);
+      rect("#fff", 182, 61, 6, 18);
+      rect("#fff", 173, 67, 23, 6);
+    }
+  } else if (id === "apex07") {
+    rect("#a41124", 0, 0, 256, 256);
+    rect("#1a1420", 0, 39, 256, 163);
+    rect("#fff5e0", 0, 39, 256, 6);
+    rect("#fff5e0", 0, 202, 256, 6);
+    if (back) number("07", "#fff7df");
+    else {
+      for (let i = 0; i < 16; i++)
+        for (let j = 0; j < 2; j++) if ((i + j) % 2) rect("#fff", i * 16, 112 + j * 16, 16, 16);
+      rect("#1b131a", 87, 0, 82, 256);
+      for (const x of [85, 167]) rect("#ccc", x, 0, 4, 256);
+    }
+    g.save();
+    g.translate(back ? 128 : 209, back ? 39 : 79);
+    if (!back) g.scale(0.61, 0.61);
+    for (const d of [-1, 1])
+      for (let i = 0; i < 3; i++) rect("#f4f2ed", d * 20, -14 + i * 10, d * (48 - i * 10), 6);
+    path("#fafafa", "M-19 0 A19 19 0 1 0 19 0 A19 19 0 1 0 -19 0 M0 -18 V18 M-18 0 H18", 5);
+    g.restore();
+  } else if (id === "frost") {
+    rect("#489ae6", 0, 0, 256, 256);
+    path("#def8ff", "M0 176 L85 113 L114 135 L150 90 L256 173 V207 H0Z");
+    path("#39669f", "M52 183 L84 139 L109 169 L149 120 L216 182Z");
+    for (let i = 0; i < 6; i++) {
+      g.save();
+      g.translate(128, 77);
+      g.rotate((i * Math.PI) / 3);
+      path("#eaffff", "M0 0 V-27 M-7 -22 L0 -15 L7 -22", 4);
+      g.restore();
+    }
+    for (const x of [65, 187]) rect("#e2f6ff", x, 0, 5, 256);
+  } else {
+    rect("#170f24", 0, 0, 256, 256);
+    if (back) {
+      for (const y of [55, 132, 197]) {
+        for (const x of [30, 190]) {
+          g.save();
+          g.translate(x, y);
+          path("#693689", "M-28 5 Q-29 -8 -15 -10 Q0 -41 14 -12 Q32 -13 33 5Z");
+          path("#bb75de", "M-28 5 Q-29 -8 -15 -10 Q0 -41 14 -12 Q32 -13 33 5", 3);
+          g.restore();
+        }
+      }
+      // S-shaped dragon, contrasting scales, horns and whiskers.
+      const spine = "M92 59 C223 -32 257 105 129 111 C-7 124 38 226 163 175 Q212 156 198 207";
+      path("#b66d1c", spine, 32);
+      path(gold, spine, 20);
+      g.setLineDash([3, 11]);
+      path("#bb742d", spine, 18);
+      g.setLineDash([]);
+      path(gold, "M28 73 L53 44 L90 36 L115 17 L104 45 L140 54 L104 67 L87 89 L63 72 L38 84Z");
+      path("#37162d", "M55 55 L82 48 L69 59Z");
+      path(gold, "M44 69 Q1 55 18 100 M104 49 L130 27 L156 31 M168 117 L204 135 L227 119", 4);
+    } else {
+      path("#782cad", "M32 0 L67 0 L88 220 H56 Z M224 0 H189 L168 220 H200Z");
+      path(gold, "M65 0 L88 220 M191 0 L168 220", 6);
+      path("#bc77ff", "M128 42 L146 66 L128 101 L110 66Z");
+    }
+    rect("#7730a4", 0, 216, 256, 40);
+    path(gold, "M0 220 H256 M0 250 H256 M6 0 V214 M250 0 V214", 4);
+  }
+  const shade = g.createLinearGradient(0, 0, 256, 0);
+  shade.addColorStop(0, "#08031465");
+  shade.addColorStop(0.46, "#ffffff05");
+  shade.addColorStop(1, "#08031465");
+  g.fillStyle = shade;
+  g.fillRect(0, 0, 256, 256);
+  return finish(c);
 }

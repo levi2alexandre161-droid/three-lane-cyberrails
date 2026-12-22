@@ -4,7 +4,17 @@ import { PerspectiveCamera, Quaternion, Shape, Vector3, type Group } from "three
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
-import { applyAction, grounded, step, LANES, COIN_Y, type Action, type SimState } from "../sim/sim";
+import {
+  applyAction,
+  grounded,
+  pace,
+  shieldTime,
+  step,
+  LANES,
+  COIN_Y,
+  type Action,
+  type SimState,
+} from "../sim/sim";
 import { Character, type Motion } from "./Character";
 import { Entities } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
@@ -55,6 +65,7 @@ function Stepper({
   rank,
 }: Shared & { skinId: string; trail: string | null; rank: number | null }) {
   const player = useRef<Group>(null);
+  const shield = useRef<Group>(null);
   const stars = useRef<Group>(null);
   const badges = Number(Boolean(getSkin(skinId).label)) + Number(rank !== null && rank <= 10);
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
@@ -88,9 +99,15 @@ function Stepper({
       }
       actions.current.length = 0;
       const airborne = !grounded(s);
+      const bursts = s.solo?.bursts;
+      const before = s.time;
       step(s, dt);
+      if (s.solo?.bursts !== bursts) emitSparks(effects, s.x, s.y + 0.8, 0, false, "land");
+      if (s.solo?.events?.kind === "turbo" && Math.floor(before * 30) !== Math.floor(s.time * 30)) {
+        emitSparks(effects, s.x, s.y + 0.28, 0.2, true, "slide");
+      }
       if (s.solo && !s.dead && grounded(s)) {
-        const y = s.y + (s.solo.roof ? 0.16 : 0.06);
+        const y = s.y + 0.06;
         if (airborne) emitSparks(effects, s.x, y, 0, false, "land");
         if (s.slideT > 0) {
           effects.slideDelay -= dt;
@@ -114,7 +131,7 @@ function Stepper({
       if (phase.current === "menu") s.distance += 9 * dt; // idle scenery scroll behind the menu
     }
     const m = motion.current;
-    m.speed = s.speed;
+    m.speed = s.speed * pace(s);
     m.mode =
       phase.current === "menu"
         ? "run"
@@ -134,11 +151,15 @@ function Stepper({
         // Match the pose easing so the sliding torso stays above the surface.
         const slide = s.solo && m.mode === "slide" ? 0.55 : 0;
         slideLift.current += (slide - slideLift.current) * (1 - Math.exp(-14 * dt));
-        const lift = s.solo ? slideLift.current + (s.solo.roof ? 0.1 : 0) : 0;
+        const lift = s.solo ? slideLift.current : 0;
         player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y + lift, 0);
       }
     }
 
+    if (shield.current) {
+      shield.current.visible = !s.dead && phase.current !== "menu" && shieldTime(s) > 0;
+      shield.current.rotation.y = s.time * 3;
+    }
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
       stars.current.position.y = s.slideT > 0 && grounded(s) ? 1.45 : starHeight;
@@ -171,9 +192,9 @@ function Stepper({
       camX.current = 0;
     }
     camX.current += (s.x * 0.7 - camX.current) * (1 - Math.exp(-6 * dt));
-    if (!s.solo || s.time === 0) camLift.current = 0;
+    if (s.time === 0) camLift.current = 0;
     else if (phase.current === "running") {
-      const lift = Math.max(0, Math.min(2.1, s.y - 2));
+      const lift = Math.max(0, Math.min(4.4, s.y - 1.45));
       camLift.current += (lift - camLift.current) * (1 - Math.exp(-10 * dt));
     }
     camera.position.set(camX.current, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
@@ -199,6 +220,18 @@ function Stepper({
     <>
       <group ref={player}>
         <Character skinId={skinId} motion={motion} rank={rank} />
+        <group ref={shield} position-y={0.98} visible={false}>
+          <mesh scale={[0.87, 1.2, 0.87]}>
+            <sphereGeometry args={[1, 16, 12]} />
+            <meshBasicMaterial color="#72eeff" transparent opacity={0.19} depthWrite={false} />
+          </mesh>
+          {[-1, 1].map((side) => (
+            <mesh key={side} rotation={[1.2, side * 0.45, 0]}>
+              <torusGeometry args={[0.89, 0.018, 4, 28]} />
+              <meshBasicMaterial color={side > 0 ? "#fff9aa" : "#acffff"} toneMapped={false} />
+            </mesh>
+          ))}
+        </group>
         <group ref={stars} visible={false}>
           {["#ffe34a", "#fff5ae", "#ffbf29"].map((color) => (
             <mesh key={color} rotation-x={-0.22}>
