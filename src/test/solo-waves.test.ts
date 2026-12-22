@@ -156,15 +156,44 @@ describe("solo formations", () => {
     }
   });
 
-  it("places a lethal arc above the low barrier", () => {
+  it.each([0.7, 1, 1.6])("collects four wall coins in a single pass at %sx", (mul) => {
+    for (const [seed, lane] of [[24, 1], [23, 1], [23, 2]] as const) {
+      const s = firstWave(seed, mul);
+      s.lane = lane;
+      s.x = LANES[lane];
+      s.nextSpawnAt = Infinity;
+      const coins = s.entities.filter(e => e.lane === lane && e.kind === "coin");
+      const barrier = s.entities.find(e => e.lane === lane && e.kind === "barrier")!;
+      expect(coins).toHaveLength(4);
+      expect(coins.every(e => e.wall)).toBe(true);
+      expect(coins[0]!.y).toBe(coins[3]!.y);
+      expect(coins[1]!.y).toBe(coins[2]!.y);
+      if (seed === 24) expect(coins[1]!.y).toBeGreaterThan(coins[0]!.y!);
+      while (!s.dead && barrier.z < -0.36 * s.speed) step(s, 1 / 30);
+      applyAction(s, "jump");
+      ticks(s, 90);
+      expect(s.dead).toBe(false);
+      expect(s.dizzyUntil).toBe(0);
+      expect(s.solo!.points - s.time).toBeCloseTo(4);
+      expect(s.solo!.collected).toBe(0);
+      expect(s.solo!.stars).toBe(0);
+    }
+  });
+
+  it("recycles wall slots without carrying protection into ordinary coin lines", () => {
     const s = firstWave(24);
-    const [a, b, c] = s.entities;
-    expect(b!.y).toBeGreaterThan(a!.y!);
-    expect(c!.y).toBe(a!.y);
+    const slots = [...s.entities];
+    for (const e of s.entities) e.broken = true;
+    s.solo!.classicLeft = 0;
+    s.seed = 63;
+    s.nextSpawnAt = 0;
+    s.windows.length = 0;
+    step(s, 1 / 60);
+    expect(s.entities).toHaveLength(9);
+    expect(s.entities.every(e => !e.wall && !e.broken && e.y === undefined)).toBe(true);
+    expect(slots.every(e => s.entities.includes(e))).toBe(true);
     s.nextSpawnAt = Infinity;
-    while (!s.dead && b!.z < -0.36 * s.speed) step(s, 1 / 60);
-    applyAction(s, "jump");
-    ticks(s, 30);
+    ticks(s, 600);
     expect(s.cause).toBe("coin");
   });
 
@@ -212,7 +241,7 @@ describe("solo formations", () => {
     expect(s.solo?.classicLeft).toBe(0);
   });
 
-  it.each([0.7, 1, 1.6])("keeps trios and a clear reaction interval at %sx", (mul) => {
+  it.each([0.7, 1, 1.6])("keeps line sizes and a clear reaction interval at %sx", (mul) => {
     const s = firstWave(22, mul);
     const groups = new Map<number, number>();
     const occupied = new Map<number, number>();
@@ -221,7 +250,8 @@ describe("solo formations", () => {
       next = 1,
       previous = 0,
       last = -Infinity;
-    for (let i = 0; i < 3600; i++) {
+    // Sample every physics tick: a shield can break and recycle a train within one 30 Hz frame.
+    for (let i = 0; i < 7200; i++) {
       if (next !== s.nextId) {
         const row = s.entities.filter((e) => e.id >= next);
         next = s.nextId;
@@ -231,8 +261,8 @@ describe("solo formations", () => {
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
           if (!coins.length) continue;
-          expect(coins).toHaveLength(3);
-          for (let j = 1; j < 3; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);
+          expect(coins).toHaveLength(coins[0]!.wall ? 4 : 3);
+          for (let j = 1; j < coins.length; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);
         }
       }
       for (const e of s.entities) {
@@ -247,7 +277,7 @@ describe("solo formations", () => {
         previous = current;
         last = s.time;
       }
-      step(s, 1 / 30);
+      step(s, 1 / 60);
       s.dead = false;
       s.cause = null;
     }

@@ -4,7 +4,7 @@ import {
   BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
   Object3D, AdditiveBlending, Shape, MeshLambertMaterial, type MeshStandardMaterialParameters,
   type Group,
-  type InstancedMesh,
+  InstancedMesh, DynamicDrawUsage, Matrix4, type BufferGeometry, type Material,
   type Mesh,
 } from "three";
 import type { MapRow } from "@/lib/data";
@@ -24,7 +24,14 @@ import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainFron
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
 const BARS = BARRIER_POOL;
-const COINS = 90;
+const COINS = 128;
+
+// Static pieces need only scale and translation. One GPU batch per material.
+function place(mesh: InstancedMesh, matrix: Matrix4, x: number, y: number, z: number, w = 1, h = 1, d = 1) {
+  matrix.makeScale(w, h, d).setPosition(x, y, z);
+  mesh.setMatrixAt(mesh.count++, matrix);
+}
+
 export const starShape = new Shape();
 for (let i = 0; i < 10; i++) {
   const a = i * Math.PI / 5;
@@ -38,9 +45,6 @@ const bevel = { depth: 0.1, bevelThickness: 0.025, bevelSize: 0.025, bevelSegmen
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
 export function Entities({ sim, map, low, factor }: { sim: { current: SimState }; map: MapRow; low: boolean; factor: number }) {
   const warnings = useRef<Group>(null);
-  const trains = useRef<Group>(null);
-  const barriers = useRef<Group>(null);
-  const bars = useRef<Group>(null);
   const ramps = useRef<InstancedMesh>(null);
   const blueRamps = useRef<InstancedMesh>(null);
   const gift = useRef<Group>(null);
@@ -124,17 +128,39 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     new Set(faces.flat()).forEach((material) => material.dispose());
   }, [parts]);
 
+  const pool = useMemo(() => {
+    const all: InstancedMesh[] = [];
+    function batch(material: Material | Material[], capacity: number, geometry: BufferGeometry = parts.box) {
+      const mesh = new InstancedMesh(geometry, material, capacity);
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      all.push(mesh);
+      return mesh;
+    }
+    return {
+      all, matrix: new Matrix4(),
+      bodies: parts.faces.map(faces => batch(faces, TRAINS)),
+      ice: batch(parts.ice, TRAINS),
+      under: batch(parts.under, TRAINS),
+      headlights: batch(parts.light, TRAINS * 2, parts.lamp),
+      posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
+      hurdle: batch(holiday?.present ?? parts.hazard, BARRIERS),
+      trim: batch(holiday?.ribbon ?? parts.stripe, BARRIERS, holiday ? parts.sign : parts.box),
+      arch: batch(holiday?.stripes ?? parts.bar, BARS),
+      edge: batch(holiday?.gold ?? parts.neon, BARS),
+      ornament: batch(holiday?.gold ?? parts.arrow, BARS * 3, holiday ? parts.lamp : parts.sign),
+    };
+  }, [parts, holiday]);
+  useEffect(() => () => {
+    for (const mesh of pool.all) mesh.dispose();
+  }, [pool]);
+
   useFrame((state) => {
     const s = sim.current;
-    warnings.current?.children.forEach((child, lane) => {
-      const strip = child as Mesh<PlaneGeometry, MeshBasicMaterial>;
-      strip.visible =
-        !s.dead &&
-        s.entities.some(
-          (e) => e.kind === "train" && e.lane === lane && e.vz > 0 && e.z + e.len / 2 < 0,
-        );
-      if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
-    });
+    const m = pool.matrix;
+    for (const mesh of pool.all) mesh.count = 0;
+    let approaching = 0;
     if (gift.current) gift.current.visible = false;
     let blue = 0;
     let ri = 0;
@@ -150,10 +176,17 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       if (e.broken) continue;
       const x = LANES[e.lane] ?? 0;
       if (e.kind === "train") {
-        const g = trains.current?.children[ti++];
-        if (!g) continue;
-        g.visible = true;
-        g.position.set(x, e.y ?? 0, e.z);
+        if (ti++ >= TRAINS) continue;
+        const y = e.y ?? 0;
+        const body = e.platform === "white" ? pool.ice : pool.bodies[e.variant % pool.bodies.length]!;
+        place(body, m, x, y + TRAIN_H / 2 + 0.15, e.z, 1.95, TRAIN_H - 0.3, e.len);
+        place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
+        if (e.vz > 0) {
+          const front = e.z + e.len / 2;
+          if (front < 0) approaching |= 1 << e.lane;
+          place(pool.headlights, m, x - 0.62, y + 0.95, front + 0.02);
+          place(pool.headlights, m, x + 0.62, y + 0.95, front + 0.02);
+        }
         if (e.ramp && ramps.current) {
           const height = TRAIN_H;
           dummy.position.set(x, height / 2, e.z + (e.len + e.ramp) / 2);
@@ -164,27 +197,29 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
             blueRamps.current.setMatrixAt(blue++, dummy.matrix);
           else ramps.current.setMatrixAt(ri++, dummy.matrix);
         }
-        const body = g.children[0] as Mesh | undefined;
-        if (body) body.scale.z = e.len;
-        const under = g.children[1];
-        if (under) under.scale.z = 0.96 * e.len;
-        const lights = g.children[2];
-        if (lights) {
-          lights.visible = e.vz > 0;
-          lights.position.z = e.len / 2 + 0.02;
-        }
-        const faces = parts.faces[e.variant % parts.faces.length];
-        if (body && faces) body.material = e.platform === "white" ? parts.ice : faces;
       } else if (e.kind === "barrier") {
-        const g = barriers.current?.children[bi++];
-        if (!g) continue;
-        g.visible = true;
-        g.position.set(x, e.y ?? 0, e.z);
+        if (bi++ >= BARRIERS) continue;
+        const y = e.y ?? 0;
+        if (holiday) {
+          place(pool.hurdle, m, x, y + BARRIER_H * 0.39, e.z, 1.9, BARRIER_H * 0.78, 0.42);
+          place(pool.trim, m, x, y + BARRIER_H * 0.88, e.z + 0.04, 0.88, BARRIER_H * 0.48);
+        } else {
+          for (let side = -1; side <= 1; side += 2)
+            place(pool.posts, m, x + side * 0.85, y + BARRIER_H / 2, e.z, 0.14, BARRIER_H, 0.14);
+          place(pool.hurdle, m, x, y + BARRIER_H - 0.2, e.z, 1.9, 0.4, 0.12);
+          place(pool.trim, m, x, y + 0.3, e.z, 1.9, 0.14, 0.1);
+        }
       } else if (e.kind === "bar") {
-        const g = bars.current?.children[oi++];
-        if (!g) continue;
-        g.visible = true;
-        g.position.set(x, e.y ?? 0, e.z);
+        if (oi++ >= BARS) continue;
+        const y = e.y ?? 0;
+        for (let side = -1; side <= 1; side += 2)
+          place(pool.posts, m, x + side, y + 1.2, e.z, 0.14, 2.4, 0.14);
+        place(pool.arch, m, x, y + BAR_BOTTOM + 0.5, e.z, 2.14, 1, 0.16);
+        place(pool.edge, m, x, y + BAR_BOTTOM + 0.04, e.z, 2.14, 0.08, 0.2);
+        if (holiday) {
+          for (let i = -1; i <= 1; i++)
+            place(pool.ornament, m, x + i * 0.7, y + BAR_BOTTOM + 0.84, e.z + 0.11, 0.72, 0.72, 0.72);
+        } else place(pool.ornament, m, x, y + BAR_BOTTOM + 0.55, e.z + 0.09);
       } else if (e.kind === "token") {
         const token = gift.current;
         if (token) {
@@ -213,17 +248,15 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
         coinMesh.setMatrixAt(ci++, dummy.matrix);
       }
     }
-    for (; ti < TRAINS; ti++) {
-      const g = trains.current?.children[ti];
-      if (g) g.visible = false;
+    for (const mesh of pool.all) {
+      mesh.visible = mesh.count > 0;
+      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
     }
-    for (; bi < BARRIERS; bi++) {
-      const g = barriers.current?.children[bi];
-      if (g) g.visible = false;
-    }
-    for (; oi < BARS; oi++) {
-      const g = bars.current?.children[oi];
-      if (g) g.visible = false;
+    const strips = warnings.current?.children;
+    if (strips) for (let lane = 0; lane < strips.length; lane++) {
+      const strip = strips[lane] as Mesh<PlaneGeometry, MeshBasicMaterial>;
+      strip.visible = !s.dead && !!(approaching & (1 << lane));
+      if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
     }
     if (blueRamps.current) {
       blueRamps.current.count = blue;
@@ -243,7 +276,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     }
     if (coinMesh) {
       coinMesh.count = ci;
-      coinMesh.instanceMatrix.needsUpdate = true;
+      if (ci) coinMesh.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -292,58 +325,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
           <meshBasicMaterial color="#ffed72" />
         </mesh>
       </group>
-      <group ref={trains}>
-        {Array.from({ length: TRAINS }, (_, i) => (
-          <group key={i} visible={false}>
-            <mesh
-              position={[0, TRAIN_H / 2 + 0.15, 0]}
-              geometry={parts.box}
-              material={parts.faces[0]!}
-              scale={[1.95, TRAIN_H - 0.3, 1]}
-            />
-            <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.under} scale={[1.6, 0.4, 0.96]} />
-            {/* headlight glow, only on trains that are moving */}
-            <group>
-              {([-0.62, 0.62] as const).map((x) => (
-                <mesh key={x} position={[x, 0.95, 0]} geometry={parts.lamp} material={parts.light} />
-              ))}
-            </group>
-          </group>
-        ))}
-      </group>
-
-      <group ref={barriers}>
-        {Array.from({ length: BARRIERS }, (_, i) => (
-          <group key={i} visible={false}>
-            {holiday ? <>
-              <mesh geometry={parts.box} material={holiday.present} position={[0, BARRIER_H * 0.39, 0]} scale={[1.9, BARRIER_H * 0.78, 0.42]} />
-              <mesh geometry={parts.sign} material={holiday.ribbon} position={[0, BARRIER_H * 0.88, 0.04]} scale={[0.88, BARRIER_H * 0.48, 1]} />
-            </> : <>
-            {([-0.85, 0.85] as const).map((x) => (
-              <mesh key={x} position={[x, BARRIER_H / 2, 0]} geometry={parts.box} material={parts.post} scale={[0.14, BARRIER_H, 0.14]} />
-            ))}
-            <mesh position={[0, BARRIER_H - 0.2, 0]} geometry={parts.box} material={parts.hazard} scale={[1.9, 0.4, 0.12]} />
-            <mesh position={[0, 0.3, 0]} geometry={parts.box} material={parts.stripe} scale={[1.9, 0.14, 0.1]} />
-            </>}
-          </group>
-        ))}
-      </group>
-
-      <group ref={bars}>
-        {Array.from({ length: BARS }, (_, i) => (
-          <group key={i} visible={false}>
-            {([-1, 1] as const).map((x) => (
-              <mesh key={x} position={[x, 1.2, 0]} geometry={parts.box} material={holiday?.pole ?? parts.post} scale={[0.14, 2.4, 0.14]} />
-            ))}
-            <mesh position={[0, BAR_BOTTOM + 0.5, 0]} geometry={parts.box} material={holiday?.stripes ?? parts.bar} scale={[2.14, 1, 0.16]} />
-            <mesh position={[0, BAR_BOTTOM + 0.04, 0]} geometry={parts.box} material={holiday?.gold ?? parts.neon} scale={[2.14, 0.08, 0.2]} />
-            {holiday ? [-0.7, 0, 0.7].map(x => (
-              <mesh key={x} geometry={parts.lamp} material={holiday.gold} position={[x, BAR_BOTTOM + 0.84, 0.11]} scale={0.72} />
-            )) : <mesh position={[0, BAR_BOTTOM + 0.55, 0.09]} geometry={parts.sign} material={parts.arrow} />}
-          </group>
-        ))}
-      </group>
-
+      {pool.all.map(mesh => <primitive key={mesh.uuid} object={mesh} />)}
       <instancedMesh name="fever-stars" ref={stars} args={[undefined, undefined, COINS]} frustumCulled={false}>
         <extrudeGeometry args={[starShape, bevel]} />
         <meshBasicMaterial attach="material-0" color="#ffe334" toneMapped={false} />

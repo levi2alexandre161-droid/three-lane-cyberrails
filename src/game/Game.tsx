@@ -131,7 +131,8 @@ export function Game() {
     }
   }, [online, user, profile, selectedMap]);
 
-  const sim = useRef<SimState>(createSim(1));
+  const [initialSim] = useState(() => createSim(1));
+  const sim = useRef<SimState>(initialSim);
   const phaseRef = useRef<Phase>("menu");
   useEffect(() => {
     if (!online) return;
@@ -226,6 +227,10 @@ export function Game() {
     runId.current = user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [map, skinId, trail, online, statsKey, user, setPhase, duel.code]);
 
+  const hud = useRef({
+    clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
+    event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1,
+  });
   const onFrame = useCallback(
     (s: SimState) => {
       soundFrame(s, !duel.code);
@@ -241,24 +246,41 @@ export function Game() {
           if (!error) void queryClient.invalidateQueries({ queryKey: ["me"] });
         });
       }
+      const prev = hud.current;
+      const clock = timeEl.current;
+      const mounted = prev.clock !== clock;
+      prev.clock = clock;
       if (s.solo && eventHud.current && tokenHud.current) {
         const { events, tokens, points, stars } = s.solo;
         const shield = Math.ceil(shieldTime(s));
-        const label = events?.kind
-          ? SOLO_EVENTS[events.kind] + " · " + Math.ceil(events.end - s.time) + " s"
-          : "";
+        const kind = events?.kind ?? null;
+        const remaining = events && kind ? Math.ceil(events.end - s.time) : 0;
+        if (mounted || prev.event !== kind || prev.remaining !== remaining) {
+          prev.event = kind;
+          prev.remaining = remaining;
+          eventHud.current.textContent = kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
+        }
         const score = Math.floor(points);
-        const stats = `❄ ${tokens}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
-        if (eventHud.current.textContent !== label) eventHud.current.textContent = label;
-        if (tokenHud.current.textContent !== stats) tokenHud.current.textContent = stats;
+        if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield) {
+          prev.score = score;
+          prev.tokens = tokens;
+          prev.stars = stars;
+          prev.shield = shield;
+          tokenHud.current.textContent = `❄ ${tokens}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
+        }
       }
-      if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
-      if (timeEl.current) {
-        const clock = timeEl.current;
+      const tenth = Math.floor(ms / 100);
+      const changed = mounted || prev.tenth !== tenth;
+      if (changed && (clock || duelTimeEl.current)) {
+        prev.tenth = tenth;
         const text = formatTime(ms);
-        if (clock.textContent !== text) clock.textContent = text;
+        if (duelTimeEl.current) duelTimeEl.current.textContent = text;
+        if (clock) clock.textContent = text;
+      }
+      if (clock && changed && !duel.code) {
         const minute = Math.floor(ms / 60000);
-        if (!duel.code && clock.dataset["minute"] !== String(minute)) {
+        if (mounted || prev.minute !== minute) {
+          prev.minute = minute;
           clock.dataset["minute"] = String(minute);
           clock.dataset["tier"] = ["white", "cyan", "gold", "violet", "fire"][minute] ?? "rainbow";
           if (minute >= 5) {
@@ -270,8 +292,16 @@ export function Game() {
           }
         }
       }
-      if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
-      if (rewardEl.current) rewardEl.current.textContent = String(runReward(ms, s.solo?.stars, s.solo?.collected));
+      const multiplier = multiplierFor(ms);
+      if (multEl.current && (mounted || prev.multiplier !== multiplier)) {
+        prev.multiplier = multiplier;
+        multEl.current.textContent = `x${multiplier.toFixed(1)}`;
+      }
+      const reward = runReward(ms, s.solo?.stars, s.solo?.collected);
+      if (rewardEl.current && (mounted || prev.reward !== reward)) {
+        prev.reward = reward;
+        rewardEl.current.textContent = String(reward);
+      }
     },
     [duel.publish, duel.code, soundFrame, user, queryClient, settings.visuals],
   );

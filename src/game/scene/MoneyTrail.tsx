@@ -120,6 +120,29 @@ export function MoneyTrail({
   const dummy = useMemo(() => new Object3D(), []);
   const state = useRef({ timer: 0, bill: 0, spark: 0 });
 
+  function update(mesh: InstancedMesh | null, list: Particle[], gravity: number, dt: number) {
+    if (!mesh) return;
+    let live = 0;
+    for (const p of list) {
+      if (p.age >= LIFE) continue;
+      p.age += dt;
+      if (p.age >= LIFE) continue;
+      p.vy -= gravity * dt;
+      p.x += p.vx * dt;
+      p.y = Math.max(0.05, p.y + p.vy * dt);
+      p.z += p.vz * dt;
+      p.rx += p.spin * dt;
+      p.rz += p.spin * 0.6 * dt;
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(p.rx, p.ry, p.rz);
+      dummy.scale.setScalar(Math.min(1, p.age / 0.08) * Math.min(1, (LIFE - p.age) / 0.25));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(live++, dummy.matrix);
+    }
+    mesh.count = live;
+    if (live) mesh.instanceMatrix.needsUpdate = true;
+  }
+
   useFrame((_, deltaRaw) => {
     const dt = Math.min(deltaRaw, 0.05);
     const mode = motion.current.mode;
@@ -168,30 +191,8 @@ export function MoneyTrail({
       st.timer = 0;
     }
 
-    const update = (mesh: InstancedMesh | null, list: Particle[], gravity: number) => {
-      if (!mesh) return;
-      list.forEach((p, i) => {
-        if (p.age < LIFE) {
-          p.age += dt;
-          p.vy -= gravity * dt;
-          p.x += p.vx * dt;
-          p.y = Math.max(0.05, p.y + p.vy * dt);
-          p.z += p.vz * dt;
-          p.rx += p.spin * dt;
-          p.rz += p.spin * 0.6 * dt;
-        }
-        const s =
-          p.age >= LIFE ? 0 : Math.min(1, p.age / 0.08) * Math.min(1, (LIFE - p.age) / 0.25);
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(p.rx, p.ry, p.rz);
-        dummy.scale.setScalar(s);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-    };
-    update(bills.current, pool.bills, xmas ? 2.2 : bw ? 3.2 : 4.5);
-    update(sparks.current, pool.sparks, 1.5);
+    update(bills.current, pool.bills, xmas ? 2.2 : bw ? 3.2 : 4.5, dt);
+    update(sparks.current, pool.sparks, 1.5, dt);
 
     if (strip.current) {
       const mat = strip.current.material as MeshBasicMaterial;

@@ -1,7 +1,7 @@
 import { Environment, Lightformer, Stars } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
-import { BoxGeometry, MeshLambertMaterial, type HemisphereLight, MeshStandardMaterial, Color, Object3D, type Group, type InstancedMesh } from "three";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { BoxGeometry, DynamicDrawUsage, MeshLambertMaterial, type HemisphereLight, MeshStandardMaterial, Color, Object3D, type Group, type InstancedMesh } from "three";
 import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
@@ -82,8 +82,30 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     });
   }, []);
 
-  const dummy = useMemo(() => new Object3D(), []);
-  const roofDummy = useMemo(() => new Object3D(), []);
+  // Size, orientation and lateral position are constant for a given map.
+  useLayoutEffect(() => {
+    const mesh = buildings.current;
+    if (!mesh) return;
+    const roof = roofs.current;
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    roof?.instanceMatrix.setUsage(DynamicDrawUsage);
+    const part = new Object3D();
+    for (let i = 0; i < layout.length; i++) {
+      const b = layout[i]!;
+      part.position.set(b.x, b.h / 2 - 0.5, 0);
+      part.rotation.y = isDesert ? Math.PI / 4 : 0;
+      part.scale.set(b.w, b.h, b.d);
+      part.updateMatrix();
+      mesh.setMatrixAt(i, part.matrix);
+      if (roof) {
+        part.position.y = b.h + 0.55;
+        part.rotation.y = Math.PI / 4;
+        part.scale.set(b.w * 0.85, 2.2, b.d * 0.85);
+        part.updateMatrix();
+        roof.setMatrixAt(i, part.matrix);
+      }
+    }
+  }, [layout, isDesert, quality]);
 
   const light = useRef<HemisphereLight>(null);
   const sky = useMemo(() => ({
@@ -108,35 +130,29 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     if (mesh) {
       (mesh.material as MeshStandardMaterial).emissiveIntensity = (isDesert ? 0.35 : 1.3) *
         (1 + (factor && !snow && eventClock.kind === "weather" ? eventClock.intensity * (0.3 + 0.25 * Math.sin(sim.current.time * 2)) : 0));
-      layout.forEach((b, i) => {
+      for (let i = 0; i < layout.length; i++) {
+        const b = layout[i]!;
         const z = ((b.z + d) % TRACK_LEN) - TRACK_LEN + 30;
-        dummy.position.set(b.x, b.h / 2 - 0.5, z);
-        dummy.rotation.set(0, isDesert ? Math.PI / 4 : 0, 0);
-        dummy.scale.set(b.w, b.h, b.d);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-
-        if (rMesh && isNatal) {
-          roofDummy.position.set(b.x, b.h + 0.55, z);
-          roofDummy.rotation.set(0, Math.PI / 4, 0);
-          roofDummy.scale.set(b.w * 0.85, 2.2, b.d * 0.85);
-          roofDummy.updateMatrix();
-          rMesh.setMatrixAt(i, roofDummy.matrix);
-        }
-      });
+        // Column-major Matrix4 translation Z.
+        const index = i * 16 + 14;
+        mesh.instanceMatrix.array[index] = z;
+        if (rMesh) rMesh.instanceMatrix.array[index] = z;
+      }
       mesh.instanceMatrix.needsUpdate = true;
       if (rMesh && isNatal) rMesh.instanceMatrix.needsUpdate = true;
     }
 
-    gantries.current?.children.forEach((g, i) => {
-      g.position.z = ((i * GANTRY_GAP + d) % TRACK_LEN) - TRACK_LEN + 30;
-    });
+    const gates = gantries.current?.children;
+    if (gates) for (let i = 0; i < gates.length; i++) {
+      gates[i]!.position.z = ((i * GANTRY_GAP + d) % TRACK_LEN) - TRACK_LEN + 30;
+    }
 
     if (isNatal || isDesert) {
-      propsGroup.current?.children.forEach((item, i) => {
+      const props = propsGroup.current?.children;
+      if (props) for (let i = 0; i < props.length; i++) {
         const p = propsLayout[i];
-        if (p) item.position.z = ((p.z + d) % TRACK_LEN) - TRACK_LEN + 30;
-      });
+        if (p) props[i]!.position.z = ((p.z + d) % TRACK_LEN) - TRACK_LEN + 30;
+      }
       if (isNatal && sleighRef.current) {
         sleighRef.current.position.z = ((d * 1.15) % TRACK_LEN) - TRACK_LEN + 30;
       }
