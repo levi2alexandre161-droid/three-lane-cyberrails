@@ -243,7 +243,7 @@
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
 .solo-clock {
-  --neon: oklch(0.84 0.13 210);
+  --neon: #f4f8ff;
   grid-area: 1 / 2;
   padding: 0.45rem clamp(0.65rem, 4vw, 1.4rem);
   border-radius: 1rem;
@@ -256,17 +256,38 @@
   box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--neon) 40%, transparent);
   transition: box-shadow 450ms, text-shadow 450ms, border-color 450ms;
 }
-.solo-clock[data-tier="violet"] {
-  --neon: oklch(0.77 0.19 305);
-}
-.solo-clock[data-tier="gold"] {
-  --neon: oklch(0.86 0.16 88);
-}
-.solo-clock:is([data-tier="violet"], [data-tier="gold"]) {
+.solo-clock[data-tier="cyan"] { --neon: #57ecff; }
+.solo-clock[data-tier="gold"] { --neon: #ffd052; }
+.solo-clock[data-tier="violet"] { --neon: #f39aff; }
+.solo-clock[data-tier="fire"] { --neon: #ff606a; }
+.solo-clock[data-tier="rainbow"] { --neon: #7fffea; }
+.solo-clock[data-tier]:not([data-tier="white"]) {
   border-color: var(--neon);
-  box-shadow: 0 0 18px color-mix(in oklab, var(--neon) 40%, transparent);
-  text-shadow: 0 0 10px var(--neon);
+  color: var(--neon);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--neon) 35%, transparent);
+  text-shadow: 0 0 9px color-mix(in srgb, var(--neon) 55%, transparent);
 }
+.solo-clock:is([data-tier="gold"], [data-tier="rainbow"]) {
+  --ink: linear-gradient(#ffca32 15%, #fffbd3 44%, #f9b72b 55%, #fff598 78%);
+  background-image: var(--ink), linear-gradient(#0c0a21db, #0c0a21db);
+  background-clip: text, padding-box;
+  background-color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.solo-clock[data-tier="rainbow"] {
+  --ink: linear-gradient(90deg, #ff8890, #ffe66f 10%, #69ffac 20%, #57eaff 30%, #d392ff 40%, #ff8890 50%, #ffe66f 60%, #69ffac 70%, #57eaff 80%, #d392ff 90%, #ff8890);
+  background-size: 200% 100%, 100% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .solo-clock[data-tier="violet"]:not([data-visuals="Baixo"]) {
+    animation: clock-pulse 1.5s ease-in-out infinite alternate;
+  }
+  .solo-clock[data-tier="rainbow"]:not([data-visuals="Baixo"]) {
+    animation: clock-flow var(--cycle) linear infinite var(--direction), clock-pulse var(--cycle) ease-in-out infinite alternate;
+  }
+}
+@keyframes clock-flow { to { background-position: 100% 0, 0 0; } }
+@keyframes clock-pulse { to { box-shadow: 0 0 20px var(--neon); text-shadow: 0 0 6px color-mix(in srgb, var(--neon) 55%, transparent); } }
 .solo-stats {
   grid-area: 1 / 1;
   justify-self: start;

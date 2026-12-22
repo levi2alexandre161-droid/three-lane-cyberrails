@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { PerspectiveCamera, Quaternion, Shape, Vector3, type Group } from "three";
+import { PerspectiveCamera, Quaternion, Vector3, type MeshBasicMaterial, type Group } from "three";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
@@ -16,7 +16,7 @@ import {
   type SimState,
 } from "../sim/sim";
 import { Character, type Motion } from "./Character";
-import { Entities } from "./Entities";
+import { Entities, starShape } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
 import { ShadowHands } from "./ShadowHands";
@@ -40,17 +40,6 @@ interface Shared {
 }
 
 const LOOK = new Vector3();
-const star = new Shape();
-for (let i = 0; i < 10; i++) {
-  const angle = (i * Math.PI) / 5;
-  const radius = i % 2 === 0 ? 0.16 : 0.07;
-  const x = Math.sin(angle) * radius;
-  const y = Math.cos(angle) * radius;
-  if (i === 0) star.moveTo(x, y);
-  else star.lineTo(x, y);
-}
-star.closePath();
-
 // The single stepper: input, simulation, player pose and camera, in that order.
 function Stepper({
   sim,
@@ -63,9 +52,12 @@ function Stepper({
   skinId,
   trail,
   rank,
-}: Shared & { skinId: string; trail: string | null; rank: number | null }) {
+  factor,
+}: Shared & { factor: number; skinId: string; trail: string | null; rank: number | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
+  const aura = useRef<MeshBasicMaterial>(null);
+  const ring = useRef<MeshBasicMaterial>(null);
   const stars = useRef<Group>(null);
   const badges = Number(Boolean(getSkin(skinId).label)) + Number(rank !== null && rank <= 10);
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
@@ -78,7 +70,7 @@ function Stepper({
     start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
   }), []);
   const deathTime = useRef(0);
-  const effects = useMemo(createEffectPool, []);
+  const effects = useMemo(() => createEffectPool(factor), [factor]);
   const { camera, size } = useThree();
 
   useEffect(() => {
@@ -99,9 +91,11 @@ function Stepper({
       }
       actions.current.length = 0;
       const airborne = !grounded(s);
+      const collected = s.solo?.stars;
       const bursts = s.solo?.bursts;
       const before = s.time;
       step(s, dt);
+      if (s.solo?.stars !== collected) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
       if (s.solo?.bursts !== bursts) emitSparks(effects, s.x, s.y + 0.8, 0, false, "land");
       if (s.solo?.events?.kind === "turbo" && Math.floor(before * 30) !== Math.floor(s.time * 30)) {
         emitSparks(effects, s.x, s.y + 0.28, 0.2, true, "slide");
@@ -158,7 +152,12 @@ function Stepper({
 
     if (shield.current) {
       shield.current.visible = !s.dead && phase.current !== "menu" && shieldTime(s) > 0;
-      shield.current.rotation.y = s.time * 3;
+      if (shield.current.visible) {
+        const golden = s.solo?.events?.kind === "shield";
+        aura.current?.color.setHex(golden ? 0xffbf19 : 0x72eeff);
+        ring.current?.color.setHex(golden ? 0xffcb24 : 0xacffff);
+        shield.current.rotation.y = s.time * 3 * factor;
+      }
     }
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
@@ -194,7 +193,7 @@ function Stepper({
     camX.current += (s.x * 0.7 - camX.current) * (1 - Math.exp(-6 * dt));
     if (s.time === 0) camLift.current = 0;
     else if (phase.current === "running") {
-      const lift = Math.max(0, Math.min(4.4, s.y - 1.45));
+      const lift = Math.max(0, Math.min(7.5, s.y - 1.45));
       camLift.current += (lift - camLift.current) * (1 - Math.exp(-10 * dt));
     }
     camera.position.set(camX.current, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
@@ -223,19 +222,19 @@ function Stepper({
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
             <sphereGeometry args={[1, 16, 12]} />
-            <meshBasicMaterial color="#72eeff" transparent opacity={0.19} depthWrite={false} />
+            <meshBasicMaterial ref={aura} color="#72eeff" transparent opacity={0.19} depthWrite={false} />
           </mesh>
           {[-1, 1].map((side) => (
             <mesh key={side} rotation={[1.2, side * 0.45, 0]}>
               <torusGeometry args={[0.89, 0.018, 4, 28]} />
-              <meshBasicMaterial color={side > 0 ? "#fff9aa" : "#acffff"} toneMapped={false} />
+              <meshBasicMaterial ref={side < 0 ? ring : null} color={side > 0 ? "#fff9aa" : "#acffff"} toneMapped={false} />
             </mesh>
           ))}
         </group>
         <group ref={stars} visible={false}>
           {["#ffe34a", "#fff5ae", "#ffbf29"].map((color) => (
-            <mesh key={color} rotation-x={-0.22}>
-              <shapeGeometry args={[star]} />
+            <mesh key={color} scale={0.37} rotation-x={-0.22}>
+              <shapeGeometry args={[starShape]} />
               <meshBasicMaterial color={color} toneMapped={false} />
             </mesh>
           ))}
@@ -248,8 +247,8 @@ function Stepper({
       {onSunk && (
         <ShadowHands player={player} sim={sim} start={deathTime.current} onComplete={onSunk} />
       )}
-      {trail && <MoneyTrail player={player} motion={motion} kind={trail} />}
-      <RunnerEffects pool={effects} sim={sim} phase={phase} />
+      {factor > 0 && trail && <MoneyTrail player={player} motion={motion} kind={trail} factor={factor} />}
+      {factor > 0 && <RunnerEffects pool={effects} sim={sim} phase={phase} />}
     </>
   );
 }
@@ -290,13 +289,16 @@ export default function GameCanvas(
   props: Shared &
     Display & { eventBanner: { current: HTMLDivElement | null }; skinId: string; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
 ) {
-  const quality = props.settings.quality;
+  const { quality, visuals } = props.settings;
+  const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
+  const low = !factor || quality === "Baixa";
   const wrap = useRef<HTMLDivElement>(null);
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
-        dpr={[0.7, quality === "Alta" ? 1.6 : quality === "Média" ? 1.35 : 1]}
+        shadows={false}
+        dpr={low ? 1 : [0.7, quality === "Alta" ? 1.6 : 1.35]}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
         gl={{ antialias: typeof window !== "undefined" && window.devicePixelRatio < 2, powerPreference: "high-performance" }}
         onCreated={() => {
@@ -304,10 +306,10 @@ export default function GameCanvas(
         }}
       >
         <Renderer settings={props.settings} fps={props.fps} />
-        <World quality={quality} sim={props.sim} map={props.map} eventClock={eventClock} />
-        <Entities sim={props.sim} map={props.map} />
-        <Stepper {...props} />
-        <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} low={quality === "Baixa"} />
+        <Stepper {...props} factor={factor} />
+        <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
+        <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
+        <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} />}
       </Canvas>
     </div>

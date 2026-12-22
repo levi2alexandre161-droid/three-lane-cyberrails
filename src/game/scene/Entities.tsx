@@ -2,7 +2,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
   BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
-  Object3D,
+  Object3D, AdditiveBlending, Shape, MeshLambertMaterial, type MeshStandardMaterialParameters,
   type Group,
   type InstancedMesh,
   type Mesh,
@@ -19,15 +19,24 @@ import {
   TRAIN_H,
   type SimState,
 } from "../sim/sim";
-import { holidayTextures, rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
+import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
 const BARS = BARRIER_POOL;
 const COINS = 90;
+export const starShape = new Shape();
+for (let i = 0; i < 10; i++) {
+  const a = i * Math.PI / 5;
+  const r = i % 2 ? 0.19 : 0.43;
+  if (!i) starShape.moveTo(0, r);
+  else starShape.lineTo(Math.sin(a) * r, Math.cos(a) * r);
+}
+starShape.closePath();
+const bevel = { depth: 0.1, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 };
 
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
-export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow }) {
+export function Entities({ sim, map, low, factor }: { sim: { current: SimState }; map: MapRow; low: boolean; factor: number }) {
   const warnings = useRef<Group>(null);
   const trains = useRef<Group>(null);
   const barriers = useRef<Group>(null);
@@ -35,6 +44,8 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const ramps = useRef<InstancedMesh>(null);
   const blueRamps = useRef<InstancedMesh>(null);
   const gift = useRef<Group>(null);
+  const stars = useRef<InstancedMesh>(null);
+  const halos = useRef<InstancedMesh>(null);
   const coins = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
 
@@ -43,6 +54,7 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
     const [side, sideE] = trainSideTextures(natal);
     const [front, frontE] = trainFrontTextures(natal);
     return {
+      glow: starGlowTexture(),
       side,
       sideE,
       front,
@@ -54,6 +66,13 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   }, [natal]);
   useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
 
+  const surface = useMemo(() => (options: MeshStandardMaterialParameters) => {
+    if (!low) return new MeshStandardMaterial(options);
+    delete options.metalness;
+    delete options.roughness;
+    return new MeshLambertMaterial(options);
+  }, [low]);
+
   const holiday = useMemo(() => {
     if (!natal) return null;
     const maps = holidayTextures();
@@ -63,11 +82,11 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
       ...maps, poleMap,
       pole: new MeshBasicMaterial({ map: poleMap }),
       ribbon: new MeshBasicMaterial({ map: maps.bow, alphaTest: 0.4 }),
-      present: new MeshStandardMaterial({ map: maps.gift, emissiveMap: maps.gift, emissive: "#fff", emissiveIntensity: 0.35 }),
-      stripes: new MeshStandardMaterial({ map: maps.candy, emissiveMap: maps.candy, emissive: "#fff", emissiveIntensity: 0.4 }),
-      gold: new MeshStandardMaterial({ color: "#ffc438", emissive: "#ffab17", emissiveIntensity: 1.2 }),
+      present: surface({ map: maps.gift, emissiveMap: maps.gift, emissive: "#fff", emissiveIntensity: 0.35 }),
+      stripes: surface({ map: maps.candy, emissiveMap: maps.candy, emissive: "#fff", emissiveIntensity: 0.4 }),
+      gold: surface({ color: "#ffc438", emissive: "#ffab17", emissiveIntensity: 1.2 }),
     };
-  }, [natal]);
+  }, [natal, surface]);
   useEffect(() => () => {
     if (holiday) Object.values(holiday).forEach(resource => resource.dispose());
   }, [holiday]);
@@ -76,29 +95,29 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
   const parts = useMemo(() => {
     const paint = natal ? ["#ff1435", "#00884b", "#d50e2a"] : [map.train_color, map.accent_color, "#d4a017"];
     const faces = paint.map((color) => {
-      const side = new MeshStandardMaterial({ color, map: tex.side, emissiveMap: tex.sideE,
+      const side = surface({ color, map: tex.side, emissiveMap: tex.sideE,
         emissive: "#fff", emissiveIntensity: 1.2, metalness: 0.5, roughness: 0.35 });
-      const end = new MeshStandardMaterial({ color, map: tex.front, emissiveMap: tex.frontE,
+      const end = surface({ color, map: tex.front, emissiveMap: tex.frontE,
         emissive: "#fff", emissiveIntensity: 1.6, metalness: 0.4, roughness: 0.35 });
-      const roof = new MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.4 });
-      const top = natal ? new MeshStandardMaterial({ color: "#f6fbff", roughness: 1, emissive: "#788ea6" }) : roof;
+      const roof = surface({ color, metalness: 0.6, roughness: 0.4 });
+      const top = natal ? surface({ color: "#f6fbff", roughness: 1, emissive: "#788ea6" }) : roof;
       return [side, side, top, roof, end, end];
     });
     return {
-      ice: new MeshStandardMaterial({ color: "#f4fcff", emissive: "#96b6dc", roughness: 0.45 }),
+      ice: surface({ color: "#f4fcff", emissive: "#96b6dc", roughness: 0.45 }),
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff7d6" }),
-      under: new MeshStandardMaterial({ color: "#0d0b1c", roughness: 0.9 }),
-      post: new MeshStandardMaterial({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
-      hazard: new MeshStandardMaterial({ map: tex.hazard, emissiveMap: tex.hazard,
+      under: surface({ color: "#0d0b1c", roughness: 0.9 }),
+      post: surface({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
+      hazard: surface({ map: tex.hazard, emissiveMap: tex.hazard,
         emissive: "#fff", emissiveIntensity: 0.5, roughness: 0.5 }),
-      stripe: new MeshStandardMaterial({ map: tex.hazard, roughness: 0.5 }),
-      bar: new MeshStandardMaterial({ color: "#1d2a6b", metalness: 0.4, roughness: 0.5 }),
-      neon: new MeshStandardMaterial({ color: "#60a5fa", emissive: "#60a5fa", emissiveIntensity: 3 }),
+      stripe: surface({ map: tex.hazard, roughness: 0.5 }),
+      bar: surface({ color: "#1d2a6b", metalness: 0.4, roughness: 0.5 }),
+      neon: surface({ color: "#60a5fa", emissive: "#60a5fa", emissiveIntensity: 3 }),
       arrow: new MeshBasicMaterial({ color: "#93c5fd" }),
     };
-  }, [tex, natal, map.train_color, map.accent_color]);
+  }, [tex, natal, map.train_color, map.accent_color, surface]);
   useEffect(() => () => {
     const { faces, ...shared } = parts;
     Object.values(shared).forEach((resource) => resource.dispose());
@@ -123,6 +142,8 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
     let bi = 0;
     let oi = 0;
     let ci = 0;
+    let si = 0;
+    let hi = 0;
     const spin = state.clock.elapsedTime * 4;
     const coinMesh = coins.current;
     for (const e of s.entities) {
@@ -171,6 +192,19 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
           token.position.set(x, (e.y ?? COIN_Y) + Math.sin(spin) * 0.08, e.z);
           token.rotation.y = spin * 0.7;
         }
+      } else if (e.star) {
+        if (!stars.current || si >= COINS) continue;
+        dummy.position.set(x, e.y ?? COIN_Y, e.z);
+        dummy.rotation.set(0, 0.5 * Math.sin(spin + e.id) * factor, 0.12 * Math.sin(spin) * factor);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        stars.current.setMatrixAt(si++, dummy.matrix);
+        if (halos.current && (factor === 1 || si % 2)) {
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.setScalar(1.65 + 0.18 * Math.sin(spin + e.id));
+          dummy.updateMatrix();
+          halos.current.setMatrixAt(hi++, dummy.matrix);
+        }
       } else if (coinMesh && ci < COINS) {
         dummy.position.set(x, e.y ?? COIN_Y + Math.sin(spin * 0.5 + e.id) * 0.06, e.z);
         dummy.rotation.set(Math.PI / 2, 0, spin + e.id);
@@ -198,6 +232,14 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
     if (ramps.current) {
       ramps.current.count = ri;
       if (ri) ramps.current.instanceMatrix.needsUpdate = true;
+    }
+    if (stars.current) {
+      stars.current.count = si;
+      if (si) stars.current.instanceMatrix.needsUpdate = true;
+    }
+    if (halos.current) {
+      halos.current.count = hi;
+      if (hi) halos.current.instanceMatrix.needsUpdate = true;
     }
     if (coinMesh) {
       coinMesh.count = ci;
@@ -302,15 +344,24 @@ export function Entities({ sim, map }: { sim: { current: SimState }; map: MapRow
         ))}
       </group>
 
+      <instancedMesh name="fever-stars" ref={stars} args={[undefined, undefined, COINS]} frustumCulled={false}>
+        <extrudeGeometry args={[starShape, bevel]} />
+        <meshBasicMaterial attach="material-0" color="#ffe334" toneMapped={false} />
+        <meshBasicMaterial attach="material-1" color="#ffac09" toneMapped={false} />
+      </instancedMesh>
+      {factor > 0 && <instancedMesh ref={halos} args={[undefined, undefined, COINS]} frustumCulled={false}>
+        <planeGeometry />
+        <meshBasicMaterial map={tex.glow} blending={AdditiveBlending} transparent depthWrite={false} toneMapped={false} />
+      </instancedMesh>}
       <instancedMesh ref={coins} args={[undefined, undefined, COINS]} frustumCulled={false}>
         <cylinderGeometry args={[COIN_R, COIN_R, 0.09, 20]} />
-        <meshStandardMaterial
+        {low ? <meshBasicMaterial color="#ffb21c" /> : <meshStandardMaterial
           color="#fbbf24"
           emissive="#f59e0b"
           emissiveIntensity={0.9}
           metalness={1}
           roughness={0.25}
-        />
+        />}
       </instancedMesh>
     </>
   );

@@ -219,6 +219,13 @@ service cloud.firestore {
     }
 
     // ---------- run history ----------
+    // Server-side bounds on the reported star count, not a replay of the run.
+    function validStars(run, elapsed) {
+      let stars = run.get('stars', 0);
+      return stars is int && stars >= 0 && (stars == 0
+        || (run.duration_ms >= 2500 && stars * 1000 <= run.duration_ms * 6
+          && stars * 1000 <= elapsed * 6));
+    }
     match /runs/{runId} {
       allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow create: if signedIn()
@@ -241,7 +248,8 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.user_id == request.auth.uid
         && resource.data.finished_at == null
-        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens'])
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars'])
+        && validStars(request.resource.data, request.time.toMillis() - resource.data.started_at.toMillis())
         && request.resource.data.get('tokens', 0) is int && request.resource.data.get('tokens', 0) >= resource.data.get('tokens', 0)
         && (request.resource.data.get('tokens', 0) == 0
           || (request.resource.data.duration_ms >= 5000 + (request.resource.data.tokens - 1) * 12000
@@ -253,7 +261,7 @@ service cloud.firestore {
         && request.resource.data.duration_ms is int
         && request.resource.data.duration_ms >= 0
         && request.resource.data.duration_ms <= request.time.toMillis() - resource.data.started_at.toMillis() + 10000
-        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms)
+        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms) + 10 * request.resource.data.get('stars', 0)
         && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_run == runId;
       allow delete: if false;
     }

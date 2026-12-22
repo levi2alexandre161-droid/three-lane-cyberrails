@@ -32,7 +32,7 @@ import { FullscreenButton, setFullscreen } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { GameSettings, readPreferences } from "./Settings";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
-import { formatTime, multiplierFor, rewardFor } from "./sim/reward";
+import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
 import { useDuel } from "./online/useDuel";
 import { duelResult } from "./online/rules";
@@ -60,6 +60,7 @@ interface Result {
   coins?: number;
   offlineAccount?: boolean;
   tokens: number;
+  stars: number;
   points: number;
 }
 
@@ -189,7 +190,7 @@ export function Game() {
     (s: SimState) => {
       soundFrame(s, !duel.code);
       duel.publish(s);
-      const ms = s.time * 1000;
+      const ms = Math.floor(s.time * 1000 + 1e-6);
       const run = solo.current;
       if (s.solo && run && !run.local && user && s.solo.tokens > run.submitted) {
         const count = s.solo.tokens;
@@ -201,40 +202,51 @@ export function Game() {
         });
       }
       if (s.solo && eventHud.current && tokenHud.current) {
-        const { events, tokens, points } = s.solo;
+        const { events, tokens, points, stars } = s.solo;
         const shield = Math.ceil(shieldTime(s));
         const label = events?.kind
           ? SOLO_EVENTS[events.kind] + " · " + Math.ceil(events.end - s.time) + " s"
           : "";
         const score = Math.floor(points);
-        const stats = `❄ ${tokens}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
+        const stats = `❄ ${tokens}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
         if (eventHud.current.textContent !== label) eventHud.current.textContent = label;
         if (tokenHud.current.textContent !== stats) tokenHud.current.textContent = stats;
       }
       if (duelTimeEl.current) duelTimeEl.current.textContent = formatTime(ms);
       if (timeEl.current) {
-        timeEl.current.textContent = formatTime(ms);
-        if (!duel.code) {
-          const tier = ms >= 180000 ? "gold" : ms >= 60000 ? "violet" : "cyan";
-          if (timeEl.current.dataset["tier"] !== tier) timeEl.current.dataset["tier"] = tier;
+        const clock = timeEl.current;
+        const text = formatTime(ms);
+        if (clock.textContent !== text) clock.textContent = text;
+        const minute = Math.floor(ms / 60000);
+        if (!duel.code && clock.dataset["minute"] !== String(minute)) {
+          clock.dataset["minute"] = String(minute);
+          clock.dataset["tier"] = ["white", "cyan", "gold", "violet", "fire"][minute] ?? "rainbow";
+          if (minute >= 5) {
+            clock.style.setProperty("--cycle", (3 + (minute % 4) * 0.6) + "s");
+            clock.style.setProperty("--direction", minute % 2 ? "normal" : "reverse");
+          }
+          if (minute && settings.visuals !== "Baixo" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            clock.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.1)" }, { transform: "scale(1)" }], 380);
+          }
         }
       }
       if (multEl.current) multEl.current.textContent = `x${multiplierFor(ms).toFixed(1)}`;
-      if (rewardEl.current) rewardEl.current.textContent = String(rewardFor(ms));
+      if (rewardEl.current) rewardEl.current.textContent = String(runReward(ms, s.solo?.stars));
     },
-    [duel.publish, duel.code, soundFrame, user, queryClient],
+    [duel.publish, duel.code, soundFrame, user, queryClient, settings.visuals],
   );
 
   const onDeath = useCallback(
     (s: SimState) => {
       duel.publish(s, true);
-      const ms = Math.floor(s.time * 1000);
+      const ms = Math.floor(s.time * 1000 + 1e-6);
       const base: Result = {
         ms,
         tokens: s.solo?.tokens ?? 0,
+        stars: s.solo?.stars ?? 0,
         points: Math.floor(s.solo?.points ?? 0),
         cause: s.cause ?? "obstacle",
-        reward: rewardFor(ms),
+        reward: runReward(ms, s.solo?.stars),
         saved: user ? "saving" : "guest",
         newRecord: false,
       };
@@ -244,7 +256,7 @@ export function Game() {
       if (!duel.code && base.cause === "coin") shadow();
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
-        const local = saveLocalRun(run.key, ms);
+        const local = saveLocalRun(run.key, ms, base.stars);
         setResult(local ? { ...base, saved: "offline", offlineAccount: run.key.startsWith("uid:"), coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
@@ -253,7 +265,7 @@ export function Game() {
       void runId.current.then(async (id) => {
         if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens));
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
@@ -405,6 +417,7 @@ export function Game() {
             </div>
             <span
               ref={timeEl}
+              data-visuals={settings.visuals}
               data-testid="hud-time"
               className={duel.code
                 ? "font-display text-3xl font-bold tabular-nums sm:text-4xl"
@@ -694,7 +707,8 @@ export function Game() {
             </dl>
             {!duel.code && (
               <p className="mt-2 text-center text-sm text-cyan-200">
-                {result.points} pts · ❄ {result.tokens} tokens
+                {result.points} pts
+                {result.stars > 0 && ` · ★ ${result.stars} (+${result.stars * STAR_VALUE} moedas)`} · ❄ {result.tokens} tokens
                 {result.tokens > 0 &&
                   result.saved !== "saved" &&
                   result.saved !== "saving" &&

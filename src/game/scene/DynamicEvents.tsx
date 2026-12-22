@@ -8,9 +8,9 @@ import type { Phase } from "./GameCanvas";
 import { EFFECT_CAPACITY } from "./effectPool";
 
 // Four permanent draw batches, fixed particle slots, no lights or collision entities.
-export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
+export function DynamicEvents({ sim, phase, map, clock, banner, factor }: {
   sim: { current: SimState }; phase: { current: Phase }; map: MapRow;
-  clock: EventClock; banner: { current: HTMLDivElement | null }; low: boolean;
+  clock: EventClock; banner: { current: HTMLDivElement | null }; factor: number;
 }) {
   const bodies = useRef<InstancedMesh>(null);
   const trims = useRef<InstancedMesh>(null);
@@ -32,6 +32,11 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
   }, []);
   useFrame(() => {
     const s = sim.current;
+    if (!factor) {
+      if (banner.current) banner.current.hidden = true;
+      clock.intensity = 0;
+      return;
+    }
     if (previous.current !== s) {
       Object.assign(clock, createEventClock(s.seed));
       previous.current = s;
@@ -41,10 +46,11 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
     const active = running || phase.current === "paused";
     if (!active) clock.intensity = 0;
     const age = s.time - clock.start;
-    const kind = active ? clock.kind : null;
+    const storm = active && s.solo?.events?.kind === "storm";
+    const kind = !active ? null : storm ? "weather" : clock.kind;
     const b = banner.current;
     if (b) {
-      b.hidden = !running || !kind || age >= 2.8;
+      b.hidden = storm || !running || !kind || age >= 2.8;
       if (!b.hidden && kind) {
         const label = eventLabel(kind, climate);
         if (b.textContent !== label) b.textContent = label;
@@ -55,7 +61,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
     if (!kind && warm.current >= 2 && !body.count && !particle.count) return;
     body.count = trim.count = beam.count = particle.count = 0;
     if (kind === "drones") {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < Math.round(3 * factor); i++) {
         const x = Math.sin(age * 0.6 + i * 2.1) * 13;
         const y = 9 + Math.sin(age * 1.2 + i) * 0.6;
         const z = -18 - i * 22 + Math.sin(age * 0.4) * 6;
@@ -66,7 +72,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
       }
     }
     if (kind === "express") {
-      for (let side = -1; side <= 1; side += 2) {
+      for (let side = -1; side <= 1; side += 2 / factor) {
         for (let offset = -0.65; offset <= 0.65; offset += 1.3) place(trim, side * 7.4 + offset, 0.55, -60, 0.07, 0.08, 160);
         const z = ((age * 58 + (side + 1) * 60) % 210) - 165;
         for (let car = 0; car < 3; car++) {
@@ -78,9 +84,19 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
       }
     }
     if (kind === "weather" || kind === "express") {
-      const count = low ? 24 : EFFECT_CAPACITY;
+      const count = EFFECT_CAPACITY * factor;
+      const color = (particle.material as MeshBasicMaterial).color;
+      if (storm) color.setHex(0xe8faff);
+      else color.copy(tint);
       for (let i = 0; i < count; i++) {
         const f = i / count;
+        if (storm) {
+          const x = ((i * 7.13) % 16) - 8 + Math.sin(s.time + i) * 0.55;
+          const y = 14 - ((i * 3.21 + s.time * 3.4) % 14);
+          const z = 5 - ((i * 5.48 + s.time * 4) % 28);
+          place(particle, x, y, z, 0.047, 0.047, 0.047);
+          continue;
+        }
         const side = i % 2 ? -1 : 1;
         const x = kind === "express" ? ((i % 3) - 1) * 2.3 + (i % 2 ? -0.55 : 0.55)
           : side * (4.8 + ((i * 7) % 17) * 0.65) + Math.sin(age + i) * 0.35;
@@ -96,11 +112,11 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
       if (!mesh.count) continue;
       mesh.instanceMatrix.needsUpdate = true;
       const material = mesh.material as MeshBasicMaterial;
-      material.opacity = warm.current < 2 ? 0.001 : clock.intensity * (mesh === beam ? 0.065 : mesh === particle ? 0.55 : 1);
+      material.opacity = warm.current < 2 ? 0.001 : storm ? 0.91 : clock.intensity * (mesh === beam ? 0.065 : mesh === particle ? 0.55 : 1);
     }
     warm.current++;
   });
-  return <group name="dynamic-events">
+  return <group name="dynamic-events" visible={factor > 0}>
     <instancedMesh ref={bodies} name="event-vehicles" args={[undefined, undefined, 12]} frustumCulled={false}>
       <boxGeometry /><meshBasicMaterial color={map.train_color} transparent depthWrite={false} />
     </instancedMesh>
@@ -110,7 +126,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, low }: {
     <instancedMesh ref={beams} name="event-beams" args={[undefined, undefined, 4]} frustumCulled={false} renderOrder={1}>
       <coneGeometry args={[1, 1, 8, 1, true]} /><meshBasicMaterial color={tint} transparent depthWrite={false} toneMapped={false} />
     </instancedMesh>
-    <instancedMesh ref={particles} name="event-particles" args={[undefined, undefined, EFFECT_CAPACITY]} frustumCulled={false}>
+    <instancedMesh ref={particles} name="event-particles" args={[undefined, undefined, EFFECT_CAPACITY + 1]} frustumCulled={false}>
       <sphereGeometry args={[1, 6, 4]} /><meshBasicMaterial color={tint} transparent depthWrite={false} toneMapped={false} />
     </instancedMesh>
   </group>;

@@ -562,6 +562,17 @@ function starPath(g: CanvasRenderingContext2D, cx: number, cy: number, r: number
   g.closePath();
 }
 
+export function starGlowTexture(): CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  const halo = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  halo.addColorStop(0, "#fff8a5");
+  halo.addColorStop(0.45, "#ffba1780");
+  halo.addColorStop(1, "#ff9d0000");
+  g.fillStyle = halo;
+  g.fillRect(0, 0, 64, 64);
+  return plain(c);
+}
+
 // White star with a black outline, for the black-and-white trail.
 export function starTexture(): CanvasTexture {
   const [c, g] = canvas(64, 64);

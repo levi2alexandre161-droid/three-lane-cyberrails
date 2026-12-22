@@ -106,3 +106,11 @@ it("charges exact exchange rates, prevents duplicate purchases, and preserves pa
   expect(profile().coins).toBe(21500);
   expect(profile().owned_trails).toEqual(["blizzard", "dragon"]);
 });
+
+it("adds ten coins per star once to the run total, outside the multiplier", async () => {
+  const result = await finishRun("u", "r", 25000, 0, 3);
+  expect(result.reward).toBe(80);
+  expect(records.get("runs/r")).toMatchObject({ stars: 3, reward: 80 });
+  expect(profile().coins).toBe(60080);
+  expect(records.get("ranking/u")?.["best_time_ms"]).toBe(25000);
+});

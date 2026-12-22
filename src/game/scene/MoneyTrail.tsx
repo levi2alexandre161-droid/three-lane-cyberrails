@@ -62,11 +62,13 @@ export function MoneyTrail({
   player,
   motion,
   kind = "money",
+  factor = 1,
 }: {
   player: { current: Group | null };
   motion: { current: Motion };
   /** "money": dollar bills; "natal": snowflakes and gold sparkles; "alvinegra": footballs and stars. */
   kind?: string;
+  factor?: number;
 }) {
   const xmas = kind === "natal";
   const bw = kind === "alvinegra";
@@ -114,7 +116,7 @@ export function MoneyTrail({
     },
     [billTex, starTex, stripTex],
   );
-  const pool = useMemo(() => ({ bills: make(BILLS), sparks: make(SPARKS) }), []);
+  const pool = useMemo(() => ({ bills: make(BILLS * factor), sparks: make(SPARKS * factor) }), [factor]);
   const dummy = useMemo(() => new Object3D(), []);
   const state = useRef({ timer: 0, bill: 0, spark: 0 });
 
@@ -127,12 +129,12 @@ export function MoneyTrail({
     const st = state.current;
 
     if (active) {
-      st.timer += dt;
+      st.timer += dt * factor;
       while (st.timer >= EMIT_EVERY) {
         st.timer -= EMIT_EVERY;
         const base = mode === "slide" ? 0.35 : 0.75;
         const b = pool.bills[st.bill];
-        st.bill = (st.bill + 1) % BILLS;
+        st.bill = (st.bill + 1) % pool.bills.length;
         if (b) {
           b.x = px + rand(-0.22, 0.22);
           b.y = py + base + rand(0, 0.5);
@@ -147,7 +149,7 @@ export function MoneyTrail({
           b.age = 0;
         }
         const s = pool.sparks[st.spark];
-        st.spark = (st.spark + 1) % SPARKS;
+        st.spark = (st.spark + 1) % pool.sparks.length;
         if (s) {
           s.x = px + rand(-0.3, 0.3);
           s.y = py + base + rand(-0.3, 0.6);
@@ -193,7 +195,7 @@ export function MoneyTrail({
 
     if (strip.current) {
       const mat = strip.current.material as MeshBasicMaterial;
-      const target = active && (premium || mode !== "air") ? 0.8 : 0;
+      const target = active && (premium || mode !== "air") ? 0.8 * factor : 0;
       if (kind === "cyber") strip.current.scale.x = 1.2 + 0.35 * Math.sin(_.clock.elapsedTime * 15);
       else strip.current.scale.x = 1;
       strip.current.position.y = py + 0.04;
@@ -216,7 +218,7 @@ export function MoneyTrail({
           toneMapped={false}
         />
       </mesh>
-      <instancedMesh ref={bills} args={[undefined, undefined, BILLS]} frustumCulled={false}>
+      <instancedMesh ref={bills} args={[undefined, undefined, BILLS * factor]} frustumCulled={false}>
         <planeGeometry args={[flat ? 0.24 : 0.36, flat ? 0.24 : 0.17]} />
         <meshStandardMaterial
           map={billTex}
@@ -231,7 +233,7 @@ export function MoneyTrail({
           alphaTest={kind === "dragon" ? 0.02 : flat ? 0.35 : 0}
         />
       </instancedMesh>
-      <instancedMesh ref={sparks} args={[undefined, undefined, SPARKS]} frustumCulled={false}>
+      <instancedMesh ref={sparks} args={[undefined, undefined, SPARKS * factor]} frustumCulled={false}>
         {bw ? <planeGeometry args={[0.17, 0.17]} /> : <octahedronGeometry args={[0.04]} />}
         <meshBasicMaterial
           color={premium?.fg ?? (bw ? "#ffffff" : xmas ? "#fde68a" : "#4ade80")}
