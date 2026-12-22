@@ -24,7 +24,8 @@ export const MAX_ABREAST = 2; // trains allowed side by side at any point of the
 export const TRAIN_H = 2.728; // 3.1 m minus 12%
 const TRAIN_LENGTHS = [20, 26, 32];
 const SOLO_TRAIN_LENGTH = 36;
-const SOLO_JUMP_V = 17.9;
+// Height scales with the square of launch speed when gravity stays fixed.
+const SOLO_JUMP_V = 17.9 * Math.sqrt(0.97);
 const SOLO_GRAVITY = 47;
 const SOLO_COIN_COUNT = 4;
 export const BARRIER_H = 0.95;
@@ -187,11 +188,6 @@ export function shieldTime(s: SimState) {
   if (!solo) return 0;
   const end = solo.events?.kind === "shield" ? solo.events.end : 0;
   return Math.max(0, Math.max(solo.shieldUntil, end) - s.time);
-}
-
-export function pace(s: SimState) {
-  const event = s.solo?.events?.kind;
-  return event === "turbo" ? 2 : 1;
 }
 
 export function applyAction(s: SimState, a: Action): void {
@@ -752,9 +748,7 @@ function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
 export function step(s: SimState, dtRaw: number): void {
   // At 1.6x a long frame can skip an entire barrier.
   const elapsed = Math.min(dtRaw, 0.05);
-  const clock = s.solo?.events;
-  const fast = clock && (clock.kind === "turbo" || clock.next <= s.time + elapsed);
-  const ticks = Math.ceil(elapsed * (fast ? 120 : 60));
+  const ticks = Math.ceil(elapsed * 60);
   for (let i = 0; i < ticks && !s.dead; i++) advance(s, elapsed / ticks);
 }
 
@@ -770,10 +764,8 @@ function advance(s: SimState, dt: number): void {
   s.speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * s.time) * s.speedMul;
   const solo = s.solo;
   if (solo?.events) updateSoloEvents(solo.events, s.time);
-  const rate = pace(s);
-  const travelDt = dt * rate;
-  if (solo) solo.points += dt * (solo.events?.kind === "storm" ? 2 : rate);
-  s.distance += s.speed * travelDt;
+  if (solo) solo.points += dt * (solo.events?.kind === "storm" ? 2 : 1);
+  s.distance += s.speed * dt;
 
   // player
   const tx = LANES[s.lane] ?? 0;
@@ -798,7 +790,7 @@ function advance(s: SimState, dt: number): void {
     movingLanes |= 1 << train.lane;
     const barrier = nearestBarrier(s, train.lane, front);
     const gap = barrierGap(barrier, front);
-    const travel = train.vz * travelDt;
+    const travel = train.vz * dt;
     const displacement = Math.min(travel, gap);
     train.z += displacement;
     for (const coin of s.entities) {
@@ -809,9 +801,9 @@ function advance(s: SimState, dt: number): void {
     }
     if (travel >= gap) train.vz = 0;
   }
-  compact(s, s.speed * travelDt);
+  compact(s, s.speed * dt);
   if (!solo) sweepLegacyRows(s);
-  resolveFloor(s, oldX, oldY, s.speed * travelDt);
+  resolveFloor(s, oldX, oldY, s.speed * dt);
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
 
   if (s.solo?.infill && s.distance >= s.solo.infill.at) {
@@ -852,7 +844,17 @@ function advance(s: SimState, dt: number): void {
   }
   for (const e of s.entities) {
     if (e.broken || e.star || e.kind === "token" || distant(e) || !hits(s, e)) continue;
-    if (shieldTime(s) > 0) continue;
+    if (shieldTime(s) > 0) {
+      const center = LANES[e.lane]!;
+      const side = oldX - center;
+      const halfWidth = (e.kind === "coin" ? COIN_R : OBSTACLE_HALF_W) + PLAYER_HALF_W;
+      if (side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side)) {
+        // Reject lateral penetration and let normal lane movement carry the runner back.
+        s.x = center + Math.sign(side) * Math.max(Math.abs(side), halfWidth + 0.001);
+        s.lane = Math.max(0, Math.min(LANES.length - 1, e.lane + Math.sign(side)));
+      }
+      continue;
+    }
     if (solo?.immortal) {
       e.broken = true;
       solo.bursts++;
@@ -860,7 +862,7 @@ function advance(s: SimState, dt: number): void {
     }
     if (e.kind === "train") {
       const center = LANES[e.lane] ?? 0;
-      const alreadyAlongside = e.z - (s.speed + e.vz) * travelDt >= -e.len / 2 - PLAYER_HALF_D;
+      const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;
       if (alreadyAlongside && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) {
         s.x = oldX;
         // Keep a rising side jump against the wall until the feet clear the roof.

@@ -7,7 +7,6 @@ import { getSkin } from "../skins";
 import {
   applyAction,
   grounded,
-  pace,
   shieldTime,
   step,
   LANES,
@@ -94,13 +93,9 @@ function Stepper({
       const airborne = !grounded(s);
       const collected = s.solo?.stars;
       const bursts = s.solo?.bursts;
-      const before = s.time;
       step(s, dt);
       if (s.solo?.stars !== collected) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
       if (s.solo?.bursts !== bursts) emitSparks(effects, s.x, s.y + 0.8, 0, false, "land");
-      if (s.solo?.events?.kind === "turbo" && Math.floor(before * 30) !== Math.floor(s.time * 30)) {
-        emitSparks(effects, s.x, s.y + 0.28, 0.2, true, "slide");
-      }
       if (s.solo && !s.dead && grounded(s)) {
         const y = s.y + 0.06;
         if (airborne) emitSparks(effects, s.x, y, 0, false, "land");
@@ -126,7 +121,7 @@ function Stepper({
       if (phase.current === "menu") s.distance += 9 * dt; // idle scenery scroll behind the menu
     }
     const m = motion.current;
-    m.speed = s.speed * pace(s);
+    m.speed = s.speed;
     m.mode =
       phase.current === "menu"
         ? "run"

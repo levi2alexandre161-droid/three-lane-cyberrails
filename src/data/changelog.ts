@@ -14,7 +14,7 @@ export const changelog = [
     ],
     changed: [
       "Os conjuntos de moedas da corrida solo passam a ter quatro moedas, e os trens ficaram mais longos.",
-      "Modo Turbo, Escudo Dourado, Tempestade de Neve e Febre de Estrelas compõem o sorteio da corrida solo.",
+      "Escudo Dourado, Tempestade de Neve e Febre de Estrelas compõem o sorteio da corrida solo.",
     ],
   },
   {
