@@ -12,10 +12,10 @@ import { offlineLeaderboardQuery, leaderboardQuery, useMe } from "@/lib/data";
 export const Route = createFileRoute("/ranking")({
   head: () => ({
     meta: [
-      { title: "Ranking TOP 10 — Neon Rails" },
-      { name: "description", content: "Os dez melhores tempos de sobrevivência do Neon Rails." },
-      { property: "og:title", content: "Ranking TOP 10 — Neon Rails" },
-      { property: "og:description", content: "Veja quem sobreviveu mais tempo sem pegar moedas." },
+      { title: "Ranking TOP 10 — CYBER RAILS" },
+      { name: "description", content: "Os dez melhores tempos de sobrevivência do CYBER RAILS." },
+      { property: "og:title", content: "Ranking TOP 10 — CYBER RAILS" },
+      { property: "og:description", content: "Veja quem sobreviveu mais tempo sem pegar moedas no CYBER RAILS." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
