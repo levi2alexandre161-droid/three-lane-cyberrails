@@ -8,6 +8,7 @@ export const LANES = [-LANE_W, 0, LANE_W] as const;
 export const BASE_SPEED = 14;
 export const MAX_SPEED = 30;
 export const ACCEL = 0.16; // m/s gained per second survived
+const SOLO_ACCEL = 0.145;
 export const LANE_SWITCH_SPEED = 15;
 export const JUMP_V = 17.6;
 export const GRAVITY = 47;
@@ -25,7 +26,7 @@ export const TRAIN_H = 2.728; // 3.1 m minus 12%
 const TRAIN_LENGTHS = [20, 26, 32];
 const SOLO_TRAIN_LENGTH = 36;
 // Height scales with the square of launch speed when gravity stays fixed.
-const SOLO_JUMP_V = 17.9 * Math.sqrt(0.97);
+const SOLO_JUMP_V = 17.9 * Math.sqrt(0.97 * 0.985);
 const SOLO_GRAVITY = 47;
 const SOLO_COIN_COUNT = 4;
 export const BARRIER_H = 0.95;
@@ -240,9 +241,17 @@ function add(
   return entity;
 }
 
+function accelerationFor(s: SimState) {
+  return s.solo ? SOLO_ACCEL : ACCEL;
+}
+
+function speedAt(s: SimState, time: number) {
+  return Math.min(MAX_SPEED, BASE_SPEED + accelerationFor(s) * time) * s.speedMul;
+}
+
 // Solve distance = v*t + a*t²/2, then coast at the map's speed cap.
 function arrival(s: SimState, distance: number, vz: number): number {
-  const acceleration = ACCEL * s.speedMul;
+  const acceleration = accelerationFor(s) * s.speedMul;
   const speed = s.speed + vz;
   const cap = MAX_SPEED * s.speedMul + vz;
   const rampTime = (cap - speed) / acceleration;
@@ -285,13 +294,13 @@ function spawnSolo(s: SimState, solo: SoloState) {
   }
   const first = s.entities.length;
   const eta = arrival(s, -SPAWN_Z, 0);
-  const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 1)) * s.speedMul;
+  const speed = speedAt(s, eta + 1);
   pruneWindows(s);
   const special =
     solo.follow.length > 0 ||
     (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
   if (special) {
-    spawnFormation(s, solo, eta, Math.min(MAX_SPEED, BASE_SPEED + ACCEL * eta) * s.speedMul);
+    spawnFormation(s, solo, eta, speedAt(s, eta));
     solo.classicLeft = 2;
     s.lastFullCoinsAt = -Infinity;
   } else {
@@ -493,7 +502,7 @@ function spawnSoftRow(s: SimState): void {
   if (coinLanes && Number.isFinite(s.lastFullCoinsAt)) {
     // Give the player a full jump cycle plus time to land and jump again.
     const eta = arrival(s, -SPAWN_Z, 0);
-    const speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * (eta + 1)) * s.speedMul;
+    const speed = speedAt(s, eta + 1);
     const gap = s.distance - s.lastFullCoinsAt;
     offset = Math.max(speed * 0.15, speed - gap);
     s.nextSpawnAt += offset;
@@ -761,7 +770,7 @@ function advance(s: SimState, dt: number): void {
     s.dizzyUntil = s.boostUntil + DIZZY_DURATION;
     s.boostUntil = 0;
   }
-  s.speed = Math.min(MAX_SPEED, BASE_SPEED + ACCEL * s.time) * s.speedMul;
+  s.speed = speedAt(s, s.time);
   const solo = s.solo;
   if (solo?.events) updateSoloEvents(solo.events, s.time);
   if (solo) solo.points += dt * (solo.events?.kind === "storm" ? 2 : 1);
