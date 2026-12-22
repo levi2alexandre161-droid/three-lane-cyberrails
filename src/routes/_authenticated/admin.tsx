@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { collection, getCountFromServer } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -31,13 +32,15 @@ import {
   adminListCodes,
   adminListMaps,
   adminSearchPlayers,
+  adminResetRecord,
   adminSetAnnouncementActive,
   adminSetCodeActive,
   adminSetMapPublished,
   adminSetBadge,
   attempt,
 } from "@/lib/api";
-import { skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
+import { leaderboardQuery, skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
+import { db } from "@/lib/firebase";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
@@ -83,14 +86,16 @@ function AdminPage() {
     );
   }
   return (
-    <SiteShell title="Painel Admin" subtitle="Jogadores, símbolos, códigos, mapas e anúncios." wide>
-      <Tabs defaultValue="players">
-        <TabsList className="h-auto flex-wrap">
-          <TabsTrigger value="players">Jogadores</TabsTrigger>
-          <TabsTrigger value="codes">Códigos</TabsTrigger>
-          <TabsTrigger value="maps">Mapas</TabsTrigger>
-          <TabsTrigger value="news">Anúncios</TabsTrigger>
+    <SiteShell title="CYBER COMMAND" subtitle="Central de administração do CYBER RAILS" wide>
+      <Tabs defaultValue="overview">
+        <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-2 rounded-xl border border-cyan-400/20 bg-slate-950/90 p-2">
+          <TabsTrigger className="min-h-11 flex-1" value="overview">📊 Visão Geral</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="codes">🎟️ Códigos & Recompensas</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="news">⚡ Avisos</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
         </TabsList>
+        <TabsContent value="overview"><Overview /></TabsContent>
         <TabsContent value="players">
           <Players />
         </TabsContent>
@@ -106,6 +111,22 @@ function AdminPage() {
       </Tabs>
     </SiteShell>
   );
+}
+
+function Overview() {
+  const count = useQuery({ queryKey: ["admin", "player-count"], queryFn: async () => (await getCountFromServer(collection(db(), "profiles"))).data().count });
+  const codes = useQuery({ queryKey: ["admin", "codes"], queryFn: adminListCodes });
+  const ranking = useQuery(leaderboardQuery);
+  const now = Date.now();
+  const active = codes.data?.filter((code) => code.active && (code.max_uses === null || code.uses < code.max_uses) && (!code.expires_at || new Date(code.expires_at).getTime() > now)).length;
+  return <div className="grid gap-3 sm:grid-cols-3">
+    {[["Jogadores", count.data?.toLocaleString("pt-BR")], ["Recorde global", ranking.data?.[0] ? formatTime(ranking.data[0].best_time_ms) : ranking.isSuccess ? "Sem recorde" : undefined], ["Códigos ativos", active?.toLocaleString("pt-BR")]].map(([label, value]) => (
+      <div key={label} className="rounded-2xl border border-cyan-400/25 bg-slate-950/85 p-5 shadow-[0_0_20px_rgba(34,211,238,0.08)]">
+        <p className="text-sm text-slate-300">{label}</p><p className="mt-2 text-2xl font-bold text-cyan-200">{value ?? "—"}</p>
+      </div>
+    ))}
+    {(count.error || codes.error || ranking.error) && <p className="text-sm text-destructive sm:col-span-3">Não foi possível carregar todos os dados.</p>}
+  </div>;
 }
 
 const adminMapsQuery = {
@@ -143,7 +164,7 @@ function Players() {
       >
         <Input
           aria-label="Pesquisar jogadores"
-          placeholder="Nome ou e-mail do jogador"
+          placeholder="Nome, UID ou e-mail do jogador"
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
@@ -168,6 +189,7 @@ function Players() {
               <span className="min-w-0">
                 <PlayerName name={p.display_name} badges={p.badges as BadgeKind[]} />
                 <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
+                <span className="block truncate text-xs text-muted-foreground">UID {p.id}</span>
               </span>
               <span className="shrink-0 text-right text-sm">
                 <span className="flex items-center justify-end gap-1 font-semibold text-gold">
@@ -243,6 +265,11 @@ function PlayerTools({
 
   return (
     <div className="mt-3 grid gap-4 border-t border-border pt-3">
+      <Button variant="destructive" onClick={async () => {
+        if (!window.confirm("Zerar o recorde deste jogador e removê-lo do Top Global?")) return;
+        const { error } = await attempt(() => adminResetRecord(player.id));
+        if (!fail(error)) { toast.success("Recorde zerado"); await onChange(); }
+      }}>Zerar recorde do Top Global</Button>
       <div>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           Símbolos e títulos

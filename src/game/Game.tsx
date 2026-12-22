@@ -17,10 +17,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { attempt, claimGift, equipMap, finishRun, startRun } from "@/lib/api";
+import { attempt, claimGift, equipMap, finishRun, startRun, toAnnouncement } from "@/lib/api";
+import { db } from "@/lib/firebase";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
@@ -99,6 +101,14 @@ export function Game() {
   const signOut = useSignOut();
   const maps = useQuery({ ...mapsQuery, enabled: online }).data ?? [];
   const announcements = useQuery({ ...announcementsQuery, enabled: online }).data ?? [];
+  useEffect(() => {
+    if (!online) return;
+    return onSnapshot(query(collection(db(), "announcements"), where("active", "==", true)), (snapshot) => {
+      const messages = snapshot.docs.map((item) => toAnnouncement(item.id, item.data()))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 3);
+      queryClient.setQueryData(announcementsQuery.queryKey, messages);
+    }, () => {});
+  }, [online, queryClient]);
   const [duelMap, setDuelMap] = useState<MapRow | null>(null);
 
   const unlockedMaps = maps.filter((m) => m.is_free || me?.ownedMaps.includes(m.id));
@@ -489,6 +499,9 @@ export function Game() {
       {/* MENU */}
       {phase === "menu" && (
         <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
+          {announcements[0] && <div role="status" className="absolute inset-x-3 top-[max(8rem,env(safe-area-inset-top))] z-20 mx-auto max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
+            <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
+          </div>}
           <header className="rail-header">
             <div>
               <Logo />

@@ -384,8 +384,9 @@ export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
   const found = snap.docs
     .map((d) => ({ id: d.id, p: toProfile(d.data()) }))
     .filter(
-      ({ p }) =>
+      ({ id, p }) =>
         needle === "" ||
+        id.toLowerCase().includes(needle) ||
         p.display_name.toLowerCase().includes(needle) ||
         (p.email ?? "").toLowerCase().includes(needle),
     )
@@ -419,6 +420,16 @@ export function adminGrantCoins(uid: string, amount: number): Promise<number> {
     const coins = Math.max(0, toProfile(snap.data()).coins + Math.trunc(amount));
     tx.update(profileRef(uid), { coins });
     return coins;
+  });
+}
+
+export async function adminResetRecord(uid: string): Promise<void> {
+  await runTransaction(db(), async (tx) => {
+    const profile = profileRef(uid);
+    const snap = await tx.get(profile);
+    if (!snap.exists()) throw new GameError("Jogador não encontrado");
+    tx.update(profile, { best_time_ms: 0 });
+    tx.delete(doc(db(), "ranking", uid));
   });
 }
 
