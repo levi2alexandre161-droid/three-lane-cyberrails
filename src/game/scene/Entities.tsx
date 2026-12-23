@@ -24,7 +24,7 @@ import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainFron
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
 const BARS = BARRIER_POOL;
-const COINS = 128;
+const COINS = 512;
 
 // Static pieces need only scale and translation. One GPU batch per material.
 function place(mesh: InstancedMesh, matrix: Matrix4, x: number, y: number, z: number, w = 1, h = 1, d = 1) {
@@ -108,7 +108,6 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       return [side, side, top, roof, end, end];
     });
     return {
-      ice: surface({ color: "#f4fcff", emissive: "#96b6dc", roughness: 0.45 }),
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff7d6" }),
@@ -141,7 +140,6 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     return {
       all, matrix: new Matrix4(),
       bodies: parts.faces.map(faces => batch(faces, TRAINS)),
-      ice: batch(parts.ice, TRAINS),
       under: batch(parts.under, TRAINS),
       headlights: batch(parts.light, TRAINS * 2, parts.lamp),
       posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
@@ -178,7 +176,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       if (e.kind === "train") {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
-        const body = e.platform === "white" ? pool.ice : pool.bodies[e.variant % pool.bodies.length]!;
+        const body = pool.bodies[e.variant % pool.bodies.length]!;
         place(body, m, x, y + TRAIN_H / 2 + 0.15, e.z, 1.95, TRAIN_H - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
         if (e.vz > 0) {

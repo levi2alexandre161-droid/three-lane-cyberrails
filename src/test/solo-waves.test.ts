@@ -134,7 +134,7 @@ describe("solo formations", () => {
   ] as const)("seed %i produces %s", (seed, _, pattern, follow) => {
     const s = firstWave(seed);
     const lanes = LANES.map((_, i) => {
-      const kinds = s.entities.filter((e) => e.lane === i).map((e) => e.kind[0]);
+      const kinds = s.entities.filter((e) => e.lane === i && !e.carrier).map((e) => e.kind[0]);
       return [...new Set(kinds)].sort().join("") || "-";
     });
     expect(lanes.join(" ")).toBe(pattern);
@@ -228,7 +228,7 @@ describe("solo formations", () => {
       solo.solo!.classicLeft = 1;
       solo.nextSpawnAt = 0;
       step(solo, 1 / 60);
-      const coins = solo.entities.filter((entity) => entity.kind === "coin");
+      const coins = solo.entities.filter((entity) => entity.kind === "coin" && !entity.carrier);
       if (coins.length) {
         coinRows++;
         expect(coins.length % 4).toBe(0);
@@ -239,6 +239,59 @@ describe("solo formations", () => {
       }
     }
     expect(coinRows).toBeGreaterThan(trains);
+  });
+
+  it("varies classic rooftop line lengths with approximately 82.5% coverage", () => {
+    let trains = 0;
+    let covered = 0;
+    const counts = new Set<number>();
+    for (let seed = 1; seed <= 10000; seed++) {
+      const s = createSoloSim(seed, 1, false);
+      s.solo!.classicLeft = 1;
+      s.nextSpawnAt = 0;
+      step(s, 1 / 60);
+      for (const train of s.entities.filter(e => e.kind === "train")) {
+        trains++;
+        const coins = s.entities.filter(e => e.carrier === train && e.carrierId === train.id);
+        if (coins.length) covered++;
+        counts.add(coins.length);
+        for (const [i, coin] of coins.entries()) {
+          expect(coin.y).toBeCloseTo(TRAIN_H + 0.8);
+          expect(Math.abs(coin.z - train.z) + coin.len / 2).toBeLessThanOrEqual(train.len / 2);
+          if (i) expect(coins[i - 1]!.z - coin.z).toBeCloseTo(1.6);
+        }
+      }
+    }
+    expect(covered / trains).toBeGreaterThanOrEqual(0.8);
+    expect(covered / trains).toBeLessThanOrEqual(0.85);
+    expect([...counts].sort((a, b) => a - b)).toEqual([0, 1, 2, 5, 6, 22]);
+  });
+
+  it.each([0.7, 1, 1.6])("generates a compact NO COIN wave with a safe middle jump at %sx", (mul) => {
+    const s = firstWave(149, mul);
+    s.nextSpawnAt = Infinity;
+    const trains = s.entities.filter(e => e.kind === "train");
+    expect(trains.map(e => e.lane)).toEqual([0, 2]);
+    expect(trains[0]!.z).toBe(trains[1]!.z);
+    for (const train of trains) {
+      expect(train.platform).toBeUndefined();
+      expect(s.entities.filter(e => e.carrier === train && e.carrierId === train.id)).toHaveLength(22);
+    }
+    const middle = s.entities.filter(e => e.lane === 1);
+    expect(middle).toHaveLength(4);
+    expect(middle.every(e => e.kind === "coin" && !e.carrier)).toBe(true);
+    expect(middle[0]!.z).toBeGreaterThan(trains[0]!.z + trains[0]!.len / 2);
+    expect(middle[3]!.z).toBeGreaterThan(trains[0]!.z - trains[0]!.len / 2);
+    let jumped = false;
+    while (!s.dead && s.entities.length) {
+      if (!jumped && (middle[1]!.z + middle[2]!.z) / 2 >= -0.36 * s.speed) {
+        applyAction(s, "jump");
+        jumped = true;
+      }
+      step(s, 1 / 60);
+    }
+    expect(jumped).toBe(true);
+    expect(s.dead).toBe(false);
   });
 
   it("finishes a formation chain before running two original cycles", () => {
@@ -282,7 +335,7 @@ describe("solo formations", () => {
         occupied.set(group, new Set(row.filter((e) => e.kind !== "token").map((e) => e.lane)).size);
         for (const e of row) groups.set(e.id, group);
         for (let lane = 0; lane < 3; lane++) {
-          const coins = row.filter((e) => e.lane === lane && e.kind === "coin");
+          const coins = row.filter((e) => e.lane === lane && e.kind === "coin" && !e.carrier);
           if (!coins.length) continue;
           expect(coins).toHaveLength(4);
           for (let j = 1; j < coins.length; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);

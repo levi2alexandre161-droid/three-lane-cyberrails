@@ -58,7 +58,7 @@ export interface Entity {
   carrier?: Entity | undefined;
   carrierId?: number;
   y?: number | undefined;
-  platform?: "blue" | "white" | undefined;
+  platform?: "blue" | undefined;
   broken?: boolean;
   star?: boolean;
   ramp?: number | undefined; // horizontal length ahead of the train nose
@@ -313,6 +313,11 @@ function spawnSolo(s: SimState, solo: SoloState) {
   for (let retry = 0; retry < 2 && first === s.entities.length; retry++) spawnSoftRow(s);
   if (first === s.entities.length) addCoinLine(s, Math.floor(rand(s) * 3), SPAWN_Z);
 
+  const trains = s.entities.slice(first).filter((e) => e.kind === "train");
+  for (const train of trains) {
+    if (s.entities.some((e) => e.carrier === train && e.carrierId === train.id)) continue;
+    if (roofRoll(solo) < 0.825) addRoofCoins(s, solo, train);
+  }
   if (s.time >= 5 && s.entities[first]!.id > 1) addExtras(s, solo, first, speed);
 
   let depth = 0;
@@ -354,31 +359,37 @@ function spawnSolo(s: SimState, solo: SoloState) {
   }
 }
 
-// Optional pickups and rooftop obstacles never consume the seeded classic draws.
-function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
-  const roll = () => {
-    solo.extraSeed = (Math.imul(solo.extraSeed, 1664525) + 1013904223) >>> 0;
-    return solo.extraSeed / 4294967296;
-  };
-  const row = s.entities.slice(first);
-  const roof = row.find((e) => e.kind === "train" && !e.vz && !e.platform);
-  const free = LANES.map((_, i) => i).filter((lane) => !row.some((e) => e.lane === lane));
-  const carrier = row.find((e) => e.kind === "train" && !e.platform);
-  if (carrier && roll() < 0.25) {
-    const line = s.nextId;
-    for (let i = 0; i < SOLO_COIN_COUNT; i++) {
-      const coin = add(s, "coin", carrier.lane, carrier.z + carrier.len / 4 - i * COIN_SPACING,
-        COIN_R * 2, carrier.vz, line, 0);
-      coin.carrier = carrier;
-      coin.carrierId = carrier.id;
-      coin.y = TRAIN_H + COIN_Y;
-      coin.wall = true;
-    }
-    return;
+// Use a separate seed so rooftop coins do not change the classic formation rolls.
+function roofRoll(solo: SoloState) {
+  solo.extraSeed = (Math.imul(solo.extraSeed, 1664525) + 1013904223) >>> 0;
+  return solo.extraSeed / 4294967296;
+}
+
+function addRoofCoins(s: SimState, solo: SoloState, train: Entity, full = false) {
+  const margin = COIN_SPACING / 2;
+  const max = Math.max(1, Math.floor((train.len - 2 * margin) / COIN_SPACING) + 1);
+  const sizes = [1, 2, 5, 6, max];
+  const count = full ? max : Math.min(max, sizes[Math.floor(roofRoll(solo) * sizes.length)]!);
+  const offset = Math.floor(roofRoll(solo) * (max - count + 1));
+  const line = s.nextId;
+  for (let i = 0; i < count; i++) {
+    const z = train.z + train.len / 2 - margin - (offset + i) * COIN_SPACING;
+    const coin = add(s, "coin", train.lane, z, COIN_R * 2, train.vz, line, 0);
+    coin.carrier = train;
+    coin.carrierId = train.id;
+    coin.y = TRAIN_H + COIN_Y;
+    coin.wall = true;
   }
-  // Only add a hurdle when there is room to land before it and a free alternative.
-  if (roof && free.length && roof.len > speed * 0.7 && roll() < 0.38) {
-    const kind = roll() < 0.5 ? "barrier" : "bar";
+}
+
+// Keep optional roof obstacles on roofs without coins.
+function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
+  const row = s.entities.slice(first);
+  const roof = row.find((e) => e.kind === "train" && !e.vz && !e.platform &&
+    !row.some((coin) => coin.carrier === e && coin.carrierId === e.id));
+  const free = LANES.map((_, i) => i).filter((lane) => !row.some((e) => e.lane === lane));
+  if (roof && free.length && roof.len > speed * 0.7 && roofRoll(solo) < 0.38) {
+    const kind = roofRoll(solo) < 0.5 ? "barrier" : "bar";
     add(s, kind, roof.lane, roof.z - roof.len * 0.18, 0.4, 0, undefined, 0).y = TRAIN_H;
   }
 }
@@ -459,7 +470,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     solo.follow = [lane];
   } else if (!lines && pick < 0.8) {
     trains(rand(s) < 0.4 ? others : [lane], true);
-  } else if (!lines && pick < 0.96) {
+  } else if (!lines && pick < 0.88) {
     const ramp = Math.max(10, crossingSpeed * 0.45);
     const length = SOLO_TRAIN_LENGTH;
     const front = SPAWN_Z - ramp;
@@ -467,7 +478,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     left.platform = "blue";
     left.ramp = ramp;
     // Right edge starts 4 m later, ends 8 m later. The center stays empty.
-    add(s, "train", 2, front - 4 - (length + 4) / 2, length + 4).platform = "white";
+    add(s, "train", 2, front - 4 - (length + 4) / 2, length + 4);
     const line = s.nextId;
     for (let j = 0; j < SOLO_COIN_COUNT; j++) {
       const along = ramp * 0.5 + (j - 1.5) * COIN_SPACING;
@@ -475,6 +486,14 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
       // Coins are lethal. Keep the curved line above a running player's head.
       coin.y = (TRAIN_H * along) / (ramp - PLAYER_HALF_D) + 2.45 + (j === 1 || j === 2 ? 0.35 : 0);
     }
+  } else if (!lines && pick < 0.96) { // NO COIN compacto
+    const front = SPAWN_Z - COIN_SPACING;
+    const len = SOLO_TRAIN_LENGTH;
+    const left = add(s, "train", 0, front - len / 2, len);
+    const right = add(s, "train", 2, front - len / 2, len);
+    addRoofCoins(s, solo, left, true);
+    addRoofCoins(s, solo, right, true);
+    coins(1);
   } else if (!lines) {
     barrier(others[0]!);
     barrier(others[1]!, true, crossingSpeed * 0.45);
