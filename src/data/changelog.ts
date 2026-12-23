@@ -18,10 +18,10 @@ export const changelog = [
     ],
   },
   {
-    title: "Natal nos trilhos e Ranking Offline",
+    title: "Natal nos trilhos e modo offline",
     date: "21/12/2026",
     added: [
-      "Modo Offline (PWA instalável) — abra o jogo com internet uma vez e aguarde o download. Depois, jogue solo sem conexão. O melhor tempo offline da sua conta vai para o Ranking Offline quando a conexão voltar. O Top Oficial fica separado e as moedas offline continuam no aparelho.",
+      "Modo Offline (PWA instalável) — abra o jogo com internet uma vez e aguarde o download. Depois, jogue solo sem conexão. Recordes e moedas offline ficam salvos no aparelho.",
       "Trens com neve e luzes, rampas douradas, presentes e arcos de bastão de doce no mapa Natal.",
       "Créditos e suporte oficial nas laterais do menu — siga @fmt.levi00 no TikTok ou envie sugestões e denúncias por e-mail.",
       "Ative a Tela Cheia pelo ícone na lateral direita. Ao tocar em Jogar, o jogo também tenta ativá-la automaticamente.",

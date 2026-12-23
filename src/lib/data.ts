@@ -34,10 +34,10 @@ export const DEFAULT_MAP: MapRow = {
   created_at: "",
 };
 
-// The ten best players, one owner per position.
-async function topTen(board: "ranking" | "offlineRanking" = "ranking") {
+// The 100 best players, one owner per position.
+async function topPlayers() {
   const snap = await getDocs(
-    query(collection(db(), board), orderBy("best_time_ms", "desc"), limit(10)),
+    query(collection(db(), "ranking"), orderBy("best_time_ms", "desc"), limit(100)),
   );
   return snap.docs.map((d, i) => ({
     id: d.id,
@@ -50,7 +50,7 @@ async function topTen(board: "ranking" | "offlineRanking" = "ranking") {
 // Position in the ranking; null without a record.
 async function rankOf(userId: string, best: number): Promise<number | null> {
   if (best <= 0) return null;
-  const top = await topTen();
+  const top = await topPlayers();
   const mine = top.find((r) => r.id === userId);
   if (mine) return mine.position;
   const ahead = await getCountFromServer(
@@ -121,12 +121,6 @@ export const announcementsQuery = queryOptions({
 export const leaderboardQuery = queryOptions({
   queryKey: ["leaderboard"],
   queryFn: async () => {
-    const rows = await topTen();
-    return Promise.all(rows.map(async (r) => ({ ...r, badges: await readBadges(r.id) })));
+    return topPlayers();
   },
-});
-
-export const offlineLeaderboardQuery = queryOptions({
-  queryKey: ["offlineRanking"],
-  queryFn: async () => (await topTen("offlineRanking")).map(row => ({ ...row, badges: [] })),
 });

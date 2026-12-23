@@ -66,7 +66,6 @@ interface Result {
   saved: "offline" | "guest" | "saving" | "saved" | "failed" | "practice";
   newRecord: boolean;
   coins?: number;
-  offlineAccount?: boolean;
   tokens: number;
   stars: number;
   collected: number;
@@ -398,7 +397,7 @@ export function Game() {
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
         const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
-        setResult(local ? { ...base, saved: "offline", offlineAccount: run.key.startsWith("uid:"), coins: local.coins, newRecord: local.newRecord }
+        setResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
       }
@@ -919,7 +918,7 @@ export function Game() {
                 </>
               )}
               {result.saved === "offline" && `Corrida offline salva neste dispositivo. Saldo offline de ${result.coins} moedas.`}
-              {result.offlineAccount && result.newRecord && <span className="block text-cyan-300">🏆 Novo recorde offline! Envio automático ao Ranking Offline quando houver conexão com sua conta.</span>}
+              {result.saved === "offline" && result.newRecord && <span className="block text-cyan-300">🏆 Novo recorde salvo neste aparelho!</span>}
               {result.saved === "saving" && "Salvando recompensa..."}
               {result.saved === "saved" &&
                 `Recompensa salva. Você tem ${result.coins ?? 0} moedas.`}

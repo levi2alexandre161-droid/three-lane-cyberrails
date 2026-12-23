@@ -5,7 +5,6 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { toast } from "sonner";
 import { ensureAccount } from "./api";
 import { forgetProfile, useOnline } from "./offline";
-import { useOfflineRanking } from "./offlineRanking";
 import { auth } from "./firebase";
 
 export interface AuthUser {
@@ -26,7 +25,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const online = useOnline();
-  useOfflineRanking(state.user?.id);
   const last = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
