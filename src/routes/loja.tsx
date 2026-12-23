@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CoinIcon } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
-import SkinPreview from "@/components/SkinPreview";
+import SkinPreview, { previewKey, type PreviewGear } from "@/components/SkinPreview";
+import { ShopThumbnails, thumbnailCache } from "@/components/ShopThumbnails";
 import { ShopCarousel } from "@/components/ShopCarousel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -89,7 +90,6 @@ const groups: Group[] = ["Skins", "Natal", "Capas", "Trilhas", "Insígnias"];
 const rarityColors: Record<string, string> = {
   Mítica: "text-fuchsia-300", Épica: "text-violet-300", Rara: "text-sky-300", Comum: "text-slate-300",
 };
-const holidayIcons: Record<string, string> = { frosty: "⛄", elfo: "🔔", "noel-drip": "🎁", "cyber-noel": "🎄", "astro-rei": "👑" };
 const priceLabel = (item: Item) => item.exclusive ? "Por código" : item.price
   ? `${item.price.toLocaleString("pt-BR")} ${item.tokens ? "❄" : "🪙"}` : "Grátis";
 
@@ -100,6 +100,18 @@ function Shop() {
   const [group, setGroup] = useState<Group>("Skins");
   const [pick, setPick] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
+  const [captures, setCaptures] = useState<Record<string, boolean>>({});
+  const [thumbnailUnavailable, setThumbnailUnavailable] = useState(false);
+  const onThumbnail = useCallback((key: string, url: string | null) => {
+    if (url) {
+      thumbnailCache.set(key, url);
+      if (thumbnailCache.size > 128) {
+        const oldest = thumbnailCache.keys().next().value;
+        if (oldest !== undefined) thumbnailCache.delete(oldest);
+      }
+    }
+    setCaptures(current => ({ ...current, [key]: Boolean(url) }));
+  }, []);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -118,7 +130,7 @@ function Shop() {
   const skins: Item[] = skinRows.map(row => {
     const event = CHRISTMAS_SKINS.find(item => item.id === row.id);
     return {
-      id: row.id, name: row.name, kind: "skin", icon: row.icon ?? holidayIcons[row.id] ?? "◈",
+      id: row.id, name: row.name, kind: "skin", icon: "",
       rarity: row.rarity ?? event?.rarity ?? (row.purchasable ? row.price >= 35000 ? "Épica" : row.price ? "Rara" : "Comum" : "Mítica"),
       detail: getSkin(row.id).tagline, price: event?.tokens || row.price, tokens: !!event?.tokens,
       exclusive: !row.purchasable && !event?.tokens,
@@ -164,7 +176,21 @@ function Shop() {
       equipped: equippedTitle?.id === item.id,
     })),
   };
-  const chosen = pick ? itemsByGroup[group].find(item => item.id === pick.id && item.kind === pick.kind) ?? pick : null;
+  const visibleItems = itemsByGroup[group];
+  const chosen = (pick && visibleItems.find(item => item.id === pick.id && item.kind === pick.kind))
+    || (group !== "Insígnias" ? visibleItems.find(item => item.equipped) ?? visibleItems[0] : null);
+  const gearFor = (item: Item): PreviewGear => {
+    if (item.kind === "skin" || (item.kind === "exchange" && item.id === "frost")) return { skinId: item.id };
+    if (item.kind === "cape") return { skinId: equippedSkin, cape: item.id };
+    if (item.kind === "trail" || (item.kind === "exchange" && item.id === "blizzard")) {
+      return { skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: item.id };
+    }
+    return { skinId: equippedSkin, ...(item.kind === "exchange" ? { coins: item.id === "large" ? 5 as const : 3 as const } : {}) };
+  };
+  const pending = group === "Insígnias" ? undefined : visibleItems.map(gearFor).find(gear => {
+    const key = previewKey(gear);
+    return captures[key] !== false && !thumbnailCache.has(key);
+  });
   const open = christmasOpen(now);
   const act = async (item: Item) => {
     if (!uid || busy) return;
@@ -187,19 +213,35 @@ function Shop() {
     }
     setBusy(false);
   };
-  const cards = itemsByGroup[group].map(item => <button key={item.kind + item.id} type="button"
+  const itemAction = chosen && (
+    chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
+      : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
+        : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
+          || (chosen.equipped && chosen.kind === "skin")} onClick={() => void act(chosen)}>
+          {!chosen.owned && chosen.tokens && !open ? "Compras do evento indisponíveis"
+            : chosen.equipped ? chosen.kind === "skin" ? "Equipado" : "Desequipar"
+              : chosen.owned ? "Equipar" : chosen.kind === "exchange" ? "Trocar" : "Comprar"}
+        </Button>
+  );
+  const cards = visibleItems.map(item => {
+    const key = previewKey(gearFor(item));
+    const url = thumbnailCache.get(key);
+    const selected = item.id === chosen?.id && item.kind === chosen.kind;
+    return <button key={item.kind + item.id} type="button"
     aria-label={item.name}
+    aria-pressed={selected}
     className={group === "Insígnias"
       ? "clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
-      : "clear-panel flex h-32 w-28 shrink-0 items-center justify-center rounded-xl border border-cyan-400/20 p-3"}
+      : `clear-panel flex size-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border ${selected ? "border-cyan-300 ring-1 ring-cyan-300/60" : "border-cyan-400/25"}`}
     onClick={() => setPick(item)}>
-    <span className={group === "Insígnias" ? "text-xl text-cyan-200" : "grid size-16 place-items-center rounded-2xl text-4xl text-cyan-200"}
-      style={item.kind === "skin" ? { background: `linear-gradient(145deg, ${getSkin(item.id).body}72, ${getSkin(item.id).limbs}33)` } : undefined}
-      aria-hidden="true">{item.icon}</span>
+    {group === "Insígnias" ? <span className="text-xl text-cyan-200" aria-hidden="true">{item.icon}</span>
+      : url ? <img src={url} alt="" width={128} height={128} draggable={false} className="size-full object-contain" />
+        : <span className="px-1 text-xs text-muted-foreground">{thumbnailUnavailable || captures[key] === false ? "Prévia indisponível" : "Carregando prévia…"}</span>}
     {group === "Insígnias" && <><span className="text-sm font-bold leading-tight">{item.name}</span>
       <span className={`text-xs ${rarityColors[item.rarity]}`}>{item.rarity}</span>
       <span className="mt-auto text-xs text-gold">{item.equipped ? "Equipado" : item.owned ? "Adquirido" : priceLabel(item)}</span></>}
-  </button>);
+  </button>;
+  });
   return (
     <SiteShell title="Loja" wide clean>
       <div className="sticky top-0 z-10 rounded-xl border border-cyan-400/25 bg-slate-950/95 p-3">
@@ -215,27 +257,27 @@ function Shop() {
             aria-pressed={group === tab} onClick={() => { setGroup(tab); setPick(null); }}>{tab}</Button>)}
         </nav>
       </div>
+      <ShopThumbnails gear={pending} onReady={onThumbnail} onFailure={() => setThumbnailUnavailable(true)} />
+      {chosen && group !== "Insígnias" && <section aria-label="Vitrine" className="clear-panel mt-3 overflow-hidden rounded-xl border border-cyan-400/25 sm:grid sm:grid-cols-[3fr_2fr]">
+        <div className="h-48 bg-[radial-gradient(ellipse_at_center,#23335d,#080c1e_75%)] sm:h-64" data-testid="skin-preview">
+          <SkinPreview {...gearFor(chosen)} />
+        </div>
+        <div className="flex flex-col justify-center gap-2 p-3 sm:p-5">
+          <h2 className="font-display text-lg font-semibold">{chosen.name}</h2>
+          <p className="text-xs text-muted-foreground">{chosen.detail}</p>
+          <div className="text-sm text-gold"><span className={rarityColors[chosen.rarity]}>{chosen.rarity}</span> · {priceLabel(chosen)}</div>
+          {itemAction}
+        </div>
+      </section>}
       {group === "Insígnias" ? <div className="mt-3 grid grid-cols-2 gap-2">{cards}</div>
         : <ShopCarousel key={group} label={group}>{cards}</ShopCarousel>}
-      <Dialog open={!!chosen} onOpenChange={isOpen => { if (!isOpen) setPick(null); }}>
-        {chosen && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      {group === "Insígnias" && <Dialog open={!!chosen} onOpenChange={open => { if (!open) setPick(null); }}>
+        {chosen && <DialogContent>
           <DialogHeader><DialogTitle>{chosen.name}</DialogTitle><DialogDescription>{chosen.detail}</DialogDescription></DialogHeader>
-          {["skin", "cape", "trail"].includes(chosen.kind) && <div className="h-56 overflow-hidden rounded-xl bg-slate-950" data-testid="skin-preview">
-            <SkinPreview skinId={chosen.kind === "skin" ? chosen.id : equippedSkin}
-              cape={chosen.kind === "cape" ? chosen.id : chosen.kind === "trail" ? profile?.equipped_cape ?? null : null}
-              trail={chosen.kind === "trail" ? chosen.id : null} />
-          </div>}
           <div className="text-sm text-gold"><span className={rarityColors[chosen.rarity]}>{chosen.rarity}</span> · {priceLabel(chosen)}</div>
-          {chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
-            : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
-              : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
-                || (chosen.equipped && chosen.kind === "skin")} onClick={() => void act(chosen)}>
-                {!chosen.owned && chosen.tokens && !open ? "Compras do evento indisponíveis"
-                  : chosen.equipped ? chosen.kind === "skin" ? "Equipado" : "Desequipar"
-                    : chosen.owned ? "Equipar" : chosen.kind === "exchange" ? "Trocar" : "Comprar"}
-              </Button>}
+          {itemAction}
         </DialogContent>}
-      </Dialog>
+      </Dialog>}
     </SiteShell>
   );
 }
