@@ -1,37 +1,73 @@
 import { Canvas, useFrame } from "@react-three/fiber";
-import { useRef } from "react";
+import { Component, memo, useRef, type ReactNode } from "react";
 import type { Group } from "three";
 import { Character, type Motion } from "@/game/scene/Character";
 import { MoneyTrail } from "@/game/scene/MoneyTrail";
 
-function Turntable({ skinId, trail, cape }: { skinId: string; trail?: string | null; cape: string | null }) {
+export type PreviewGear = { skinId: string; trail?: string | null; cape?: string | null; coins?: 3 | 5 };
+
+export const previewCamera = { fov: 35, position: [0, 0.35, 5.2] as [number, number, number] };
+
+export class PreviewBoundary extends Component<{ children: ReactNode; fallback: ReactNode; onFailure?: () => void }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override componentDidCatch() { this.props.onFailure?.(); }
+  override render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+function Turntable({ skinId, trail, cape, coins, still, compact }: PreviewGear & { still: boolean; compact: boolean }) {
   const g = useRef<Group>(null);
   const origin = useRef<Group>(null);
   // Previewing a trail shows the character running, since trails only appear in motion.
-  const motion = useRef<Motion>({ mode: trail ? "run" : "idle", speed: trail ? 14 : 0 });
+  const running = trail && (!still || compact);
+  const motion = useRef<Motion>({ mode: running ? "run" : "idle", speed: running ? 14 : 0 });
+  const trailMotion = useRef<Motion>({ mode: "run", speed: 14 });
+  const angle = trail ? 0.65 : cape ? 0.12 : Math.PI * 0.88;
   useFrame((_, dt) => {
-    if (g.current) g.current.rotation.y += Math.min(dt, 0.05) * 0.7;
+    if (g.current && !still) g.current.rotation.y += Math.min(dt, 0.05) * 0.65;
   });
   return (
-    <group ref={g} rotation-y={cape ? 0 : Math.PI * 0.85} position={[0, -1.05, 0]}>
-      <Character skinId={skinId} motion={motion} capeId={cape} />
-      {trail && <MoneyTrail player={origin} motion={motion} kind={trail} />}
-      <mesh position={[0, -0.04, 0]}>
+    <group ref={g} rotation-y={angle} position={[trail ? -0.4 : 0, -1.05, trail ? -0.7 : 0]} scale={trail ? 0.87 : 1}>
+      <Character skinId={skinId} motion={motion} capeId={cape ?? null} />
+      {trail && <MoneyTrail player={origin} motion={trailMotion} kind={trail} factor={compact ? 0.5 : 1} />}
+      {coins && Array.from({ length: coins }, (_, i) => (
+        <mesh key={i} position={[0.66, 0.12 + i * 0.095, 0.1]} rotation={[i === coins - 1 ? 0.2 : 0, i * 0.16, 0.08]}>
+          <cylinderGeometry args={[0.24, 0.24, 0.09, 24]} />
+          <meshStandardMaterial color="#fbbf24" emissive="#d28e00" emissiveIntensity={0.5} metalness={0.55} roughness={0.32} />
+        </mesh>
+      ))}
+      {!compact && <mesh position={[0, -0.04, 0]}>
         <cylinderGeometry args={[0.9, 1, 0.08, 40]} />
         <meshStandardMaterial color="#1b1736" metalness={0.6} roughness={0.35} />
-      </mesh>
+      </mesh>}
     </group>
   );
 }
 
-export default function SkinPreview({ skinId, trail, cape = null }: { skinId: string; trail?: string | null; cape?: string | null }) {
+export function previewKey({ skinId, trail, cape, coins }: PreviewGear) {
+  return JSON.stringify([skinId, cape ?? "", trail ?? "", coins ?? 0]);
+}
+
+export function PreviewScene({ gear, still = false, compact = false }: { gear: PreviewGear; still?: boolean; compact?: boolean }) {
   return (
-    <Canvas dpr={[1, 1.5]} camera={{ fov: 35, position: [0, 0.35, 5.2] }}>
+    <>
       <hemisphereLight args={["#c7b8ff", "#1a1040", 1.4]} />
       <directionalLight position={[3, 5, 4]} intensity={2.2} />
       <directionalLight position={[-4, 2, -3]} intensity={1.4} color="#7c3aed" />
       <pointLight position={[0, 1, 3]} intensity={6} color="#60a5fa" />
-      <Turntable key={`${skinId}-${trail ?? ""}-${cape ?? ""}`} skinId={skinId} trail={trail ?? null} cape={cape} />
-    </Canvas>
+      <Turntable key={previewKey(gear)} {...gear} still={still} compact={compact} />
+    </>
   );
 }
+
+const SkinPreview = memo(function SkinPreview(gear: PreviewGear) {
+  const still = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const fallback = <p className="grid h-full place-items-center text-sm text-muted-foreground">Prévia 3D indisponível.</p>;
+  return <PreviewBoundary fallback={fallback}>
+    <Canvas dpr={[1, 1.35]} camera={previewCamera} gl={{ powerPreference: "low-power" }} fallback={fallback}>
+      <PreviewScene gear={gear} still={still} />
+    </Canvas>
+  </PreviewBoundary>;
+});
+
+export default SkinPreview;
