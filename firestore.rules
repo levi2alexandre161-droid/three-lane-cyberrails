@@ -27,6 +27,91 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid))
         && get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data.role == 'admin';
     }
+    function isPromoter(uid) {
+      return exists(/databases/$(database)/documents/promoters/$(uid))
+        && get(/databases/$(database)/documents/promoters/$(uid)).data.isAdmin == true;
+    }
+    function promoterSkinIds() {
+      return ['corredor', 'kage', 'enaljack', 'yuri22', 'arlequim', 'coringa', 'dona19',
+        'apex07', 'frost', 'frosty', 'elfo', 'noel-drip', 'tung-tung-sahur', 'skibidi-toilet', 'baiacu-reef'];
+    }
+    function validCodePack(c) {
+      let skins = c.get('reward_skins', []);
+      let capes = c.get('reward_capes', []);
+      let trails = c.get('reward_trails', []);
+      return skins is list && capes is list && trails is list
+        && capes.hasOnly(['rena', 'glacial', 'real'])
+        && trails.hasOnly(trailPrices().keys())
+        && skins.hasOnly(promoterSkinIds());
+    }
+    function promoCodePath(code) {
+      return /databases/$(database)/documents/codes/$(code);
+    }
+    function quotaPath(uid) {
+      return /databases/$(database)/documents/promoter_code_quotas/$(uid);
+    }
+    function newPromoterCode(code, c) {
+      let quota = getAfter(quotaPath(request.auth.uid)).data;
+      let audit = getAfter(/databases/$(database)/documents/promoter_code_audit/$(code)).data;
+      return signedIn() && isPromoter(request.auth.uid)
+        && c.keys().hasOnly(['created_by', 'created_at', 'reward_coins', 'reward_skin', 'reward_map',
+          'reward_skins', 'reward_capes', 'reward_trails', 'uses', 'max_uses', 'active', 'expires_at'])
+        && validCodePack(c)
+        && c.reward_skins.size() + c.reward_capes.size() + c.reward_trails.size() in [1, 2, 3]
+        && c.created_by == request.auth.uid && c.created_at == request.time
+        && c.reward_coins == 0 && c.reward_skin == null && c.reward_map == null
+        && c.uses == 0 && c.active == true && c.expires_at == null
+        && c.max_uses is int && c.max_uses >= 1 && c.max_uses <= 50
+        && code.matches('^[A-Z0-9_-]{3,40}$')
+        && quota.code == code && quota.at == request.time
+        && audit.uid == request.auth.uid && audit.at == request.time;
+    }
+    function validQuota(uid, before, after) {
+      let day = after.day;
+      let utc = request.time.toMillis() - 10800000;
+      let code = promoCodePath(after.code);
+      return isSelf(uid) && isPromoter(uid)
+        && after.keys().hasOnly(['day', 'count', 'code', 'at'])
+        && after.at == request.time && day is int
+        && utc >= day * 86400000 && utc < (day + 1) * 86400000
+        && after.count == (before.get('day', -1) == day ? before.count + 1 : 1)
+        && after.count <= 2
+        && after.code.matches('^[A-Z0-9_-]{3,40}$')
+        && !exists(code) && getAfter(code).data.created_by == uid
+        && getAfter(code).data.created_at == request.time;
+    }
+
+    match /promoters/{uid} {
+      allow get: if isSelf(uid) || isCreator();
+      allow list: if isCreator();
+      allow create, update: if isCreator()
+        && request.resource.data.keys().hasOnly(['isAdmin'])
+        && request.resource.data.isAdmin is bool;
+    }
+    match /promoter_code_quotas/{uid} {
+      allow get: if isSelf(uid) || isCreator();
+      allow create: if validQuota(uid, {}, request.resource.data);
+      allow update: if validQuota(uid, resource.data, request.resource.data);
+    }
+    match /promoter_code_audit/{code} {
+      allow read: if isCreator() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && isPromoter(request.auth.uid)
+        && request.resource.data.keys().hasOnly(['uid', 'at'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.at == request.time
+        && !exists(promoCodePath(code))
+        && getAfter(promoCodePath(code)).data.created_by == request.auth.uid
+        && getAfter(promoCodePath(code)).data.created_at == request.time;
+    }
+    match /promoter_live/{uid} {
+      allow read: if true;
+      allow create, update: if isSelf(uid) && isPromoter(uid)
+        && request.resource.data.keys().hasOnly(['name', 'message', 'at'])
+        && request.resource.data.at == request.time
+        && request.resource.data.name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.message is string && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 100;
+      allow delete: if isSelf(uid) || isCreator();
+    }
 
     // ---------- game constants ----------
     // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
@@ -34,7 +119,8 @@ service cloud.firestore {
       return {
         'kage': 10000, 'enaljack': 25000, 'yuri22': 30000,
         'arlequim': 42000, 'coringa': 48000, 'dona19': 50000,
-        'apex07': 40000, 'frost': 40000
+        'apex07': 40000, 'frost': 40000,
+        'tung-tung-sahur': 75000, 'skibidi-toilet': 40000, 'baiacu-reef': 32000
       };
     }
     function trailPrices() {
@@ -144,9 +230,12 @@ service cloud.firestore {
         && new.coins == old.coins + c.reward_coins
         && c.get('reward_tokens', 0) is int && c.get('reward_tokens', 0) >= 0
         && new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0) + c.get('reward_tokens', 0)
-        && new.get('owned_trails', []) == old.get('owned_trails', [])
-        && new.owned_skins.hasAll(old.owned_skins)
-        && new.owned_skins.toSet().difference(old.owned_skins.toSet()).hasOnly([c.reward_skin].toSet())
+        && new.get('owned_trails', []).toSet() == old.get('owned_trails', []).concat(c.get('reward_trails', [])).toSet()
+        && new.get('owned_capes', []).toSet() == old.get('owned_capes', []).concat(c.get('reward_capes', [])).toSet()
+        && new.get('owned_holiday_badges', []) == old.get('owned_holiday_badges', [])
+        && new.get('last_gift', null) == old.get('last_gift', null)
+        && new.owned_skins.toSet() == old.owned_skins.concat(c.get('reward_skins', []))
+          .concat(c.reward_skin == null ? [] : [c.reward_skin]).toSet()
         && (c.reward_skin == null || (c.reward_skin in new.owned_skins
           && !(c.reward_skin in ['volt', 'byte', 'nova', 'rex'])))
         && new.owned_maps.hasAll(old.owned_maps)
@@ -216,11 +305,11 @@ service cloud.firestore {
             holidayBuy(old, new, 'owned_skins', {'frosty': 60, 'elfo': 90, 'noel-drip': 130})
             || holidayBuy(old, new, 'owned_capes', {'rena': 35, 'glacial': 55, 'real': 75})
             || holidayBuy(old, new, 'owned_holiday_badges', {'floco': 25, 'estrela': 45})))
+          || (new.last_code != old.last_code && codeChange(uid, old, new))
           || (holidayInventoryUnchanged(old, new) && (new.get('last_gift', null) != old.get('last_gift', null)
           ? giftChange(uid, old, new)
           : ((new.last_run != old.last_run && runChange(uid, old, new))
           || shopChange(old, new)
-          || (new.last_code != old.last_code && codeChange(uid, old, new))
           || (new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
             && new.get('owned_trails', []) == old.get('owned_trails', [])
             && (plainChange(old, new) || buyChange(old, new)))))));
@@ -375,8 +464,9 @@ service cloud.firestore {
     // The document id is the code itself. Players can open a code they type, never list them.
     match /codes/{code} {
       allow get: if signedIn();
-      allow list: if isAdmin();
-      allow create, delete: if isAdmin();
+      allow list: if isAdmin() || (signedIn() && isPromoter(request.auth.uid) && resource.data.created_by == request.auth.uid);
+      allow create: if isAdmin() || newPromoterCode(code, request.resource.data);
+      allow delete: if isAdmin();
       allow update: if isAdmin() || (signedIn()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
         && request.resource.data.uses == resource.data.uses + 1

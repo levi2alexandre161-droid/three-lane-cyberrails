@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Group } from "three";
 import { Outfit } from "./Outfit";
 import { ChristmasOutfit, HolidayCape } from "./ChristmasOutfit";
+import { ViralOutfit } from "./ViralOutfit";
 import { getSkin } from "../skins";
 import {
   blockyFaceTexture,
@@ -41,6 +42,7 @@ const SPIKES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (i / 9) * Math.PI * 2 + 0.
 export interface Motion {
   mode: "idle" | "run" | "air" | "slide" | "dead";
   speed: number;
+  roll?: number;
 }
 
 // Light procedural character: every skin has its own silhouette (cap, antenna, katana, helmet, crown).
@@ -77,7 +79,8 @@ export function Character({
   const seasonal = skin.style === "seasonal";
   const spikeHair = seasonal ? hairColor(skin.id) : dona ? DONA_HAIR : BROWN_HAIR;
   const christmas = skin.style === "christmas";
-  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas;
+  const viral = skin.style === "viral";
+  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas || viral;
   const mage = skin.style === "mage";
   const tex = useMemo(
     () =>
@@ -123,7 +126,7 @@ export function Character({
                       logoRed: null,
                       tattoo: null,
                     }
-                  : seasonal || christmas
+                  : seasonal || christmas || viral
                     ? {
                         face: blockyFaceTexture(skin.head, christmas
                           ? skin.id === "frosty" ? skin.head : skin.id === "astro-rei" ? "#e9d3a9" : "#20202d"
@@ -136,6 +139,7 @@ export function Character({
     [
       seasonal,
       christmas,
+      viral,
       skin.id,
       spikeHair,
       dona,
@@ -198,8 +202,8 @@ export function Character({
       rl = -1.2;
       la = 0.5;
       ra = 0.5;
-      lean = 1.25;
-      lift = -0.55;
+      lean = m.roll === undefined ? 1.25 : 0;
+      lift = m.roll === undefined ? -0.55 : 0;
     } else if (m.mode === "dead") {
       lean = 1.5;
       lift = -0.6;
@@ -219,8 +223,21 @@ export function Character({
     lerp(legL.current, ll);
     lerp(legR.current, rl);
     if (root.current) {
-      root.current.rotation.x += (lean - root.current.rotation.x) * k;
-      root.current.position.y += (lift - root.current.position.y) * k;
+      if (m.mode === "slide" && m.roll !== undefined) {
+        const angle = -m.roll * Math.PI * 2;
+        const tuck = Math.sin(m.roll * Math.PI);
+        const scale = 1 - 0.55 * tuck;
+        root.current.rotation.x = angle;
+        root.current.scale.setScalar(scale);
+        const center = 0.95 * scale;
+        root.current.position.set(0, center * (1 - Math.cos(angle)), -center * Math.sin(angle));
+      } else {
+        if (root.current.rotation.x < -Math.PI) root.current.rotation.x += Math.PI * 2;
+        root.current.rotation.x += (lean - root.current.rotation.x) * k;
+        root.current.position.y += (lift - root.current.position.y) * k;
+        root.current.position.z *= 1 - k;
+        root.current.scale.setScalar(root.current.scale.x + (1 - root.current.scale.x) * k);
+      }
     }
     if (cape.current) {
       const target =
@@ -255,6 +272,7 @@ export function Character({
     <>
       <group ref={root}>
         {christmas && <ChristmasOutfit id={skin.id} coverBack={!!capeId} />}
+        {viral && <ViralOutfit skin={skin} part="body" />}
         {capeId && <HolidayCape id={capeId} motion={motion} effects={effects} />}
         {/* torso */}
         <mesh position={[0, 1.15, 0]} castShadow>
@@ -290,6 +308,7 @@ export function Character({
             ref={side === -1 ? armL : armR}
             position={[side * (blocky ? 0.425 : 0.36), 1.38, 0]}
           >
+            {viral && <ViralOutfit skin={skin} part="arm" side={side} />}
             {street ? (
               <>
                 <mesh position={[0, -0.05, 0]} castShadow>
@@ -450,6 +469,7 @@ export function Character({
         {/* legs */}
         {([-1, 1] as const).map((side) => (
           <group key={side} ref={side === -1 ? legL : legR} position={[side * 0.15, 0.86, 0]}>
+            {viral && <ViralOutfit skin={skin} part="leg" side={side} />}
             {street || gamer ? (
               <>
                 {/* baggy leg: cargo pocket (street) or neon side stripe (gamer) */}

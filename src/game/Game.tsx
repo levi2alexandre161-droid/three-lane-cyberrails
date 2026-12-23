@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { PlayerInsignia } from "@/components/Insignia";
 import { Logo } from "@/components/Logo";
@@ -46,6 +46,8 @@ import type { DuelRoom } from "./online/types";
 import type { MapRow } from "@/lib/types";
 import { SOLO_EVENTS } from "./sim/soloEvents";
 import { availableSkin, skinRow } from "./catalog";
+import { usePromoter } from "@/lib/promoters";
+import { runLocalEvent, takePromotionPractice, type LocalEvent } from "./promotionPractice";
 import {
   applyAction,
   createSim,
@@ -61,7 +63,7 @@ interface Result {
   ms: number;
   cause: DeathCause | "finished";
   reward: number;
-  saved: "offline" | "guest" | "saving" | "saved" | "failed";
+  saved: "offline" | "guest" | "saving" | "saved" | "failed" | "practice";
   newRecord: boolean;
   coins?: number;
   offlineAccount?: boolean;
@@ -93,7 +95,19 @@ const KEYS: Record<string, Action> = {
 export function Game() {
   const { user, me } = useMe();
   const online = useOnline();
+  const promoter = usePromoter(online ? user?.id : undefined);
+  const practice = useRef(false);
+  const [live, setLive] = useState<{ name: string; message: string } | null>(null);
+  useEffect(() => {
+    if (!online) { setLive(null); return; }
+    return onSnapshot(query(collection(db(), "promoter_live"), orderBy("at", "desc"), limit(1)), snapshot => {
+      const notice = snapshot.docs[0]?.data();
+      setLive(typeof notice?.["name"] === "string" && typeof notice?.["message"] === "string"
+        ? { name: notice["name"], message: notice["message"] } : null);
+    }, () => setLive(null));
+  }, [online]);
   const cached = !online ? readProfile() : null;
+  const accountCache = cached && (!user || cached.uid === user.id) ? cached : null;
   const statsKey = user ? "uid:" + user.id : cached ? "uid:" + cached.uid : "guest";
   const stats = !online ? readStats(statsKey) : null;
   const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
@@ -193,7 +207,11 @@ export function Game() {
 
   const setPhase = useCallback((p: Phase) => {
     if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
-    if (p === "menu") sim.current = createSim(1);
+    if (p === "menu") {
+      practice.current = false;
+      setRunGear(null);
+      sim.current = createSim(1);
+    }
     phaseRef.current = p;
     setPhaseState(p);
   }, [unlock]);
@@ -201,6 +219,7 @@ export function Game() {
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
     solo.current = null;
+    practice.current = false;
     setCreatorRun(null);
     setRunGear(null);
     setDuelMap(room.map);
@@ -221,9 +240,12 @@ export function Game() {
 
   const start = useCallback(async () => {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
+    const testGear = promoter && user ? takePromotionPractice(user.id) : null;
+    const wasPractice = practice.current;
+    practice.current = testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
-    if (christmas && user && online && navigator.onLine) {
+    if (!testGear && christmas && user && online && navigator.onLine) {
       preparingRef.current = true;
       setPreparing(true);
       unlock();
@@ -242,8 +264,14 @@ export function Game() {
     }
     solo.current = { local: !navigator.onLine || !online, key: statsKey, submitted: 0 };
     if (christmas && user && !receipt) solo.current.local = true;
-    setRunGear({ skin: skinId, trail, map, cape });
-    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, true, christmas);
+    setRunGear({
+      skin: availableSkin(testGear?.skin || (wasPractice ? accountCache?.skin ?? profile?.equipped_skin : skinId)),
+      trail: testGear?.trail ?? (wasPractice ? (accountCache ? accountCache.trail : profile?.equipped_trail) : trail) ?? null,
+      map,
+      cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
+    });
+    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, true, christmas && !testGear);
+    if (testGear?.event) runLocalEvent(sim.current, testGear.event);
     const creator = isCreator(user) ? creatorOptions() : null;
     setCreatorRun(creator);
     if (creator && sim.current.solo) {
@@ -255,9 +283,9 @@ export function Game() {
     const animate = phaseRef.current === "menu" &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
-    runId.current = christmas ? Promise.resolve(receipt)
+    runId.current = testGear ? Promise.resolve(null) : christmas ? Promise.resolve(receipt)
       : user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
-  }, [map, skinId, trail, cape, online, suspended, statsKey, user, setPhase, duel.code, unlock]);
+  }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock]);
 
   const hud = useRef({
     clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
@@ -360,6 +388,10 @@ export function Game() {
       setPhase(duel.code || base.cause === "coin" || finished ? "over" : "sinking");
       if (!finished && base.cause !== "finished") hit(base.cause);
       if (!duel.code && base.cause === "coin") shadow();
+      if (practice.current) {
+        setResult({ ...base, reward: 0, saved: "practice" });
+        return;
+      }
       const run = solo.current;
       if (!duel.code && run && (run.local || !navigator.onLine)) {
         const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
@@ -651,6 +683,9 @@ export function Game() {
                 <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
               </div>
             )}
+            {live && <div className="pointer-events-none relative z-10 mx-auto w-full max-w-lg break-words rounded-lg border border-fuchsia-300/30 bg-slate-950/90 px-2 py-1 text-center text-xs">
+              <strong>🎥 Divulgador ao vivo · {live.name}</strong> · {live.message}
+            </div>}
           </header>
           <nav className="rail-side rail-left" aria-label="Menu principal">
             <Link to="/loja"><ShoppingBag />Loja</Link>
@@ -693,10 +728,10 @@ export function Game() {
             )}
               </DialogContent>
             </Dialog>
-              {online && me?.isAdmin && (
+              {online && (me?.isAdmin || promoter) && (
                 <Button asChild variant="gold" className="mt-2 h-11 w-full">
                   <Link to="/admin">
-                    <Shield /> Admin
+                    <Shield /> {me?.isAdmin ? "Admin" : "Divulgador"}
                   </Link>
                 </Button>
               )}
@@ -771,6 +806,11 @@ export function Game() {
               {formatTime(sim.current.time * 1000)}
             </h2>
             <div className="mt-5 grid gap-2 [&>button]:min-h-11 [&>button]:transition-transform [&>button]:active:scale-95">
+              {practice.current && promoter && Object.entries(SOLO_EVENTS).map(([kind, title]) =>
+                <Button key={kind} variant="outline" onClick={() => {
+                  runLocalEvent(sim.current, kind as LocalEvent);
+                  setPhase("running");
+                }}>{title}</Button>)}
               <Button variant="hero" size="lg" onClick={() => setPhase("running")}>
                 <Play /> Continuar
               </Button>
@@ -862,6 +902,7 @@ export function Game() {
               </p>
             )}
             <p className="mt-3 min-h-5 text-sm text-muted-foreground">
+              {result.saved === "practice" && "Corrida de teste. Nenhuma recompensa ou recorde foi salvo."}
               {result.saved === "guest" && (
                 <>
                   <Link

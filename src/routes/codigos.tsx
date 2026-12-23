@@ -50,6 +50,7 @@ function Codes() {
       if (data.tokens > 0) list.push(`${data.tokens} Tokens de Natal`);
       if (data.skin) list.push(`Personagem ${data.skin}`);
       if (data.map) list.push(`Mapa ${data.map}`);
+      list.push(...data.items);
     }
     setRewards(list);
     setCode("");
@@ -60,7 +61,7 @@ function Codes() {
   return (
     <SiteShell
       title="Códigos"
-      subtitle="Resgate códigos de moedas, personagens e mapas. Cada código vale uma vez por jogador."
+      subtitle="Resgate moedas, personagens, capas, trilhas e mapas. Cada código vale uma vez por jogador."
     >
       {!ready ? null : !user ? (
         <SignInPrompt text="Entre na sua conta para resgatar códigos." />

@@ -16,6 +16,7 @@ export const legacyInsignias: Insignia[] = [
   { id: "verified", name: "Verificado", icon: "✓", color: "#75d9ff", glow: false },
   { id: "creator", name: "Criador", icon: "◆", color: "#ffd36a", glow: true },
   { id: "admin", name: "Admin", icon: "✦", color: "#ff6b8e", glow: false },
+  { id: "divulgador", name: "DIVULGADOR", icon: "🎥", color: "#9dd9ff", glow: true },
 ];
 
 const grants = (uid: string) => doc(db(), "player_badges", uid);

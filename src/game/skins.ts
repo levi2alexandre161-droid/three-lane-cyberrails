@@ -12,7 +12,7 @@ export type SkinStyle =
   | "santa"
   | "baller"
   | "streamer"
-  | "seasonal" | "christmas";
+  | "seasonal" | "christmas" | "viral";
 
 export interface SkinDef {
   id: string;
@@ -31,6 +31,11 @@ export interface SkinDef {
 
 // The characters. Names and prices live in the database (table skins).
 export const SKINS: Record<string, SkinDef> = {
+  "tung-tung-sahur": { id: "tung-tung-sahur", style: "viral", tagline: "Madeira esculpida, olhos expressivos e taco na mão direita.", body: "#a86536", limbs: "#94542d", head: "#bd804d", accent: "#674025", shoes: "#704326" },
+  "skibidi-toilet": { id: "skibidi-toilet", style: "viral", tagline: "Mecha de porcelana brilhante com juntas metálicas.", body: "#fffefa", limbs: "#cbd5df", head: "#dfa772", accent: "#778ca3", shoes: "#f8fafc" },
+  "baiacu-reef": { id: "baiacu-reef", style: "viral", tagline: "Mergulhador de nadadeiras com uma água-viva no tanque.", body: "#f9c33c", limbs: "#2657a6", head: "#44b6e6", accent: "#fc9229", shoes: "#f98719" },
+  "chainsaw-man": { id: "chainsaw-man", style: "viral", tagline: "Capacete mecânico laranja, gravata e lâminas dentadas.", body: "#f1f0e9", limbs: "#191a22", head: "#e66528", accent: "#c6cdd6", shoes: "#b91e39" },
+  "ben-10": { id: "ben-10", style: "viral", tagline: "Traje branco e verde com relógio de energia no pulso esquerdo.", body: "#f3f4f1", limbs: "#566436", head: "#e5ac78", accent: "#85f543", shoes: "#1b1d22" },
   corredor: {
     id: "corredor",
     style: "runner",

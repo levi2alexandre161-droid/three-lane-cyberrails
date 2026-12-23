@@ -60,6 +60,20 @@ it("mirrors all coin prices in Firestore and keeps the code-only skins out", () 
   }
 });
 
+it("redeems a cosmetic code without replacing equipment or charging tokens", async () => {
+  records.set("profiles/u", { ...records.get("profiles/u"), owned_capes: ["real"], equipped_cape: "real",
+    owned_trails: ["flame"], equipped_trail: "flame", christmas_tokens: 12 });
+  await adminCreateCode({ code: "VITRINE", reward_skin: "ben-10", reward_cape: "glacial", reward_trail: "dragon",
+    reward_coins: 0, reward_map: null, expires_at: null, max_uses: 50 });
+  expect(await redeemCode("u", "VITRINE")).toMatchObject({
+    skin: "Ben 10", items: ["Capa Glacial", "Aura do Dragão"],
+  });
+  expect(profile()).toMatchObject({ owned_capes: ["real", "glacial"], equipped_cape: "real",
+    owned_trails: ["flame", "dragon"], equipped_trail: "flame", christmas_tokens: 12 });
+  expect(profile().owned_skins).toContain("ben-10");
+  await expect(redeemCode("u", "VITRINE")).rejects.toThrow("Você já resgatou");
+});
+
 it("credits a gift once, reconciles a missed claim and saves only elapsed time in the ranking", async () => {
   await claimGift("u", "r", 1);
   await claimGift("u", "r", 1);

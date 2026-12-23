@@ -7,6 +7,7 @@ import { getSkin } from "../skins";
 import {
   applyAction,
   grounded,
+  SLIDE_TIME,
   shieldTime,
   step,
   LANES,
@@ -64,7 +65,6 @@ function Stepper({
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
   const camLift = useRef(0);
-  const slideLift = useRef(0);
   const menuTime = useRef(0);
   const launch = useMemo(() => ({
     start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
@@ -122,6 +122,7 @@ function Stepper({
     }
     const m = motion.current;
     m.speed = s.speed;
+    m.roll = Math.max(0, Math.min(1, 1 - s.slideT / SLIDE_TIME));
     m.mode =
       phase.current === "menu"
         ? "run"
@@ -138,11 +139,7 @@ function Stepper({
     if (player.current && phase.current !== "sinking") {
       if (phase.current !== "over") player.current.visible = true;
       if (phase.current !== "launch") {
-        // Match the pose easing so the sliding torso stays above the surface.
-        const slide = s.solo && m.mode === "slide" ? 0.55 : 0;
-        slideLift.current += (slide - slideLift.current) * (1 - Math.exp(-14 * dt));
-        const lift = s.solo ? slideLift.current : 0;
-        player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y + lift, 0);
+        player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
       }
     }
 
