@@ -26,6 +26,8 @@ import { GhostRunner } from "./GhostRunner";
 import type { GhostState } from "../online/types";
 import { createEventClock } from "../sim/dynamicEvents";
 import { DynamicEvents } from "./DynamicEvents";
+import { RunnerTitle } from "./RunnerTitle";
+import type { Insignia } from "@/lib/insignias";
 
 export type Phase = "menu" | "launch" | "running" | "paused" | "sinking" | "over";
 
@@ -54,7 +56,8 @@ function Stepper({
   trail,
   rank,
   factor,
-}: Shared & { factor: number; skinId: string; cape: string | null; trail: string | null; rank: number | null }) {
+  title,
+}: Shared & { factor: number; skinId: string; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
@@ -213,6 +216,7 @@ function Stepper({
     <>
       <group ref={player}>
         <Character skinId={skinId} motion={motion} rank={rank} capeId={cape} effects={factor} />
+        {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
             <sphereGeometry args={[1, 16, 12]} />
@@ -283,7 +287,7 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string } },
+    Display & { title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
 ) {
   const { quality, visuals } = props.settings;
   const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
@@ -306,7 +310,7 @@ export default function GameCanvas(
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
-        {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} />}
+        {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} />}
       </Canvas>
     </div>
   );

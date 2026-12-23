@@ -19,6 +19,7 @@ import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } fro
 import { availableSkin } from "@/game/catalog";
 import { CREATOR_UID } from "@/game/creator";
 import { insigniaCatalog, insigniaGrants, ownerInsignia } from "@/lib/insignias";
+import { usePlayerInsignia } from "@/components/Insignia";
 
 export const Route = createFileRoute("/loja")({
   ssr: false,
@@ -118,6 +119,7 @@ function Shop() {
   }, []);
   const profile = me?.profile;
   const uid = user?.id;
+  const { data: equippedTitle } = usePlayerInsignia(uid);
   const { data: badges = [] } = useQuery({ queryKey: ["insignia-catalog"], queryFn: insigniaCatalog, enabled: !!uid });
   const { data: grants = [] } = useQuery({
     queryKey: ["insignia-grants", uid],
@@ -162,15 +164,16 @@ function Shop() {
     ],
     Capas: capes,
     Trilhas: trails,
-    Insígnias: (uid === CREATOR_UID ? [ownerInsignia] : [
+    Insígnias: [
+      ...(uid === CREATOR_UID ? [ownerInsignia] : []),
       ...CHRISTMAS_BADGES,
       ...badges.filter(item => grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
-    ]).map(item => ({
+    ].map(item => ({
       id: item.id, name: item.name, kind: "badge", icon: item.icon, rarity: "Rara",
       price: "tokens" in item ? Number(item.tokens) : 0, tokens: "tokens" in item,
-      detail: "Uma insígnia aparece ao lado do seu nome.",
+      detail: "Equipe um título por vez. Ele aparece acima do personagem na corrida e junto ao nome no Top Global.",
       owned: item.id === "dono" || grants.includes(item.id) || profile?.owned_holiday_badges?.includes(item.id) === true,
-      equipped: item.id === "dono" || profile?.equipped_badge === item.id,
+      equipped: equippedTitle?.id === item.id,
     })),
   };
   const visibleItems = itemsByGroup[group];
@@ -214,9 +217,9 @@ function Shop() {
     chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
       : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
         : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
-          || (chosen.equipped && (chosen.kind === "skin" || chosen.id === "dono"))} onClick={() => void act(chosen)}>
+          || (chosen.equipped && chosen.kind === "skin")} onClick={() => void act(chosen)}>
           {!chosen.owned && chosen.tokens && !open ? "Compras do evento indisponíveis"
-            : chosen.equipped ? chosen.kind === "skin" || chosen.id === "dono" ? "Equipado" : "Desequipar"
+            : chosen.equipped ? chosen.kind === "skin" ? "Equipado" : "Desequipar"
               : chosen.owned ? "Equipar" : chosen.kind === "exchange" ? "Trocar" : "Comprar"}
         </Button>
   );

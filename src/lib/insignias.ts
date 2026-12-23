@@ -33,9 +33,10 @@ export async function insigniaGrants(uid: string): Promise<string[]> {
 }
 
 export async function publicInsignia(uid: string): Promise<Insignia | undefined> {
-  if (uid === CREATOR_UID) return ownerInsignia;
   const display = (await getDoc(doc(db(), "badge_display", uid))).data();
   const id = display?.["equipped"];
+  if (uid === CREATOR_UID && !display) return ownerInsignia;
+  if (uid === CREATOR_UID && id === "dono") return ownerInsignia;
   if (typeof id !== "string") return undefined;
   const holiday = CHRISTMAS_BADGES.find(item => item.id === id);
   if (holiday && display?.["purchased"] === true) return holiday;

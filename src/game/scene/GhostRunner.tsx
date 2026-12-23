@@ -5,8 +5,11 @@ import type { GhostState } from "../online/types";
 import type { SimState } from "../sim/sim";
 import { LANES } from "../sim/sim";
 import { Character, type Motion } from "./Character";
+import { RunnerTitle } from "./RunnerTitle";
+import type { Insignia } from "@/lib/insignias";
+import type { Phase } from "./GameCanvas";
 
-export function GhostRunner({ state, sim, skin }: { state: { current: GhostState | null }; sim: { current: SimState }; skin: string }) {
+export function GhostRunner({ state, sim, skin, title, phase }: { state: { current: GhostState | null }; sim: { current: SimState }; skin: string; title: Insignia | null; phase: { current: Phase } }) {
   const root = useRef<Group>(null);
   const motion = useRef<Motion>({ mode: "run", speed: 14 });
   useEffect(() => {
@@ -31,5 +34,7 @@ export function GhostRunner({ state, sim, skin }: { state: { current: GhostState
     motion.current.mode = ghost.mode;
     motion.current.speed = sim.current.speed;
   });
-  return <group ref={root} visible={false}><Character key={skin} skinId={skin} motion={motion} /></group>;
+  return <group ref={root} visible={false}><Character key={skin} skinId={skin} motion={motion} />
+    {title && <RunnerTitle item={title} sim={sim} phase={phase} height={2.64} />}
+  </group>;
 }

@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CREATOR_UID } from "@/game/creator";
-import { ownerInsignia, publicInsignia, type Insignia } from "@/lib/insignias";
+import { publicInsignia, type Insignia } from "@/lib/insignias";
 
 export function InsigniaIcon({ item }: { item: Insignia }) {
   return <span
@@ -11,13 +10,18 @@ export function InsigniaIcon({ item }: { item: Insignia }) {
   >{item.icon}</span>;
 }
 
-export function PlayerInsignia({ uid }: { uid: string }) {
-  const { data } = useQuery({
+export function usePlayerInsignia(uid: string | undefined) {
+  return useQuery({
     queryKey: ["insignia", uid],
-    queryFn: async () => (await publicInsignia(uid)) ?? null,
-    enabled: uid !== CREATOR_UID,
+    queryFn: async () => uid ? (await publicInsignia(uid)) ?? null : null,
+    enabled: !!uid,
     staleTime: 30000,
   });
-  const item = uid === CREATOR_UID ? ownerInsignia : data;
-  return item ? <InsigniaIcon item={item} /> : null;
+}
+
+export function PlayerInsignia({ uid, showName = false }: { uid: string; showName?: boolean }) {
+  const { data: item } = usePlayerInsignia(uid);
+  return item ? <span className="inline-flex min-w-0 items-center gap-1 text-[10px] font-semibold" style={{ color: item.color }}>
+    <InsigniaIcon item={item} />{showName && <span className="truncate">{item.name}</span>}
+  </span> : null;
 }
