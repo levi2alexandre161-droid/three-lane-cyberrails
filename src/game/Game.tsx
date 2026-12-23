@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
-import { PlayerInsignia } from "@/components/Insignia";
+import { PlayerInsignia, usePlayerInsignia } from "@/components/Insignia";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { attempt, claimGift, equipMap, finishRun, gameSuspended, startRun, toAnnouncement } from "@/lib/api";
@@ -95,6 +95,7 @@ const KEYS: Record<string, Action> = {
 export function Game() {
   const { user, me } = useMe();
   const online = useOnline();
+  const { data: equippedTitle } = usePlayerInsignia(online ? user?.id : undefined);
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
   const [live, setLive] = useState<{ name: string; message: string } | null>(null);
@@ -230,6 +231,8 @@ export function Game() {
     runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [user, setPhase]);
   const duel = useDuel(user?.id, beginDuel);
+  const opponentId = duel.room && user ? Object.keys(duel.room.players).find(id => id !== user.id) : undefined;
+  const { data: opponentTitle } = usePlayerInsignia(online ? opponentId : undefined);
   useEffect(() => {
     if (duel.room?.result?.status === "paid") void queryClient.invalidateQueries({ queryKey: ["me"] });
   }, [duel.room?.result?.status, queryClient]);
@@ -525,6 +528,7 @@ export function Game() {
         settings={settings}
         fps={fps}
         eventBanner={eventBanner}
+        title={equippedTitle ?? null}
         sim={sim}
         phase={phaseRef}
         actions={actions}
@@ -537,7 +541,7 @@ export function Game() {
         trail={trail}
         rank={me?.rank ?? null}
         map={map}
-        {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin } } : {})}
+        {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin, title: opponentTitle ?? null } } : {})}
       />
 
       {settings.showFps && !(creatorRun?.cleanHud && phase === "running") && (

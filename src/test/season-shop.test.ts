@@ -6,6 +6,7 @@ import {
   adminCreateCode,
   adminSetCodeActive,
   buySkin,
+  equipBadge,
   claimGift,
   finishRun,
   purchaseExtra,
@@ -153,4 +154,14 @@ it("adds creator collection rewards separately from stars and the time multiplie
   expect(result.reward).toBe(100);
   expect(records.get("runs/r")).toMatchObject({ stars: 2, creator_coins: 3, reward: 100 });
   expect(profile().coins).toBe(60100);
+});
+
+ it("equipping another title replaces the previous one in profile and public display", async () => {
+  await equipBadge("u", "admin");
+  await equipBadge("u", "creator");
+  expect(profile().equipped_badge).toBe("creator");
+  expect(records.get("badge_display/u")?.["equipped"]).toBe("creator");
+  await equipBadge("u", null);
+  expect(profile().equipped_badge).toBeNull();
+  expect(records.get("badge_display/u")?.["equipped"]).toBeNull();
 });

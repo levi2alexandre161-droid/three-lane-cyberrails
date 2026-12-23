@@ -77,9 +77,9 @@ function Ranking() {
             return <div key={position} className={`clear-panel flex min-w-0 flex-col items-center justify-end gap-1 rounded-xl border p-2 text-center ${appearance}`}>
               {position === 1 ? <Crown className="size-6" /> : <Medal className="size-5" />}
               <span className="text-xs font-semibold">Top {position}</span>
-              <div className="flex max-w-full items-center justify-center gap-1 text-xs sm:text-sm">
+              <div className="flex max-w-full min-w-0 flex-col items-center justify-center gap-1 text-xs sm:text-sm">
                 <span className="truncate">{player?.display_name ?? "–"}</span>
-                {player && <PlayerInsignia uid={player.id} />}
+                {player && <PlayerInsignia uid={player.id} showName />}
               </div>
               {player && <span className="text-xs font-bold tabular-nums">{formatTime(player.best_time_ms)}</span>}
             </div>;
@@ -107,13 +107,13 @@ function Ranking() {
                     {first ? <Crown className="size-5" /> : <Medal className="size-5" />} {first ? "Líder · Ouro" : p.position === 2 ? "Top 2 · Prata" : "Top 3 · Bronze"}
                   </span>
                 )}
-                <span className="inline-flex min-w-0 items-center gap-1"><PlayerName
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-1"><PlayerName
                   name={p.display_name}
                   badges={[]}
                   rank={offline ? null : p.position}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
-                />{!offline && <PlayerInsignia uid={p.id} />}</span>
+                />{!offline && <PlayerInsignia uid={p.id} showName />}</span>
               </span>
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-2xl text-gold" : "text-lg"}`}

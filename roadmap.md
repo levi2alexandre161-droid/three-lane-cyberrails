@@ -1,5 +1,7 @@
 # Roadmap
 
+- [x] Título equipado único: corrida, remoção e nomes no Top Global verificados com dados de teste; seleção única coberta por testes. X1 com duas contas reais ainda depende de conferência do dono.
+
 - [x] Atualização visual: menu, loja com raridades/Natal, pódio e fim de partida; layout mobile, reinício, novo recorde e redução de animações verificados. Lógica preservada.
 
 - [x] Eventos dinâmicos visuais: drones, expresso lateral e clima temático; intervalos, pausa e cenário verificados. Fluidez a 60 FPS depende de conferência em celular real.
