@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Crown, Medal } from "lucide-react";
@@ -8,14 +7,14 @@ import { PlayerInsignia } from "@/components/Insignia";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
-import { offlineLeaderboardQuery, leaderboardQuery, useMe } from "@/lib/data";
+import { leaderboardQuery, useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
     meta: [
-      { title: "Ranking TOP 10 — CYBER RAILS" },
-      { name: "description", content: "Os dez melhores tempos de sobrevivência do CYBER RAILS." },
-      { property: "og:title", content: "Ranking TOP 10 — CYBER RAILS" },
+      { title: "Ranking TOP 100 — CYBER RAILS" },
+      { name: "description", content: "Os 100 melhores tempos de sobrevivência do CYBER RAILS." },
+      { property: "og:title", content: "Ranking TOP 100 — CYBER RAILS" },
       { property: "og:description", content: "Veja quem sobreviveu mais tempo sem pegar moedas no CYBER RAILS." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -47,20 +46,13 @@ export async function shareRecord(timeInSeconds: number) {
 
 function Ranking() {
   const { user, me } = useMe();
-  const [offline, setOffline] = useState(false);
-  const official = useQuery({ ...leaderboardQuery, enabled: !offline });
-  const casual = useQuery({ ...offlineLeaderboardQuery, enabled: offline });
-  const { data, isLoading, error } = offline ? casual : official;
+  const { data, isLoading, error } = useQuery(leaderboardQuery);
   return (
     <SiteShell
       clean
-      title="Ranking TOP 10"
-      subtitle={offline ? "Recordes de partidas sem conexão. Os tempos são informados pelos aparelhos, sem validação oficial. Não valem tags nem moedas." : "Os dez maiores tempos de sobrevivência. Cada posição tem uma tag, que troca de dono sozinha."}
+      title="Ranking TOP 100"
+      subtitle="Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag."
     >
-      <div className="mb-4 grid grid-cols-2 gap-2">
-        <Button aria-pressed={!offline} variant={offline ? "secondary" : "hero"} onClick={() => setOffline(false)}>Top Oficial</Button>
-        <Button aria-pressed={offline} variant={offline ? "hero" : "secondary"} onClick={() => setOffline(true)}>Ranking Offline</Button>
-      </div>
       {isLoading && <p className="text-muted-foreground">Carregando...</p>}
       {error && <p className="text-destructive">Não foi possível carregar o ranking.</p>}
       {data && data.length === 0 && (
@@ -68,7 +60,7 @@ function Ranking() {
           Ainda não há recordes. Seja o primeiro!
         </p>
       )}
-      {!offline && !!data?.length && (
+      {!!data?.length && (
         <div className="mb-5 grid grid-cols-3 items-end gap-1.5 sm:gap-3" aria-label="Pódio do Top Global">
           {[2, 1, 3].map(position => {
             const player = data.find(row => row.position === position);
@@ -87,7 +79,7 @@ function Ranking() {
         </div>
       )}
       <ol className="ranking-podium grid gap-3">
-        {data?.filter(p => offline || p.position > 3).map((p) => {
+        {data?.filter(p => p.position > 3).map((p) => {
           const first = p.position === 1;
           return (
             <li
@@ -110,10 +102,10 @@ function Ranking() {
                 <span className="inline-flex min-w-0 flex-wrap items-center gap-1"><PlayerName
                   name={p.display_name}
                   badges={[]}
-                  rank={offline ? null : p.position}
+                  rank={p.position}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
-                />{!offline && <PlayerInsignia uid={p.id} showName />}</span>
+                /><PlayerInsignia uid={p.id} showName /></span>
               </span>
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-2xl text-gold" : "text-lg"}`}
@@ -124,7 +116,7 @@ function Ranking() {
           );
         })}
       </ol>
-      {!offline && user && me && (
+      {user && me && (
         <div
           data-testid="my-rank"
           className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
