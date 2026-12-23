@@ -40,6 +40,10 @@ export interface CodeRow {
   reward_coins: number;
   reward_tokens: number;
   reward_skin: string | null;
+  reward_skins: string[];
+  reward_capes: string[];
+  reward_trails: string[];
+  created_by: string | null;
   reward_map: string | null;
   expires_at: string | null;
   max_uses: number | null;

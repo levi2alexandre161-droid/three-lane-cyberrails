@@ -409,7 +409,7 @@ const validCodeId = (c: string) => c.length >= 1 && c.length <= 40 && !/[/.]/.te
 export async function redeemCode(
   uid: string,
   raw: string,
-): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null }> {
+): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null; items: string[] }> {
   const code = normalizeCode(raw);
   if (!validCodeId(code)) throw new GameError("Código inválido");
   const codeRef = doc(db(), "codes", code);
@@ -436,16 +436,26 @@ export async function redeemCode(
     const tokens = num(c["reward_tokens"]);
     const skin = typeof c["reward_skin"] === "string" ? c["reward_skin"] : null;
     const map = typeof c["reward_map"] === "string" ? c["reward_map"] : null;
+    const skins = list(c["reward_skins"]);
+    const capes = list(c["reward_capes"]);
+    const trails = list(c["reward_trails"]);
     tx.set(redemptionRef, { user_id: uid, redeemed_at: serverTimestamp() });
     tx.update(codeRef, { uses: num(c["uses"]) + 1 });
     tx.update(profileRef(uid), {
       coins: p.coins + coins,
       ...(tokens ? { christmas_tokens: p.christmas_tokens + tokens } : {}),
-      owned_skins: skin && !p.owned_skins.includes(skin) ? [...p.owned_skins, skin] : p.owned_skins,
+      owned_skins: [...new Set([...p.owned_skins, ...skins, ...(skin ? [skin] : [])])],
       owned_maps: map && !p.owned_maps.includes(map) ? [...p.owned_maps, map] : p.owned_maps,
+      ...(capes.length ? { owned_capes: [...new Set([...(p.owned_capes ?? []), ...capes])] } : {}),
+      ...(trails.length ? { owned_trails: [...new Set([...p.owned_trails, ...trails])] } : {}),
       last_code: code,
     });
-    return { coins, tokens, skin, map };
+    const items = [
+      ...skins.map(id => skinRow(id)?.name ?? id),
+      ...capes.map(id => CHRISTMAS_CAPES.find(item => item.id === id)?.name ?? id),
+      ...trails.map(id => PREMIUM_TRAILS.find(item => item.id === id)?.name ?? id),
+    ];
+    return { coins, tokens, skin, map, items };
   });
   let mapName: string | null = null;
   if (won.map) {
@@ -459,6 +469,7 @@ export async function redeemCode(
     tokens: won.tokens,
     skin: won.skin ? (skinRow(won.skin)?.name ?? won.skin) : null,
     map: mapName,
+    items: won.items,
   };
 }
 
@@ -552,6 +563,10 @@ export async function adminListCodes(): Promise<CodeRow[]> {
       reward_coins: num(c["reward_coins"]),
       reward_tokens: num(c["reward_tokens"]),
       reward_skin: typeof c["reward_skin"] === "string" ? c["reward_skin"] : null,
+      reward_skins: list(c["reward_skins"]),
+      reward_capes: list(c["reward_capes"]),
+      reward_trails: list(c["reward_trails"]),
+      created_by: typeof c["created_by"] === "string" ? c["created_by"] : null,
       reward_map: typeof c["reward_map"] === "string" ? c["reward_map"] : null,
       expires_at: isoOrNull(c["expires_at"]),
       max_uses: typeof c["max_uses"] === "number" ? c["max_uses"] : null,
@@ -568,6 +583,8 @@ export async function adminCreateCode(input: {
   reward_tokens?: number;
   reward_skin: string | null;
   reward_map: string | null;
+  reward_cape?: string;
+  reward_trail?: string;
   expires_at: Date | null;
   max_uses: number | null;
 }): Promise<void> {
@@ -579,12 +596,16 @@ export async function adminCreateCode(input: {
     throw new GameError("Quantidade de Tokens de Natal inválida.");
   }
   const ref = doc(db(), "codes", code);
+  if (input.reward_cape && !CHRISTMAS_CAPES.some(item => item.id === input.reward_cape)) throw new GameError("Capa inválida.");
+  if (input.reward_trail && !PREMIUM_TRAILS.some(item => item.id === input.reward_trail)) throw new GameError("Trilha inválida.");
   if ((await getDoc(ref)).exists()) throw new GameError("Já existe um código com esse nome.");
   await setDoc(ref, {
     reward_coins: input.reward_coins,
     ...(input.reward_tokens ? { reward_tokens: input.reward_tokens } : {}),
     reward_skin: input.reward_skin,
     reward_map: input.reward_map,
+    ...(input.reward_cape ? { reward_capes: [input.reward_cape] } : {}),
+    ...(input.reward_trail ? { reward_trails: [input.reward_trail] } : {}),
     expires_at: input.expires_at ? Timestamp.fromDate(input.expires_at) : null,
     max_uses: input.max_uses,
     uses: 0,

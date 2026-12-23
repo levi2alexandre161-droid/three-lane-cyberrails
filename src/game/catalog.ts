@@ -7,6 +7,8 @@ export interface SkinRow {
   name: string;
   price: number;
   sort: number;
+  rarity?: "Rara" | "Épica" | "Mítica";
+  icon?: string;
   /** false: never sold for coins, only given by code or by the admin. */
   purchasable: boolean;
 }
@@ -27,6 +29,11 @@ export const SKIN_CATALOG: SkinRow[] = [
   { id: "ryujin", name: "Ryujin", price: 0, sort: 16, purchasable: false },
   { id: "dona19vip", name: "Dona 19", price: 0, sort: 17, purchasable: false },
   ...CHRISTMAS_SKINS.map((skin, i) => ({ id: skin.id, name: skin.name, price: 0, sort: 18 + i, purchasable: false })),
+  { id: "tung-tung-sahur", name: "Tung Tung Sahur", price: 75000, sort: 23, purchasable: true, rarity: "Épica", icon: "🪵" },
+  { id: "skibidi-toilet", name: "Skibidi Toilet", price: 40000, sort: 24, purchasable: true, rarity: "Épica", icon: "⚪" },
+  { id: "baiacu-reef", name: "Baiacu Reef", price: 32000, sort: 25, purchasable: true, rarity: "Rara", icon: "🐡" },
+  { id: "chainsaw-man", name: "Chainsaw Man", price: 0, sort: 26, purchasable: false, rarity: "Mítica", icon: "⚙" },
+  { id: "ben-10", name: "Ben 10", price: 0, sort: 27, purchasable: false, rarity: "Mítica", icon: "⌚" },
 ];
 
 export const skinRow = (id: string): SkinRow | undefined => SKIN_CATALOG.find((s) => s.id === id);

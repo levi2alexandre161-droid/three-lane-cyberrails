@@ -19,7 +19,10 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTime } from "@/game/sim/reward";
 import { SOLO_EVENTS } from "@/game/sim/soloEvents";
-import { CHRISTMAS_BADGES } from "@/game/christmas";
+import { CHRISTMAS_BADGES, CHRISTMAS_CAPES } from "@/game/christmas";
+import { PREMIUM_TRAILS } from "@/game/season";
+import { ManagePromoters, PromoterPanel } from "@/components/PromoterPanel";
+import { usePromoter } from "@/lib/promoters";
 import { InsigniaIcon } from "@/components/Insignia";
 import { deleteInsignia, grantInsignia, insigniaCatalog, insigniaGrants, saveInsignia, legacyInsignias, type Insignia } from "@/lib/insignias";
 import { gameSuspended, setGameSuspension } from "@/lib/api";
@@ -82,7 +85,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 function AdminPage() {
   const { me, loading, user } = useMe();
+  const promoter = usePromoter(user?.id);
   if (loading) return <SiteShell title="Painel Admin">{null}</SiteShell>;
+  if (promoter && user && me && !me.isAdmin) {
+    return <SiteShell title="Painel do Divulgador" wide><PromoterPanel uid={user.id} name={me.profile.display_name} /></SiteShell>;
+  }
   if (!me?.isAdmin) {
     return (
       <SiteShell title="Acesso negado">
@@ -105,7 +112,7 @@ function AdminPage() {
         </TabsList>
         <TabsContent value="overview"><Overview /></TabsContent>
         {isCreator(user) && <>
-          <TabsContent value="creator"><CreatorPanel /></TabsContent>
+          <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
           <TabsContent value="badges"><ManageInsignias /></TabsContent>
         </>}
         <TabsContent value="players">
@@ -511,6 +518,8 @@ function Codes() {
   const [coins, setCoins] = useState("0");
   const [tokens, setTokens] = useState("0");
   const [skin, setSkin] = useState("");
+  const [cape, setCape] = useState("");
+  const [trail, setTrail] = useState("");
   const [map, setMap] = useState("");
   const [expires, setExpires] = useState("");
   const [max, setMax] = useState("");
@@ -520,7 +529,7 @@ function Codes() {
     e.preventDefault();
     const c = Math.max(0, Math.floor(Number(coins) || 0));
     const t = Math.max(0, Math.floor(Number(tokens) || 0));
-    if (c === 0 && t === 0 && !skin && !map) {
+    if (c === 0 && t === 0 && !skin && !map && !cape && !trail) {
       toast.error("Defina pelo menos uma recompensa.");
       return;
     }
@@ -536,6 +545,8 @@ function Codes() {
         reward_tokens: t,
         reward_skin: skin || null,
         reward_map: map || null,
+        ...(cape ? { reward_cape: cape } : {}),
+        ...(trail ? { reward_trail: trail } : {}),
         expires_at: expires ? new Date(expires) : null,
         max_uses: maxUses,
       }),
@@ -588,6 +599,18 @@ function Codes() {
             ))}
           </select>
         </Field>
+        <Field label="Capa">
+          <select className={selectClass} value={cape} onChange={e => setCape(e.target.value)}>
+            <option value="">Nenhuma</option>
+            {CHRISTMAS_CAPES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Trilha">
+          <select className={selectClass} value={trail} onChange={e => setTrail(e.target.value)}>
+            <option value="">Nenhuma</option>
+            {PREMIUM_TRAILS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </Field>
         <Field label="Validade (opcional)">
           <Input
             type="datetime-local"
@@ -621,6 +644,10 @@ function Codes() {
               ? `Personagem ${skins.find((s) => s.id === c.reward_skin)?.name ?? c.reward_skin}`
               : null,
             c.reward_map ? `Mapa ${maps.find((m) => m.id === c.reward_map)?.name ?? ""}` : null,
+            ...c.reward_skins.map(id => skins.find(item => item.id === id)?.name ?? id),
+            ...c.reward_capes.map(id => CHRISTMAS_CAPES.find(item => item.id === id)?.name ?? id),
+            ...c.reward_trails.map(id => PREMIUM_TRAILS.find(item => item.id === id)?.name ?? id),
+            c.created_by ? `Divulgador ${c.created_by}` : null,
           ].filter(Boolean);
           return (
             <li

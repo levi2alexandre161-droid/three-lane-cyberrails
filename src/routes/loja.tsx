@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { CoinIcon } from "@/components/Badges";
 import { SiteShell } from "@/components/SiteShell";
 import SkinPreview from "@/components/SkinPreview";
+import { ShopCarousel } from "@/components/ShopCarousel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getSkin } from "@/game/skins";
@@ -115,8 +116,8 @@ function Shop() {
   const skins: Item[] = skinRows.map(row => {
     const event = CHRISTMAS_SKINS.find(item => item.id === row.id);
     return {
-      id: row.id, name: row.name, kind: "skin", icon: holidayIcons[row.id] ?? "◈",
-      rarity: event?.rarity ?? (row.purchasable ? row.price >= 35000 ? "Épica" : row.price ? "Rara" : "Comum" : "Mítica"),
+      id: row.id, name: row.name, kind: "skin", icon: row.icon ?? holidayIcons[row.id] ?? "◈",
+      rarity: row.rarity ?? event?.rarity ?? (row.purchasable ? row.price >= 35000 ? "Épica" : row.price ? "Rara" : "Comum" : "Mítica"),
       detail: getSkin(row.id).tagline, price: event?.tokens || row.price, tokens: !!event?.tokens,
       exclusive: !row.purchasable && !event?.tokens,
       owned: row.id === "corredor" || profile?.owned_skins.includes(row.id) === true,
@@ -183,6 +184,19 @@ function Shop() {
     }
     setBusy(false);
   };
+  const cards = itemsByGroup[group].map(item => <button key={item.kind + item.id} type="button"
+    aria-label={item.name}
+    className={group === "Insígnias"
+      ? "clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
+      : "clear-panel flex h-32 w-28 shrink-0 items-center justify-center rounded-xl border border-cyan-400/20 p-3"}
+    onClick={() => setPick(item)}>
+    <span className={group === "Insígnias" ? "text-xl text-cyan-200" : "grid size-16 place-items-center rounded-2xl text-4xl text-cyan-200"}
+      style={item.kind === "skin" ? { background: `linear-gradient(145deg, ${getSkin(item.id).body}72, ${getSkin(item.id).limbs}33)` } : undefined}
+      aria-hidden="true">{item.icon}</span>
+    {group === "Insígnias" && <><span className="text-sm font-bold leading-tight">{item.name}</span>
+      <span className={`text-xs ${rarityColors[item.rarity]}`}>{item.rarity}</span>
+      <span className="mt-auto text-xs text-gold">{item.equipped ? "Equipado" : item.owned ? "Adquirido" : priceLabel(item)}</span></>}
+  </button>);
   return (
     <SiteShell title="Loja" wide clean>
       <div className="sticky top-0 z-10 rounded-xl border border-cyan-400/25 bg-slate-950/95 p-3">
@@ -198,16 +212,8 @@ function Shop() {
             aria-pressed={group === tab} onClick={() => { setGroup(tab); setPick(null); }}>{tab}</Button>)}
         </nav>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {itemsByGroup[group].map(item => <button key={item.kind + item.id} type="button"
-          className="clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
-          onClick={() => setPick(item)}>
-          <span className="text-xl text-cyan-200" aria-hidden="true">{item.icon}</span>
-          <span className="text-sm font-bold leading-tight">{item.name}</span>
-          <span className={`text-xs ${rarityColors[item.rarity]}`}>{item.rarity}</span>
-          <span className="mt-auto text-xs text-gold">{item.equipped ? "Equipado" : item.owned ? "Adquirido" : priceLabel(item)}</span>
-        </button>)}
-      </div>
+      {group === "Insígnias" ? <div className="mt-3 grid grid-cols-2 gap-2">{cards}</div>
+        : <ShopCarousel key={group} label={group}>{cards}</ShopCarousel>}
       <Dialog open={!!chosen} onOpenChange={isOpen => { if (!isOpen) setPick(null); }}>
         {chosen && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader><DialogTitle>{chosen.name}</DialogTitle><DialogDescription>{chosen.detail}</DialogDescription></DialogHeader>
@@ -216,7 +222,7 @@ function Shop() {
               cape={chosen.kind === "cape" ? chosen.id : chosen.kind === "trail" ? profile?.equipped_cape ?? null : null}
               trail={chosen.kind === "trail" ? chosen.id : null} />
           </div>}
-          <div className="text-sm text-gold">{chosen.rarity} · {priceLabel(chosen)}</div>
+          <div className="text-sm text-gold"><span className={rarityColors[chosen.rarity]}>{chosen.rarity}</span> · {priceLabel(chosen)}</div>
           {chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
             : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
               : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)

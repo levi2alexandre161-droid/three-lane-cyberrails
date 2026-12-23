@@ -50,6 +50,37 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     });
   });
 
+  it("limits delegated codes to the permitted cosmetics and two audited packages per day", async () => {
+    await seedWinterAccount(0);
+    const alice = context("alice").firestore();
+    const creator = env.authenticatedContext(CREATOR_UID, { email: CREATOR_EMAIL, email_verified: true }).firestore();
+    const role = doc(creator, "promoters", "alice");
+    await assertFails(setDoc(doc(alice, "promoters", "alice"), { isAdmin: true }));
+    await assertSucceeds(setDoc(role, { isAdmin: true }));
+    const packageCode = (id: string, count: number, skins: string[], maxUses = 50) => {
+      const batch = writeBatch(alice);
+      const day = Math.floor((Date.now() - 10800000) / 86400000);
+      batch.set(doc(alice, "promoter_code_quotas", "alice"), { code: id, count, day, at: serverTimestamp() });
+      batch.set(doc(alice, "promoter_code_audit", id), { uid: "alice", at: serverTimestamp() });
+      batch.set(doc(alice, "codes", id), {
+        created_by: "alice", created_at: serverTimestamp(), reward_coins: 0, reward_map: null,
+        reward_skin: null, reward_skins: skins, reward_capes: ["glacial"], reward_trails: ["flame"],
+        active: true, uses: 0, max_uses: maxUses, expires_at: null,
+      });
+      return batch.commit();
+    };
+    await assertFails(packageCode("MYTHIC", 1, ["ben-10"]));
+    await assertFails(packageCode("FOUR", 1, ["kage", "frost"]));
+    await assertFails(packageCode("OVER50", 1, ["kage"], 51));
+    await assertSucceeds(packageCode("FIRST", 1, ["kage"]));
+    await assertFails(updateDoc(doc(alice, "codes", "FIRST"), { max_uses: 100 }));
+    await assertFails(updateDoc(doc(alice, "profiles", "alice"), { coins: 900 }));
+    await assertSucceeds(packageCode("SECOND", 2, ["frost"]));
+    await assertFails(packageCode("THIRD", 3, ["frost"]));
+    await assertSucceeds(setDoc(role, { isAdmin: false }));
+    await assertFails(setDoc(doc(alice, "promoter_live", "alice"), { name: "Alice", message: "Live", at: serverTimestamp() }));
+  });
+
   it("verifies the Christmas map on new receipts and requires the active receipt", async () => {
     await seedWinterAccount(0);
     const db = context("alice").firestore();
