@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Crown, Medal } from "lucide-react";
@@ -46,13 +47,29 @@ export async function shareRecord(timeInSeconds: number) {
 
 function Ranking() {
   const { user, me } = useMe();
-  const { data, isLoading, error } = useQuery(leaderboardQuery);
+  const { data, isLoading, error, isFetching, dataUpdatedAt } = useQuery(leaderboardQuery);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [dataUpdatedAt]);
+  const secondsLeft = Math.max(0, Math.min(300, Math.ceil((dataUpdatedAt + 5 * 60 * 1000 - now) / 1000)));
+  const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`;
   return (
     <SiteShell
       clean
       title="Ranking TOP 100"
       subtitle="Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag."
     >
+      {dataUpdatedAt > 0 && (
+        <div className="mb-4 text-center text-sm text-muted-foreground">
+          Nova atualização do Top em:{" "}
+          <span className="font-display font-bold tabular-nums text-primary">
+            {isFetching ? "Atualizando..." : countdown}
+          </span>
+        </div>
+      )}
       {isLoading && <p className="text-muted-foreground">Carregando...</p>}
       {error && <p className="text-destructive">Não foi possível carregar o ranking.</p>}
       {data && data.length === 0 && (
