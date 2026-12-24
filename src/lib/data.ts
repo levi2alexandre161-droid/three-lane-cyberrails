@@ -118,9 +118,9 @@ async function rankOf(
     return null;
   }
 
-  const top = await topPlayers();
-
-  const mine = top.find((r) => r.id === userId);
+  // Never fetch the entire leaderboard just to resolve a personal rank.
+  const top = Date.now() < rankingCacheExpiresAt ? rankingCache : null;
+  const mine = top?.find((r) => r.id === userId && r.best_time_ms === best);
 
   if (mine) {
     return mine.position;
@@ -144,7 +144,7 @@ async function rankOf(
     return pending;
   }
 
-  const expiresAt = rankingCacheExpiresAt;
+  const expiresAt = Date.now() + RANKING_CACHE_MS;
 
   const request = (async () => {
     const ahead = await getCountFromServer(
@@ -154,11 +154,10 @@ async function rankOf(
       ),
     );
 
-    const position = Math.max(top.length, ahead.data().count) + 1;
+    const position = ahead.data().count + 1;
 
     if (
-      Date.now() < expiresAt &&
-      rankingCacheExpiresAt === expiresAt
+      Date.now() < expiresAt
     ) {
       playerRankCache.set(userId, {
         best,
