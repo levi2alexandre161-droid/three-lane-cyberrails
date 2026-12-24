@@ -8,7 +8,7 @@ import { PlayerInsignia } from "@/components/Insignia";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
-import { leaderboardQuery, useMe } from "@/lib/data";
+import { leaderboardQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
@@ -54,7 +54,7 @@ function Ranking() {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [dataUpdatedAt]);
-  const secondsLeft = Math.max(0, Math.min(300, Math.ceil((dataUpdatedAt + 5 * 60 * 1000 - now) / 1000)));
+  const secondsLeft = Math.max(0, Math.min(300, Math.ceil(((rankingNextUpdateAt() || dataUpdatedAt + 5 * 60 * 1000) - now) / 1000)));
   const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`;
   return (
     <SiteShell
@@ -66,7 +66,7 @@ function Ranking() {
         <div className="mb-4 text-center text-sm text-muted-foreground">
           Nova atualização do Top em:{" "}
           <span className="font-display font-bold tabular-nums text-primary">
-            {isFetching ? "Atualizando..." : countdown}
+            {isFetching ? "Atualizando..." : secondsLeft === 0 ? "Aguardando atualização..." : countdown}
           </span>
         </div>
       )}
