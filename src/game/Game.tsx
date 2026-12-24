@@ -487,23 +487,27 @@ export function Game() {
   }, [setPhase, start, duel.code, onDeath]);
 
   // swipe
-  const swipe = useRef<{ x: number; y: number; id: number; fired: boolean } | null>(null);
+  const swipe = useRef<{ x: number; y: number; id: number; last?: Action } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
-    swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId, fired: false };
+    if (phaseRef.current !== "running" || swipe.current) return;
+    swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const sw = swipe.current;
-    if (!sw || sw.fired || sw.id !== e.pointerId || phaseRef.current !== "running") return;
+    if (!sw || sw.id !== e.pointerId || phaseRef.current !== "running") return;
     const dx = e.clientX - sw.x;
     const dy = e.clientY - sw.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
-    sw.fired = true;
-    actions.current.push(
-      Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide",
-    );
+    const action: Action = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide";
+    sw.x = e.clientX;
+    sw.y = e.clientY;
+    // A continuous straight swipe remains one action; a turn starts another.
+    if (sw.last === action) return;
+    sw.last = action;
+    actions.current.push(action);
   };
-  const onPointerUp = () => {
-    swipe.current = null;
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (swipe.current?.id === e.pointerId) swipe.current = null;
   };
 
   const selectMap = async (id: string) => {
