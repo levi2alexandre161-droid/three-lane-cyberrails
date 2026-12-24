@@ -132,6 +132,10 @@ service cloud.firestore {
       allow read: if isSelf(uid) || isCreator();
       allow write: if false;
     }
+    match /security_alerts/{id} {
+      allow read: if isAdmin() || isCreator();
+      allow write: if false;
+    }
     match /creator_settings/{id} {
       allow get: if signedIn() && id == 'global';
       allow list, write: if false;
