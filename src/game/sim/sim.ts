@@ -421,9 +421,9 @@ function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
 export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
   // Leave room for a precisely timed single jump over the central coin line.
   // The leading extra coin consumes part of the available airborne distance.
-  const length = Math.max(4, crossingSpeed * 0.55 - COIN_SPACING);
-  // Keep the first and last roof coins, with at least 3.2 m between centres.
-  const count = Math.max(2, Math.floor((length - 1.2) / 3.2) + 1);
+  const length = Math.max(4, crossingSpeed * 0.55 - COIN_SPACING) * 1.035;
+  // Restore the original approximate roof coin spacing.
+  const count = Math.round((length - 1.2) / 2.4) + 1;
   const spacing = (length - 1.2) / (count - 1);
   const front = SPAWN_Z - COIN_SPACING;
   for (const lane of [0, 2]) {
