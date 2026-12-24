@@ -24,6 +24,7 @@ import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { attempt, claimGift, equipMap, finishRun, gameSuspended, startRun, toAnnouncement } from "@/lib/api";
 import { db } from "@/lib/firebase";
+import { getFunctions, httpsCallable } from "firebase/functions";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
@@ -98,6 +99,29 @@ export function Game() {
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
   const [nerdolaTraining, setNerdolaTraining] = useState(false);
+  const [creatorCodeOpen, setCreatorCodeOpen] = useState(false);
+  const [creatorCodeInput, setCreatorCodeInput] = useState("");
+  const [creatorCodeBusy, setCreatorCodeBusy] = useState(false);
+  const [creatorCodeMessage, setCreatorCodeMessage] = useState("");
+  const activateReferral = async () => {
+    if (!online || !user || creatorCodeBusy) return;
+    const code = creatorCodeInput.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
+      setCreatorCodeMessage("Digite um código válido.");
+      return;
+    }
+    setCreatorCodeBusy(true);
+    setCreatorCodeMessage("");
+    try {
+      await httpsCallable(getFunctions(db().app, "us-central1"), "activateCreatorCode")({ code });
+      setCreatorCodeMessage("Código ativado com sucesso!");
+    } catch (error) {
+      const reason = error as { code?: string };
+      setCreatorCodeMessage(reason.code === "functions/already-exists" ? "Você já utilizou um código de criador." :
+        reason.code === "functions/not-found" ? "Código indisponível." :
+        "Não foi possível ativar o código. Confira sua conta e tente novamente.");
+    } finally { setCreatorCodeBusy(false); }
+  };
   const [live, setLive] = useState<{ name: string; message: string } | null>(null);
   useEffect(() => {
     if (!online) { setLive(null); return; }
@@ -774,6 +798,20 @@ export function Game() {
                 </label>
               )}
 
+              <Button variant="secondary" disabled={preparing || !online || !user} onClick={() => { setCreatorCodeOpen(v => !v); setCreatorCodeMessage(""); }}>
+                Código de Criador
+              </Button>
+              {creatorCodeOpen && (
+                <section className="clear-panel space-y-2 p-3" aria-label="Código de Criador">
+                  <label className="block text-sm" htmlFor="creator-referral-code">Digite o código do influenciador</label>
+                  <input id="creator-referral-code" className="w-full rounded border bg-background p-2" value={creatorCodeInput}
+                    maxLength={40} autoComplete="off" disabled={creatorCodeBusy} onChange={e => setCreatorCodeInput(e.target.value.toUpperCase())} />
+                  <Button variant="secondary" disabled={creatorCodeBusy || !online || !user} onClick={() => void activateReferral()}>
+                    {creatorCodeBusy ? "Validando..." : "Ativar código"}
+                  </Button>
+                  <p role="status" className="text-sm">{creatorCodeMessage}</p>
+                </section>
+              )}
               <Button variant="secondary" aria-pressed={nerdolaTraining} disabled={preparing} onClick={() => setNerdolaTraining(v => !v)}>
                 Modo treino: {nerdolaTraining ? "Ativado — Nerdola" : "Desativado"}
               </Button>
