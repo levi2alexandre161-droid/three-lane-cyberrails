@@ -82,6 +82,7 @@ interface SoloState {
   slope: number;
   follow: number[];
   classicLeft: number;
+  nextNerdolaAt?: number;
   infill?: { at: number; lane: number };
 }
 
@@ -299,13 +300,15 @@ function spawnSolo(s: SimState, solo: SoloState) {
   const eta = arrival(s, -SPAWN_Z, 0);
   const speed = speedAt(s, eta + 1);
   pruneWindows(s);
+  const nerdolaDue = s.time >= (solo.nextNerdolaAt ?? 20) && !solo.follow.length &&
+    availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null;
   const special =
-    solo.follow.length > 0 ||
+    nerdolaDue || solo.follow.length > 0 ||
     (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
   if (special) {
-    if (!solo.follow.length && s.time > 20 && (solo.extraSeed >>> 0) % 17 === 0) {
+    if (nerdolaDue) {
       spawnLowPlatforms(s, speedAt(s, eta));
-      roofRoll(solo);
+      solo.nextNerdolaAt = s.time + 35;
     } else spawnFormation(s, solo, eta, speedAt(s, eta));
     solo.classicLeft = 2;
     s.lastFullCoinsAt = -Infinity;
