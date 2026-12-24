@@ -172,9 +172,11 @@ export const markCreatorMilestoneDelivered = onCall({ region: 'us-central1', max
   const store = getFirestore();
   return store.runTransaction(async tx => {
     const ref = store.doc('creator_stats/' + uid);
-    const [stats, ownerSuspension, creatorSuspension] = await Promise.all([
+    const [stats, ownerSuspension, creatorSuspension, profile, settings] = await Promise.all([
       tx.get(ref), tx.get(store.doc('game_suspensions/' + auth.uid)),
-      tx.get(store.doc('game_suspensions/' + uid))
+      tx.get(store.doc('game_suspensions/' + uid)),
+      tx.get(store.doc('profiles/' + uid)),
+      tx.get(store.doc('creator_settings/global'))
     ]);
     if (ownerSuspension.exists || creatorSuspension.exists || !stats.exists ||
         (stats.get('registered_count') ?? 0) < goal) {
@@ -182,8 +184,20 @@ export const markCreatorMilestoneDelivered = onCall({ region: 'us-central1', max
     }
     const delivered = stats.get('delivered_goals') ?? [];
     if (delivered.includes(goal)) return { goal, delivered: true };
+    const defaults = {5:25000,10:50000,25:100000,50:250000,75:500000,100:1000000};
+    const amount = settings.get('goals')?.[goal] ?? defaults[goal];
+    const balance = profile.get('coins');
+    if (!profile.exists || !Number.isSafeInteger(amount) || amount < 0 || amount > 10000000 ||
+        !Number.isSafeInteger(balance) || !Number.isSafeInteger(balance + amount)) {
+      throw new HttpsError('failed-precondition', 'Recompensa ou saldo inválido.');
+    }
+    tx.update(store.doc('profiles/' + uid), { coins: FieldValue.increment(amount) });
+    tx.create(store.doc('creator_stats/' + uid + '/deliveries/' + goal), {
+      goal, amount, delivered_by: auth.uid, delivered_at: FieldValue.serverTimestamp()
+    });
     tx.update(ref, { delivered_goals: FieldValue.arrayUnion(goal),
-      last_delivery_at: FieldValue.serverTimestamp() });
+      last_delivery_at: FieldValue.serverTimestamp(),
+      ...(goal === 100 ? { custom_items_pending: true } : {}) });
     return { goal, delivered: true };
   });
 });
