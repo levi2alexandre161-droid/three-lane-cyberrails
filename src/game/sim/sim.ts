@@ -91,6 +91,7 @@ export interface SimState {
   solo?: SoloState;
   onTrain: boolean;
   time: number; // seconds survived
+  jumpBufferedUntil?: number;
   noCoinTime?: number; // Solo: first ordinary coin contact, in seconds
   speed: number;
   speedMul: number;
@@ -202,10 +203,12 @@ export function applyAction(s: SimState, a: Action): void {
   else if (a === "right") s.lane = Math.min(2, s.lane + 1);
   else if (a === "jump") {
     if (s.boostUntil > 0 && s.time <= s.boostUntil + 1e-9) {
+      s.jumpBufferedUntil = undefined;
       s.boostUntil = 0;
       s.vy = JUMP_V * 1.25;
       s.slideT = 0;
-    } else if (grounded(s)) {
+    } else if (grounded(s) && s.vy <= 0) {
+      s.jumpBufferedUntil = undefined;
       s.onTrain = false;
       if (s.solo) {
         s.solo.roof = false;
@@ -213,9 +216,12 @@ export function applyAction(s: SimState, a: Action): void {
       }
       s.vy = s.solo ? SOLO_JUMP_V : JUMP_V;
       s.slideT = 0;
+    } else {
+      s.jumpBufferedUntil = s.time + 0.15;
     }
   } else if (a === "slide") {
-    if (!grounded(s)) s.vy = FAST_FALL_V;
+    s.jumpBufferedUntil = undefined;
+    if (!grounded(s) || s.vy > 0) s.vy = FAST_FALL_V;
     s.slideT = SLIDE_TIME;
   }
 }
@@ -824,6 +830,10 @@ export function step(s: SimState, dtRaw: number): void {
 }
 
 function advance(s: SimState, dt: number): void {
+  if (s.jumpBufferedUntil !== undefined) {
+    if (s.time > s.jumpBufferedUntil) s.jumpBufferedUntil = undefined;
+    else if (grounded(s) && s.vy <= 0) applyAction(s, "jump");
+  }
   const oldX = s.x;
   const oldY = s.y;
   const diving = s.slideT > 0 && s.vy < 0;
