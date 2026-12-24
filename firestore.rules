@@ -370,6 +370,12 @@ service cloud.firestore {
     }
 
     // ---------- Top Global (public): a copy of the profile's public fields ----------
+    // Shared leaderboard is published exclusively by the Admin SDK.
+    match /ranking_cache/{id} {
+      allow get: if id == 'global';
+      allow list, write: if false;
+    }
+
     match /ranking/{uid} {
       allow read: if true;
       allow create, update: if (isAdmin() && !exists(/databases/$(database)/documents/game_suspensions/$(uid))) || (isSelf(uid)
