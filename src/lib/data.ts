@@ -233,6 +233,7 @@ export const skinsQuery = queryOptions({
 
 export const mapsQuery = queryOptions({
   queryKey: ["maps", "published"],
+  staleTime: 5 * 60 * 1000,
   queryFn: async () => {
     const snap = await getDocs(
       query(
@@ -251,6 +252,7 @@ export const mapsQuery = queryOptions({
 
 export const announcementsQuery = queryOptions({
   queryKey: ["announcements", "active"],
+  staleTime: 5 * 60 * 1000,
   queryFn: async () => {
     const snap = await getDocs(
       query(
