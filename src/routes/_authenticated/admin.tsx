@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc } from "firebase/firestore";
+import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc, query, where, limit, startAfter, type QueryDocumentSnapshot, type DocumentData } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -978,6 +978,7 @@ function CreatorReferralManagement() {
   };
   return <section className="panel space-y-4 p-4">
     <h2 className="text-xl font-bold">Gestão de Influenciadores</h2>
+    <CreatorReferralHistory />
     <Field label="UID do influenciador"><Input value={uid} onChange={e => setUid(e.target.value)} /></Field>
     <Field label="Código de criador"><Input value={code} maxLength={40} onChange={e => setCode(e.target.value.toUpperCase())} /></Field>
     <Button disabled={busy || !uid.trim() || !code.trim()} onClick={() => void call("manageCreatorCode", {uid:uid.trim(),code:code.trim(),active:true})}>Criar ou substituir código</Button>
@@ -1034,5 +1035,38 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
         {stats.data.custom_items_pending === true && <p>Skin e capa personalizadas aguardando entrega.</p>}
       </>}
     <Button variant="secondary" onClick={() => void stats.refetch()}>Atualizar progresso</Button>
+  </section>;
+}
+
+
+function CreatorReferralHistory() {
+  const [cursor, setCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [filter, setFilter] = useState("");
+  const history = useQuery({
+    queryKey: ["creator-referral-history", filter, cursor?.id ?? ""],
+    queryFn: async () => {
+      const base = collection(db(), "creator_referrals");
+      const constraints = filter.trim() ? [where("creator_uid", "==", filter.trim())] : [];
+      const q = cursor ? query(base, ...constraints, startAfter(cursor), limit(50)) : query(base, ...constraints, limit(50));
+      return (await getDocs(q)).docs;
+    },
+    staleTime: 60000,
+  });
+  return <section className="rounded border p-3 space-y-2">
+    <h3 className="font-bold">Histórico de indicações</h3>
+    <Field label="Filtrar pelo UID do influenciador"><Input value={filter} onChange={e => {setFilter(e.target.value);setCursor(null);}} /></Field>
+    {history.isError && <p role="alert">Não foi possível carregar o histórico.</p>}
+    {history.data?.map(d => {
+      const row = d.data();
+      const date = row.created_at?.toDate?.();
+      return <article key={d.id} className="border-b py-2 text-sm break-all">
+        <p className="font-medium">{String(row.display_name ?? "Jogador")}</p>
+        <p>UID: {d.id}</p><p>Influenciador: {String(row.creator_uid ?? "")}</p>
+        <p>Código: {String(row.code ?? "")}</p>
+        <p>{date ? date.toLocaleString("pt-BR", {timeZone:"America/Sao_Paulo"}) : "Data indisponível"}</p>
+      </article>;
+    })}
+    <Button variant="secondary" disabled={!cursor} onClick={() => setCursor(null)}>Primeira página</Button>
+    <Button variant="secondary" disabled={(history.data?.length ?? 0) < 50} onClick={() => {const last = history.data?.at(-1);if(last)setCursor(last);}}>Próxima página</Button>
   </section>;
 }
