@@ -304,7 +304,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
     (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
   if (special) {
     if (!solo.follow.length && s.time > 20 && (solo.extraSeed >>> 0) % 17 === 0) {
-      spawnLowPlatforms(s);
+      spawnLowPlatforms(s, speedAt(s, eta));
       roofRoll(solo);
     } else spawnFormation(s, solo, eta, speedAt(s, eta));
     solo.classicLeft = 2;
@@ -400,13 +400,18 @@ function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
   }
 }
 
-export function spawnLowPlatforms(s: SimState) {
+export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
+  // Scale the formation with the predicted arrival speed, not the spawn speed.
+  const length = Math.max(12, Math.min(24, 12 + (crossingSpeed - 14) * 0.75));
+  const count = Math.round((length - 1.2) / 2.4) + 1;
+  const spacing = (length - 1.2) / (count - 1);
   const front = SPAWN_Z - COIN_SPACING;
   for (const lane of [0, 2]) {
-    const platform = add(s, "train", lane, front - LOW_PLATFORM_LEN / 2, LOW_PLATFORM_LEN, 0, undefined, 0);
+    const platform = add(s, "train", lane, front - length / 2, length, 0, undefined, 0);
     platform.platform = "white-low";
     const line = s.nextId;
-    for (let offset = 0.6; offset <= LOW_PLATFORM_LEN - 0.6; offset += 2.4) {
+    for (let i = 0; i < count; i++) {
+      const offset = 0.6 + i * spacing;
       const coin = add(s, "coin", lane, front - offset, COIN_R * 2, 0, line, 0);
       coin.y = LOW_PLATFORM_H + COIN_Y;
       coin.carrier = platform;
@@ -414,7 +419,7 @@ export function spawnLowPlatforms(s: SimState) {
     }
   }
   const line = s.nextId;
-  for (let offset = -COIN_SPACING; offset <= LOW_PLATFORM_LEN - 2 * COIN_SPACING; offset += COIN_SPACING) {
+  for (let offset = -COIN_SPACING; offset <= length - 0.6; offset += COIN_SPACING) {
     add(s, "coin", 1, front - offset, COIN_R * 2, 0, line, 0);
   }
 }
