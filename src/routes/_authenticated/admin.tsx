@@ -89,7 +89,7 @@ function AdminPage() {
   const promoter = usePromoter(user?.id);
   if (loading) return <SiteShell title="Painel Admin">{null}</SiteShell>;
   if (promoter && user && me && !me.isAdmin) {
-    return <SiteShell title="Painel do Divulgador" wide><PromoterPanel uid={user.id} name={me.profile.display_name} />{import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && <IndividualCreatorReferrals uid={user.id} />}</SiteShell>;
+    return <SiteShell title="Painel do Divulgador" wide><PromoterPanel uid={user.id} name={me.profile.display_name} />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <IndividualCreatorReferrals uid={user.id} />}</SiteShell>;
   }
   if (!me?.isAdmin) {
     return (
@@ -110,13 +110,13 @@ function AdminPage() {
           <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="security">Alertas Antitrapaça</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
-          {import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
+          {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview"><Overview />{import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
+        <TabsContent value="overview"><Overview />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
         {isCreator(user) && <>
           <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
-          {import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>}
+          {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>}
           <TabsContent value="badges"><ManageInsignias /></TabsContent>
         </>}
         <TabsContent value="security"><SecurityAlerts /></TabsContent>
