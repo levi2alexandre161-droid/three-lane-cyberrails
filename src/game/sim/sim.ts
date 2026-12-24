@@ -83,6 +83,7 @@ interface SoloState {
   follow: number[];
   classicLeft: number;
   nextNerdolaAt?: number;
+  nerdolaTraining?: boolean;
   infill?: { at: number; lane: number };
 }
 
@@ -285,6 +286,14 @@ function spawnClassic(s: SimState) {
 }
 
 function spawnSolo(s: SimState, solo: SoloState) {
+  if (solo.nerdolaTraining) {
+    const first = s.entities.length;
+    const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
+    spawnLowPlatforms(s, speed);
+    const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + SPAWN_Z));
+    s.nextSpawnAt = s.distance + depth + Math.max(8, speed * 0.9);
+    return;
+  }
   // A row can need three slots of either barrier type. Never spawn invisible hazards.
   let low = 0;
   let high = 0;
