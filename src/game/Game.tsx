@@ -419,7 +419,7 @@ export function Game() {
         });
         if (duel.code) void duel.settle(id).catch(() => toast.error("Não foi possível enviar a corrida para validar o bônus."));
         void queryClient.invalidateQueries({ queryKey: ["me"] });
-        void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+        if (data.new_record) void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
     [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle, creatorRun],
