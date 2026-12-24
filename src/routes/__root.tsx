@@ -138,7 +138,7 @@ function MaintenanceScreen() {
         <h2 className="text-2xl font-bold">Em manutenção</h2>
         <p>Estamos atualizando nossos servidores para melhorar a estabilidade do jogo.</p>
         <p className="text-sm text-cyan-200">Previsão de retorno: 25/12, durante a tarde.</p>
-        <p className="text-sm text-gray-400">Obrigado pela paciência!</p>
+        <p className="text-sm text-gray-300">Eu, Levi, criador do jogo, peço desculpas pelo transtorno. Estamos trabalhando para que, após a manutenção, esse problema não volte a ocorrer. Obrigado pela paciência!</p>
       </section>
     </main>
   );
