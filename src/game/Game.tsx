@@ -798,7 +798,7 @@ export function Game() {
                 </label>
               )}
 
-              {import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && <>
+              {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <>
               <Button variant="secondary" disabled={preparing || !online || !user} onClick={() => { setCreatorCodeOpen(v => !v); setCreatorCodeMessage(""); }}>
                 Código de Criador
               </Button>
