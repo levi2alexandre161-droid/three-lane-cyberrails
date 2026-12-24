@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onValueWritten } from 'firebase-functions/v2/database';
 import { validateSettlement } from './settlement.js';
 
@@ -47,4 +48,29 @@ export const settleCyberDuel = onValueWritten({
   });
   // Retries re-publish the receipt without paying twice after a partial RTDB failure.
   if (result) await roomRef.child('result').set(result);
+});
+
+// Server-only shared leaderboard; independent of the duel settlement function.
+export const refreshGlobalRanking = onSchedule({
+  schedule: 'every 5 minutes',
+  timeZone: 'UTC',
+  region: 'us-central1',
+  maxInstances: 1,
+}, async (event) => {
+  const store = getFirestore();
+  const slot = Math.floor(Date.parse(event.scheduleTime) / 300000) * 300000;
+  if (!Number.isFinite(slot)) throw new Error('Invalid schedule time');
+  const target = store.doc('ranking_cache/global');
+  const snap = await store.collection('ranking').orderBy('best_time_ms', 'desc').limit(100).get();
+  const players = snap.docs.map((d, i) => ({
+    id: d.id,
+    display_name: String(d.get('display_name') ?? 'Jogador'),
+    best_time_ms: Number(d.get('best_time_ms') ?? 0),
+    position: i + 1,
+  }));
+  await store.runTransaction(async tx => {
+    const previous = await tx.get(target);
+    if ((previous.get('slot') ?? -1) >= slot) return;
+    tx.set(target, { players, slot, updated_at: FieldValue.serverTimestamp(), next_update_ms: slot + 300000 });
+  });
 });
