@@ -798,6 +798,7 @@ export function Game() {
                 </label>
               )}
 
+              {import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true" && <>
               <Button variant="secondary" disabled={preparing || !online || !user} onClick={() => { setCreatorCodeOpen(v => !v); setCreatorCodeMessage(""); }}>
                 Código de Criador
               </Button>
@@ -812,6 +813,7 @@ export function Game() {
                   <p role="status" className="text-sm">{creatorCodeMessage}</p>
                 </section>
               )}
+              </>}
               <Button variant="secondary" aria-pressed={nerdolaTraining} disabled={preparing} onClick={() => setNerdolaTraining(v => !v)}>
                 Modo treino: {nerdolaTraining ? "Ativado — Nerdola" : "Desativado"}
               </Button>
