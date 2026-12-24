@@ -156,3 +156,34 @@ export const activateCreatorCode = onCall({ region: 'us-central1', maxInstances:
     return { code, status: 'registered' };
   });
 });
+
+
+// Owner-only milestone acknowledgement; delivery remains manual.
+export const markCreatorMilestoneDelivered = onCall({ region: 'us-central1', maxInstances: 5 }, async request => {
+  const auth = request.auth;
+  if (!auth || auth.uid !== 'ZA1beawdjWWozW9QTCtb8raS5YI2' || auth.token.email_verified !== true ||
+      String(auth.token.email).toLowerCase() !== 'levi2alexandre161@gmail.com') {
+    throw new HttpsError('permission-denied', 'Somente o dono pode confirmar entregas.');
+  }
+  const { uid, goal } = request.data ?? {};
+  if (typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid) || ![5,10,25,50,75,100].includes(goal)) {
+    throw new HttpsError('invalid-argument', 'Meta inválida.');
+  }
+  const store = getFirestore();
+  return store.runTransaction(async tx => {
+    const ref = store.doc('creator_stats/' + uid);
+    const [stats, ownerSuspension, creatorSuspension] = await Promise.all([
+      tx.get(ref), tx.get(store.doc('game_suspensions/' + auth.uid)),
+      tx.get(store.doc('game_suspensions/' + uid))
+    ]);
+    if (ownerSuspension.exists || creatorSuspension.exists || !stats.exists ||
+        (stats.get('registered_count') ?? 0) < goal) {
+      throw new HttpsError('failed-precondition', 'Meta indisponível.');
+    }
+    const delivered = stats.get('delivered_goals') ?? [];
+    if (delivered.includes(goal)) return { goal, delivered: true };
+    tx.update(ref, { delivered_goals: FieldValue.arrayUnion(goal),
+      last_delivery_at: FieldValue.serverTimestamp() });
+    return { goal, delivered: true };
+  });
+});
