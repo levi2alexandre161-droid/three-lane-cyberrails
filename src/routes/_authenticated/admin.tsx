@@ -997,6 +997,7 @@ function CreatorReferralManagement() {
         }}>{item.delivered.includes(goal) ? "Entregue" : item.count < goal ? "Não atingida" : "Liberar recompensa"}</Button>
       </div>)}
       {item.customPending && <p>Entrega manual da skin e capa personalizadas pendente.</p>}
+      <CreatorPaymentHistory uid={item.uid} />
     </article>)}
   </section>;
 }
@@ -1033,6 +1034,7 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
           <p className="text-sm">{delivered.includes(goal) ? "Entregue" : count >= goal ? "Aguardando liberação do dono" : "Em progresso"}</p>
         </div>)}
         {stats.data.custom_items_pending === true && <p>Skin e capa personalizadas aguardando entrega.</p>}
+        <CreatorPaymentHistory uid={uid} />
       </>}
     <Button variant="secondary" onClick={() => void stats.refetch()}>Atualizar progresso</Button>
   </section>;
@@ -1068,5 +1070,32 @@ function CreatorReferralHistory() {
     })}
     <Button variant="secondary" disabled={!cursor} onClick={() => setCursor(null)}>Primeira página</Button>
     <Button variant="secondary" disabled={(history.data?.length ?? 0) < 50} onClick={() => {const last = history.data?.at(-1);if(last)setCursor(last);}}>Próxima página</Button>
+  </section>;
+}
+
+
+function CreatorPaymentHistory({uid}: {uid: string}) {
+  const [open, setOpen] = useState(false);
+  const receipts = useQuery({
+    queryKey: ["creator-payment-history", uid],
+    queryFn: async () => (await getDocs(collection(db(), "creator_stats", uid, "deliveries"))).docs.map(d => ({
+      id: d.id, goal: Number(d.get("goal")), amount: Number(d.get("amount")),
+      date: d.get("delivered_at")?.toDate?.() as Date | undefined,
+    })).sort((a,b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0)),
+    enabled: open,
+    staleTime: 60000,
+  });
+  return <section className="space-y-2">
+    <Button variant="secondary" onClick={() => { if (!open) void receipts.refetch(); setOpen(v => !v); }}>{open ? "Fechar histórico de pagamentos" : "Histórico de pagamentos"}</Button>
+    {open && <>
+      {receipts.isPending && <p>Carregando pagamentos...</p>}
+      {receipts.isError && <p role="alert">Não foi possível carregar os pagamentos.</p>}
+      {receipts.data?.length === 0 && <p>Nenhum pagamento registrado.</p>}
+      {receipts.data?.map(row => <div key={row.id} className="rounded border p-2 text-sm">
+        <p>Meta: {row.goal} jogadores</p>
+        <p>{row.amount.toLocaleString("pt-BR")} moedas entregues</p>
+        <p>{row.date?.toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}) ?? "Data indisponível"}</p>
+      </div>)}
+    </>}
   </section>;
 }
