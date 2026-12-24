@@ -112,6 +112,27 @@ service cloud.firestore {
       allow delete: if isSelf(uid) || isCreator();
     }
 
+    // Creator referrals are separate from promotional redemption codes.
+    // Only trusted Cloud Functions may mutate these documents.
+    match /creator_codes/{code} {
+      allow read: if isCreator();
+      allow write: if false;
+    }
+    match /creator_referrals/{uid} {
+      allow get: if isSelf(uid) || isCreator();
+      allow list: if isCreator();
+      allow write: if false;
+    }
+    match /creator_stats/{uid} {
+      allow get: if isSelf(uid) || isCreator();
+      allow list: if isCreator();
+      allow write: if false;
+    }
+    match /creator_settings/{id} {
+      allow get: if signedIn() && id == 'global';
+      allow list, write: if false;
+    }
+
     // ---------- game constants ----------
     // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
     function skinPrices() {
