@@ -1,3 +1,4 @@
+
 import { arrayRemove, arrayUnion, collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy,
   query, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { useEffect, useState } from "react";
@@ -49,7 +50,7 @@ export async function createPromoterCode(uid: string, raw: string, items: string
     if ((await tx.get(codeRef)).exists()) throw new GameError("Já existe um código com esse nome.");
     const quota = (await tx.get(quotaRef)).data();
     const count = quota?.["day"] === day ? Number(quota["count"]) + 1 : 1;
-    if (count > 2) throw new GameError("Você já criou dois códigos hoje.");
+    if (count > 10) throw new GameError("Você já criou 10 códigos hoje. Seu limite será renovado à meia-noite, no horário de Brasília.");
     tx.set(quotaRef, { day, count, code, at: serverTimestamp() });
     tx.set(codeRef, { created_by: uid, created_at: serverTimestamp(), reward_coins: 0,
       reward_skin: null, reward_map: null, reward_skins: ids("skin"), reward_capes: ids("cape"),
