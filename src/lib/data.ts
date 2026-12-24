@@ -85,9 +85,9 @@ async function topPlayers(): Promise<RankingPlayer[]> {
     try {
       const shared = await getDocFromServer(doc(db(), "ranking_cache", "global"));
       const value = shared.data();
-      const next = Number(value?.next_update_ms);
-      if (Array.isArray(value?.players) && Number.isFinite(next) && next > Date.now() - RANKING_CACHE_MS) {
-        const players = value.players.map((p: { id: unknown; display_name?: unknown; best_time_ms?: unknown }, i: number): RankingPlayer => ({
+      const next = Number(value?.["next_update_ms"]);
+      if (Array.isArray(value?.["players"]) && Number.isFinite(next) && next > Date.now() - RANKING_CACHE_MS) {
+        const players = value["players"].map((p: { id: unknown; display_name?: unknown; best_time_ms?: unknown }, i: number): RankingPlayer => ({
           id: String(p.id),
           display_name: String(p.display_name ?? "Jogador"),
           best_time_ms: Number(p.best_time_ms ?? 0),
