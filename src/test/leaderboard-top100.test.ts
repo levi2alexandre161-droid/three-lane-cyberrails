@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { leaderboardQuery } from "@/lib/data";
 
 const firestore = vi.hoisted(() => ({
@@ -13,13 +13,20 @@ vi.mock("firebase/firestore", async original => ({
   orderBy: () => null,
   limit: (count: number) => { firestore.cap = count; return count; },
   query: (...parts: unknown[]) => parts,
+  doc: (_: unknown, ...path: string[]) => path.join("/"),
+  getDocFromServer: async () => ({ data: () => undefined }),
   getDocs: async () => ({ docs: firestore.docs.slice(0, firestore.cap) }),
 }));
 
+let now = Date.now();
 beforeEach(() => {
+  now += 600000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
   firestore.board = "";
   firestore.cap = 0;
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 it.each([0, 2, 100, 125])("reads up to 100 official positions when %i players exist", async count => {
   firestore.docs = Array.from({ length: count }, (_, i) => ({
