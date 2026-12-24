@@ -91,7 +91,7 @@ export interface SimState {
   solo?: SoloState;
   onTrain: boolean;
   time: number; // seconds survived
-  jumpBufferedUntil?: number;
+  jumpBufferedUntil?: number | undefined;
   noCoinTime?: number; // Solo: first ordinary coin contact, in seconds
   speed: number;
   speedMul: number;
