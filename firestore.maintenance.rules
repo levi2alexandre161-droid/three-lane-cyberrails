@@ -1,0 +1,640 @@
+rules_version = '2';
+
+// CYBER RAILS — Firestore security rules.
+// Paste this whole file in Firebase console > Firestore Database > Rules and publish it.
+// Without it the game cannot save anything (or, in test mode, anyone could cheat).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 25 December 2026, 00:00 Brasilia (03:00 UTC). Remove gate only after migration.
+    function beforeMaintenance() {
+      return request.time < timestamp.date(2026, 12, 25) + duration.value(3, 'h');
+    }
+
+    // ---------- who is asking ----------
+    function signedIn() {
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/game_suspensions/$(request.auth.uid));
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    // The owner of the game. Mirrored in src/lib/rules.ts (OWNER_EMAIL).
+    function isOwnerEmail() {
+      return signedIn() && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'levi2alexandre161@gmail.com';
+    }
+    function isCreator() {
+      return isOwnerEmail() && request.auth.uid == 'ZA1beawdjWWozW9QTCtb8raS5YI2';
+    }
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/user_roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/user_roles/$(request.auth.uid)).data.role == 'admin';
+    }
+    function isPromoter(uid) {
+      return exists(/databases/$(database)/documents/promoters/$(uid))
+        && get(/databases/$(database)/documents/promoters/$(uid)).data.isAdmin == true;
+    }
+    function promoterSkinIds() {
+      return ['corredor', 'kage', 'enaljack', 'yuri22', 'arlequim', 'coringa', 'dona19',
+        'apex07', 'frost', 'frosty', 'elfo', 'noel-drip', 'tung-tung-sahur', 'skibidi-toilet', 'baiacu-reef'];
+    }
+    function validCodePack(c) {
+      let skins = c.get('reward_skins', []);
+      let capes = c.get('reward_capes', []);
+      let trails = c.get('reward_trails', []);
+      return skins is list && capes is list && trails is list
+        && capes.hasOnly(['rena', 'glacial', 'real'])
+        && trails.hasOnly(trailPrices().keys())
+        && skins.hasOnly(promoterSkinIds());
+    }
+    function promoCodePath(code) {
+      return /databases/$(database)/documents/codes/$(code);
+    }
+    function quotaPath(uid) {
+      return /databases/$(database)/documents/promoter_code_quotas/$(uid);
+    }
+    function newPromoterCode(code, c) {
+      let quota = getAfter(quotaPath(request.auth.uid)).data;
+      let audit = getAfter(/databases/$(database)/documents/promoter_code_audit/$(code)).data;
+      return signedIn() && isPromoter(request.auth.uid)
+        && c.keys().hasOnly(['created_by', 'created_at', 'reward_coins', 'reward_skin', 'reward_map',
+          'reward_skins', 'reward_capes', 'reward_trails', 'uses', 'max_uses', 'active', 'expires_at'])
+        && validCodePack(c)
+        && c.reward_skins.size() + c.reward_capes.size() + c.reward_trails.size() in [1, 2, 3]
+        && c.created_by == request.auth.uid && c.created_at == request.time
+        && c.reward_coins == 0 && c.reward_skin == null && c.reward_map == null
+        && c.uses == 0 && c.active == true && c.expires_at == null
+        && c.max_uses is int && c.max_uses >= 1 && c.max_uses <= 50
+        && code.matches('^[A-Z0-9_-]{3,40}$')
+        && quota.code == code && quota.at == request.time
+        && audit.uid == request.auth.uid && audit.at == request.time;
+    }
+    function validQuota(uid, before, after) {
+      let day = after.day;
+      let utc = request.time.toMillis() - 10800000;
+      let code = promoCodePath(after.code);
+      return isSelf(uid) && isPromoter(uid)
+        && after.keys().hasOnly(['day', 'count', 'code', 'at'])
+        && after.at == request.time && day is int
+        && utc >= day * 86400000 && utc < (day + 1) * 86400000
+        && after.count == (before.get('day', -1) == day ? before.count + 1 : 1)
+        && after.count <= 10
+        && after.code.matches('^[A-Z0-9_-]{3,40}$')
+        && !exists(code) && getAfter(code).data.created_by == uid
+        && getAfter(code).data.created_at == request.time;
+    }
+    match /promoters/{uid} {
+      allow get: if beforeMaintenance() && (isSelf(uid) || isCreator());
+      allow list: if beforeMaintenance() && (isCreator());
+      allow create, update: if beforeMaintenance() && (isCreator()
+        && request.resource.data.keys().hasOnly(['isAdmin'])
+        && request.resource.data.isAdmin is bool);
+    }
+    match /promoter_code_quotas/{uid} {
+      allow get: if beforeMaintenance() && (isSelf(uid) || isCreator());
+      allow create: if beforeMaintenance() && (validQuota(uid, {}, request.resource.data));
+      allow update: if beforeMaintenance() && (validQuota(uid, resource.data, request.resource.data));
+    }
+    match /promoter_code_audit/{code} {
+      allow read: if beforeMaintenance() && (isCreator() || (signedIn() && resource.data.uid == request.auth.uid));
+      allow create: if beforeMaintenance() && (signedIn() && isPromoter(request.auth.uid)
+        && request.resource.data.keys().hasOnly(['uid', 'at'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.at == request.time
+        && !exists(promoCodePath(code))
+        && getAfter(promoCodePath(code)).data.created_by == request.auth.uid
+        && getAfter(promoCodePath(code)).data.created_at == request.time);
+    }
+    match /promoter_live/{uid} {
+      allow read: if beforeMaintenance() && (true);
+      allow create, update: if beforeMaintenance() && (isSelf(uid) && isPromoter(uid)
+        && request.resource.data.keys().hasOnly(['name', 'message', 'at'])
+        && request.resource.data.at == request.time
+        && request.resource.data.name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.message is string && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 100);
+      allow delete: if beforeMaintenance() && (isSelf(uid) || isCreator());
+    }
+
+    // Creator referrals are separate from promotional redemption codes.
+    // Only trusted Cloud Functions may mutate these documents.
+    match /creator_codes/{code} {
+      allow read: if beforeMaintenance() && (isCreator());
+      allow write: if beforeMaintenance() && (false);
+    }
+    match /creator_referrals/{uid} {
+      allow get: if beforeMaintenance() && (isSelf(uid) || isCreator());
+      allow list: if beforeMaintenance() && (isCreator());
+      allow write: if beforeMaintenance() && (false);
+    }
+    match /creator_stats/{uid} {
+      allow get: if beforeMaintenance() && (isSelf(uid) || isCreator());
+      allow list: if beforeMaintenance() && (isCreator());
+      allow write: if beforeMaintenance() && (false);
+    }
+    match /creator_stats/{uid}/deliveries/{goal} {
+      allow read: if beforeMaintenance() && (isSelf(uid) || isCreator());
+      allow write: if beforeMaintenance() && (false);
+    }
+    match /security_alerts/{id} {
+      allow read: if beforeMaintenance() && (isAdmin() || isCreator());
+      allow write: if beforeMaintenance() && (false);
+    }
+    match /creator_settings/{id} {
+      allow get: if beforeMaintenance() && (signedIn() && id == 'global');
+      allow list, write: if beforeMaintenance() && (false);
+    }
+
+    // ---------- game constants ----------
+    // Characters sold for coins and their prices. Mirrored in src/game/catalog.ts.
+    function skinPrices() {
+      return {
+        'kage': 10000, 'enaljack': 25000, 'yuri22': 30000,
+        'arlequim': 42000, 'coringa': 48000, 'dona19': 50000,
+        'apex07': 40000, 'frost': 40000,
+        'tung-tung-sahur': 75000, 'skibidi-toilet': 40000, 'baiacu-reef': 32000
+      };
+    }
+    function trailPrices() {
+      return { 'flame': 15000, 'blizzard': 20000, 'cyber': 25000, 'champion': 35000, 'dragon': 45000 };
+    }
+    function trails() {
+      return ['money', 'natal', 'alvinegra'];
+    }
+    // Reward for a run of d milliseconds. Mirrored in src/game/sim/reward.ts:
+    // floor(seconds * min(10, 1 + floor(seconds / 10) * 0.5)), written with whole numbers.
+    function rewardFor(d) {
+      let s = d / 1000;
+      let twiceMult = (s / 10) + 2 > 20 ? 20 : (s / 10) + 2;
+      return (s * twiceMult) / 2;
+    }
+    function codeOpen(c) {
+      return c.active == true
+        && (c.expires_at == null || c.expires_at > request.time)
+        && (c.max_uses == null || c.uses < c.max_uses);
+    }
+
+    // ---------- profiles ----------
+    function profileKeys() {
+      return ['display_name', 'email', 'coins', 'best_time_ms', 'runs_count', 'equipped_skin',
+        'equipped_map', 'equipped_trail', 'owned_skins', 'owned_maps', 'last_run', 'last_code',
+        'created_at'];
+    }
+    function validName(n) {
+      return n is string && n.size() >= 1 && n.size() <= 24;
+    }
+    function newProfile(d) {
+      return d.keys().hasAll(profileKeys()) && d.keys().hasOnly(profileKeys())
+        && validName(d.display_name)
+        && d.email == request.auth.token.email
+        && d.coins == 0 && d.best_time_ms == 0 && d.runs_count == 0
+        && d.equipped_skin == 'corredor' && d.equipped_map == null && d.equipped_trail == null
+        && d.owned_skins == ['corredor'] && d.owned_maps == []
+        && d.last_run == null && d.last_code == null
+        && d.created_at == request.time;
+    }
+    function mapAllowed(mapId, owned) {
+      let m = get(/databases/$(database)/documents/maps/$(mapId)).data;
+      return m.published == true && (m.is_free == true || mapId in owned);
+    }
+    // True for every change a player may make: what is equipped and the name must always be valid.
+    function profileBasics(old, new) {
+      return new.keys().hasAll(profileKeys()) && new.keys().hasOnly(profileKeys().concat([
+          'owned_trails', 'christmas_tokens', 'last_gift', 'owned_capes', 'equipped_cape',
+          'owned_holiday_badges', 'equipped_badge']))
+        && new.get('christmas_tokens', 0) is int && new.get('christmas_tokens', 0) >= 0
+        && new.get('owned_trails', []) is list
+        && new.email == old.email && new.created_at == old.created_at
+        && validName(new.display_name)
+        && (new.equipped_skin == 'corredor' || new.equipped_skin in new.owned_skins)
+        && (new.equipped_skin == old.equipped_skin || !(new.equipped_skin in ['volt', 'byte', 'nova', 'rex']))
+        && new.get('owned_capes', []) is list && new.get('owned_holiday_badges', []) is list
+        && (new.get('equipped_cape', null) == null || new.equipped_cape in new.get('owned_capes', []))
+        && (new.equipped_trail == null || new.equipped_trail in trails()
+            || new.equipped_trail in new.get('owned_trails', []))
+        && (new.equipped_map == old.equipped_map || new.equipped_map == null
+            || mapAllowed(new.equipped_map, new.owned_maps));
+    }
+    // 1. Only the name or what is equipped changes.
+    function plainChange(old, new) {
+      return new.coins == old.coins && new.best_time_ms == old.best_time_ms
+        && new.runs_count == old.runs_count && new.owned_skins == old.owned_skins
+        && new.owned_maps == old.owned_maps && new.last_run == old.last_run
+        && new.last_code == old.last_code;
+    }
+    // 2. Buying one character at its price.
+    function buyChange(old, new) {
+      let s = new.owned_skins[new.owned_skins.size() - 1];
+      return new.owned_skins.size() == old.owned_skins.size() + 1
+        && new.owned_skins.hasAll(old.owned_skins)
+        && !(s in old.owned_skins)
+        && s in skinPrices()
+        && new.coins == old.coins - skinPrices()[s] && new.coins >= 0
+        && new.best_time_ms == old.best_time_ms && new.runs_count == old.runs_count
+        && new.owned_maps == old.owned_maps && new.last_run == old.last_run
+        && new.last_code == old.last_code;
+    }
+    // 3. Finishing a run: coins, record and run count follow the run saved in the same write.
+    function runChange(uid, old, new) {
+      let before = get(/databases/$(database)/documents/runs/$(new.last_run)).data;
+      let after = getAfter(/databases/$(database)/documents/runs/$(new.last_run)).data;
+      return new.last_run is string && new.last_run != old.last_run
+        && before.user_id == uid && before.finished_at == null
+        && after.finished_at == request.time
+        && new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
+          + after.get('tokens', 0) - before.get('tokens', 0)
+        && new.get('owned_trails', []) == old.get('owned_trails', [])
+        && new.coins == old.coins + after.reward
+        && new.runs_count == old.runs_count + 1
+        && new.best_time_ms == (!after.get('no_rank', false) && after.duration_ms > old.best_time_ms
+          ? after.duration_ms : old.best_time_ms)
+        && new.owned_skins == old.owned_skins && new.owned_maps == old.owned_maps
+        && new.last_code == old.last_code;
+    }
+    // 4. Redeeming a code once: the rewards are exactly the ones written on the code.
+    function codeChange(uid, old, new) {
+      let c = get(/databases/$(database)/documents/codes/$(new.last_code)).data;
+      let redemption = /databases/$(database)/documents/codes/$(new.last_code)/redemptions/$(uid);
+      return new.last_code is string && new.last_code != old.last_code
+        && codeOpen(c)
+        && !exists(redemption) && existsAfter(redemption)
+        && getAfter(/databases/$(database)/documents/codes/$(new.last_code)).data.uses == c.uses + 1
+        && new.coins == old.coins + c.reward_coins
+        && c.get('reward_tokens', 0) is int && c.get('reward_tokens', 0) >= 0
+        && new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0) + c.get('reward_tokens', 0)
+        && new.get('owned_trails', []).toSet() == old.get('owned_trails', []).concat(c.get('reward_trails', [])).toSet()
+        && new.get('owned_capes', []).toSet() == old.get('owned_capes', []).concat(c.get('reward_capes', [])).toSet()
+        && new.get('owned_holiday_badges', []) == old.get('owned_holiday_badges', [])
+        && new.get('last_gift', null) == old.get('last_gift', null)
+        && new.owned_skins.toSet() == old.owned_skins.concat(c.get('reward_skins', []))
+          .concat(c.reward_skin == null ? [] : [c.reward_skin]).toSet()
+        && (c.reward_skin == null || (c.reward_skin in new.owned_skins
+          && !(c.reward_skin in ['volt', 'byte', 'nova', 'rex'])))
+        && new.owned_maps.hasAll(old.owned_maps)
+        && new.owned_maps.toSet().difference(old.owned_maps.toSet()).hasOnly([c.reward_map].toSet())
+        && (c.reward_map == null || c.reward_map in new.owned_maps)
+        && new.best_time_ms == old.best_time_ms && new.runs_count == old.runs_count
+        && new.last_run == old.last_run;
+    }
+    // Only one gift per claim, linked to a live run and throttled across devices.
+    function giftChange(uid, old, new) {
+      let gift = new.last_gift;
+      let run = /databases/$(database)/documents/runs/$(gift.run);
+      let before = get(run).data;
+      return new.diff(old).affectedKeys().hasOnly(['christmas_tokens', 'last_gift'])
+        && gift.keys().hasOnly(['run', 'at']) && gift.at == request.time
+        && (!('last_gift' in old) || gift.at.toMillis() >= old.last_gift.at.toMillis() + 19000)
+        && new.christmas_tokens == old.get('christmas_tokens', 0) + 1
+        && before.user_id == uid && before.finished_at == null
+        && getAfter(run).data.finished_at == null
+        && getAfter(run).data.tokens == before.get('tokens', 0) + 1;
+    }
+    function shopChange(old, new) {
+      let changed = new.diff(old).affectedKeys();
+      let cost = old.get('christmas_tokens', 0) - new.get('christmas_tokens', 0);
+      let trail = new.equipped_trail;
+      let owned = old.get('owned_trails', []);
+      return (eventOpen() && changed.hasOnly(['christmas_tokens', 'coins'])
+          && ((cost == 3 && new.coins == old.coins + 1500)
+           || (cost == 8 && new.coins == old.coins + 5000)))
+        || (eventOpen() && changed.hasOnly(['christmas_tokens', 'owned_skins']) && cost == 25
+          && !('frost' in old.owned_skins) && new.owned_skins == old.owned_skins.concat(['frost']))
+        || (changed.hasOnly(['christmas_tokens', 'coins', 'owned_trails', 'equipped_trail'])
+          && trail is string && trail in trailPrices() && !(trail in owned)
+          && new.get('owned_trails', []) == owned.concat([trail])
+          && ((cost == 0 && new.coins == old.coins - trailPrices()[trail] && new.coins >= 0)
+           || (eventOpen() && cost == 15 && trail == 'blizzard' && new.coins == old.coins)));
+    }
+    function eventOpen() {
+      return request.time >= timestamp.date(2026, 12, 22) + duration.value(3, 'h')
+        && request.time < timestamp.date(2026, 12, 28) + duration.value(3, 'h');
+    }
+    function holidayBuy(old, next, field, prices) {
+      let items = next.get(field, []);
+      let previous = old.get(field, []);
+      let item = items.size() > previous.size() ? items[items.size() - 1] : '';
+      return item in prices && !(item in previous)
+        && items == previous.concat([item])
+        && next.diff(old).affectedKeys().hasOnly([field, 'christmas_tokens'])
+        && next.christmas_tokens == old.get('christmas_tokens', 0) - prices[item];
+    }
+    function badgeAllowed(uid, p) {
+      let badge = p.get('equipped_badge', null);
+      return badge == null
+        || (badge == 'dono'
+          ? (isCreator() && request.auth.uid == uid)
+          : (badge in p.get('owned_holiday_badges', [])
+            || (exists(/databases/$(database)/documents/player_badges/$(uid))
+              && badge in get(/databases/$(database)/documents/player_badges/$(uid)).data.get('badges', []))));
+    }
+    function holidayInventoryUnchanged(old, next) {
+      return next.get('owned_capes', []) == old.get('owned_capes', [])
+        && next.get('owned_holiday_badges', []) == old.get('owned_holiday_badges', []);
+    }
+    function ownProfileUpdate(uid) {
+      let old = resource.data;
+      let new = request.resource.data;
+      return profileBasics(old, new)
+        && (new.get('equipped_badge', null) == old.get('equipped_badge', null) || badgeAllowed(uid, new))
+        && ((eventOpen() && (
+            holidayBuy(old, new, 'owned_skins', {'frosty': 60, 'elfo': 90, 'noel-drip': 130})
+            || holidayBuy(old, new, 'owned_capes', {'rena': 35, 'glacial': 55, 'real': 75})
+            || holidayBuy(old, new, 'owned_holiday_badges', {'floco': 25, 'estrela': 45})))
+          || (new.last_code != old.last_code && codeChange(uid, old, new))
+          || (holidayInventoryUnchanged(old, new) && (new.get('last_gift', null) != old.get('last_gift', null)
+          ? giftChange(uid, old, new)
+          : ((new.last_run != old.last_run && runChange(uid, old, new))
+          || shopChange(old, new)
+          || (new.get('christmas_tokens', 0) == old.get('christmas_tokens', 0)
+            && new.get('owned_trails', []) == old.get('owned_trails', [])
+            && (plainChange(old, new) || buyChange(old, new)))))));
+    }
+
+    match /profiles/{uid} {
+      allow read: if beforeMaintenance() && (isSelf(uid) || isAdmin());
+      allow create: if beforeMaintenance() && (isSelf(uid) && newProfile(request.resource.data));
+      allow update: if beforeMaintenance() && ((isSelf(uid) && ownProfileUpdate(uid)) || (isAdmin()
+        && (uid != 'ZA1beawdjWWozW9QTCtb8raS5YI2' || isCreator())));
+      allow delete: if beforeMaintenance() && (false);
+    }
+
+    // ---------- admin role ----------
+    // Only the owner's confirmed e-mail can create its own admin role; nobody can edit or remove it.
+    match /user_roles/{uid} {
+      allow read: if beforeMaintenance() && (isSelf(uid) || isAdmin());
+      allow create: if beforeMaintenance() && (isSelf(uid) && isOwnerEmail()
+        && request.resource.data.keys().hasOnly(['role']) && request.resource.data.role == 'admin');
+      allow update, delete: if beforeMaintenance() && (false);
+    }
+
+    // ---------- badges (public) ----------
+    match /player_badges/{uid} {
+      allow read: if beforeMaintenance() && (true);
+      allow write: if beforeMaintenance() && (isCreator());
+    }
+    match /badge_definitions/{id} {
+      allow read: if beforeMaintenance() && (true);
+      allow create, update: if beforeMaintenance() && (isCreator()
+        && request.resource.data.keys().hasOnly(['name', 'icon', 'color', 'glow'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+        && request.resource.data.icon is string && request.resource.data.icon.size() <= 16
+        && request.resource.data.color.matches('^#[0-9a-fA-F]{6}$')
+        && request.resource.data.glow is bool);
+      allow delete: if beforeMaintenance() && (isCreator());
+    }
+    match /badge_display/{uid} {
+      allow read: if beforeMaintenance() && (true);
+      allow create, update: if beforeMaintenance() && (isSelf(uid)
+        && request.resource.data.keys().hasOnly(['equipped', 'purchased'])
+        && request.resource.data.purchased == (request.resource.data.equipped
+          in getAfter(/databases/$(database)/documents/profiles/$(uid)).data.get('owned_holiday_badges', []))
+        && request.resource.data.equipped == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.get('equipped_badge', null)
+        && badgeAllowed(uid, getAfter(/databases/$(database)/documents/profiles/$(uid)).data));
+      allow delete: if beforeMaintenance() && (isSelf(uid) || isCreator());
+    }
+    match /game_suspensions/{uid} {
+      allow get: if beforeMaintenance() && ((request.auth != null && request.auth.uid == uid) || isAdmin());
+      allow create, update: if beforeMaintenance() && (isAdmin()
+        && uid != 'ZA1beawdjWWozW9QTCtb8raS5YI2'
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time);
+      allow delete: if beforeMaintenance() && (isAdmin());
+    }
+
+    // ---------- Top Global (public): a copy of the profile's public fields ----------
+    // Shared leaderboard is published exclusively by the Admin SDK.
+    match /ranking_cache/{id} {
+      allow get: if beforeMaintenance() && (id == 'global');
+      allow list, write: if beforeMaintenance() && (false);
+    }
+
+    match /ranking/{uid} {
+      allow read: if beforeMaintenance() && (true);
+      allow create, update: if beforeMaintenance() && ((isAdmin() && !exists(/databases/$(database)/documents/game_suspensions/$(uid))) || (isSelf(uid)
+        && request.resource.data.keys().hasOnly(['display_name', 'best_time_ms', 'equipped_skin'])
+        && request.resource.data.best_time_ms > 0
+        && request.resource.data.best_time_ms == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.best_time_ms
+        && request.resource.data.display_name == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.equipped_skin == getAfter(/databases/$(database)/documents/profiles/$(uid)).data.equipped_skin));
+      allow delete: if beforeMaintenance() && (isAdmin());
+    }
+
+    // ---------- run history ----------
+    // Server-side bounds on the reported star count, not a replay of the run.
+    function validStars(run, elapsed) {
+      let stars = run.get('stars', 0);
+      return stars is int && stars >= 0 && (stars == 0
+        || (run.duration_ms >= 2500 && stars * 1000 <= run.duration_ms * 6
+          && stars * 1000 <= elapsed * 6));
+    }
+    function christmasRunAllowed(uid, mapId) {
+      let p = get(/databases/$(database)/documents/profiles/$(uid)).data;
+      return mapId is string && p.equipped_map == mapId
+        && mapAllowed(mapId, p.owned_maps)
+        && get(/databases/$(database)/documents/maps/$(mapId)).data.name.lower() == 'natal';
+    }
+    function activeChristmasRun(uid, runId) {
+      return get(/databases/$(database)/documents/active_christmas_runs/$(uid)).data.run == runId;
+    }
+    match /active_christmas_runs/{uid} {
+      allow get: if beforeMaintenance() && (isSelf(uid));
+      allow create, update: if beforeMaintenance() && (isSelf(uid)
+        && request.resource.data.keys().hasOnly(['run'])
+        && request.resource.data.run is string
+        && getAfter(/databases/$(database)/documents/runs/$(request.resource.data.run)).data.user_id == uid
+        && getAfter(/databases/$(database)/documents/runs/$(request.resource.data.run)).data.started_at == request.time);
+    }
+    match /runs/{runId} {
+      allow read: if beforeMaintenance() && (signedIn() && (resource.data.user_id == request.auth.uid || isAdmin()));
+      allow create: if beforeMaintenance() && (signedIn()
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'christmas_map'])
+        && (!('christmas_map' in request.resource.data)
+          || (christmasRunAllowed(request.auth.uid, request.resource.data.christmas_map)
+            && getAfter(/databases/$(database)/documents/active_christmas_runs/$(request.auth.uid)).data.run == runId))
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.started_at == request.time
+        && request.resource.data.finished_at == null
+        && request.resource.data.duration_ms == null
+        && request.resource.data.reward == null);
+      allow update: if beforeMaintenance() && (signedIn()
+        && resource.data.user_id == request.auth.uid && resource.data.finished_at == null
+        && 'christmas_map' in resource.data
+        && activeChristmasRun(request.auth.uid, runId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
+        && request.resource.data.tokens == resource.data.get('tokens', 0) + 1
+        && request.time.toMillis() - resource.data.started_at.toMillis()
+          >= 20000 * request.resource.data.tokens
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_gift
+          == {'run': runId, 'at': request.time});
+      // A run is finished once, cannot last longer than the real time since it started
+      // (10 s of tolerance) and its reward is recomputed here.
+      allow update: if beforeMaintenance() && (signedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.finished_at == null
+        && request.resource.data.keys().hasOnly(['user_id', 'started_at', 'finished_at', 'duration_ms', 'reward', 'tokens', 'stars', 'creator_coins', 'christmas_map', 'no_rank'])
+        && request.resource.data.get('christmas_map', null) == resource.data.get('christmas_map', null)
+        && request.resource.data.get('no_rank', false) is bool
+        && (!request.resource.data.get('no_rank', false) || isCreator())
+        && validStars(request.resource.data, request.time.toMillis() - resource.data.started_at.toMillis())
+        && request.resource.data.get('creator_coins', 0) is int
+        && request.resource.data.get('creator_coins', 0) >= 0
+        && (request.resource.data.get('creator_coins', 0) == 0 || (isCreator()
+          && request.resource.data.creator_coins * 1000 <= request.resource.data.duration_ms * 60
+          && request.resource.data.creator_coins * 1000 <= (request.time.toMillis() - resource.data.started_at.toMillis()) * 60))
+        && request.resource.data.get('tokens', 0) is int && request.resource.data.get('tokens', 0) >= resource.data.get('tokens', 0)
+        && (request.resource.data.get('tokens', 0) == 0
+          || (('christmas_map' in resource.data
+            && (request.resource.data.tokens == resource.data.get('tokens', 0)
+              || activeChristmasRun(request.auth.uid, runId))
+            && request.resource.data.duration_ms >= 20000 * request.resource.data.tokens
+            && request.time.toMillis() - resource.data.started_at.toMillis() >= 20000 * request.resource.data.tokens)
+            || (!('christmas_map' in resource.data) && request.resource.data.tokens == resource.data.get('tokens', 0))))
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.started_at == resource.data.started_at
+        && request.resource.data.finished_at == request.time
+        && request.resource.data.duration_ms is int
+        && request.resource.data.duration_ms >= 0
+        && request.resource.data.duration_ms <= request.time.toMillis() - resource.data.started_at.toMillis() + 10000
+        && request.resource.data.reward == rewardFor(request.resource.data.duration_ms) + 10 * request.resource.data.get('stars', 0) + 10 * request.resource.data.get('creator_coins', 0)
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.last_run == runId);
+      allow delete: if beforeMaintenance() && (false);
+    }
+
+    // ---------- promo codes ----------
+    // The document id is the code itself. Players can open a code they type, never list them.
+    match /codes/{code} {
+      allow get: if beforeMaintenance() && (signedIn());
+      allow list: if beforeMaintenance() && (isAdmin() || (signedIn() && isPromoter(request.auth.uid) && resource.data.created_by == request.auth.uid));
+      allow create: if beforeMaintenance() && (isAdmin() || newPromoterCode(code, request.resource.data));
+      allow delete: if beforeMaintenance() && (isAdmin());
+      allow update: if beforeMaintenance() && (isAdmin() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uses'])
+        && request.resource.data.uses == resource.data.uses + 1
+        && codeOpen(resource.data)
+        && !exists(/databases/$(database)/documents/codes/$(code)/redemptions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/codes/$(code)/redemptions/$(request.auth.uid))));
+
+      match /redemptions/{uid} {
+        allow read: if beforeMaintenance() && (isSelf(uid) || isAdmin());
+        allow create: if beforeMaintenance() && (isSelf(uid)
+          && codeOpen(get(/databases/$(database)/documents/codes/$(code)).data)
+          && getAfter(/databases/$(database)/documents/codes/$(code)).data.uses
+             == get(/databases/$(database)/documents/codes/$(code)).data.uses + 1
+          && getAfter(/databases/$(database)/documents/profiles/$(uid)).data.last_code == code);
+        allow update: if beforeMaintenance() && (false);
+        allow delete: if beforeMaintenance() && (isAdmin());
+      }
+    }
+
+    // ---------- maps and announcements ----------
+    match /maps/{mapId} {
+      allow read: if beforeMaintenance() && (resource.data.published == true || isAdmin());
+      allow write: if beforeMaintenance() && (isAdmin());
+    }
+    match /announcements/{id} {
+      allow read: if beforeMaintenance() && (resource.data.active == true || isAdmin());
+      allow write: if beforeMaintenance() && (isAdmin());
+    }
+    match /live_controls/{id} {
+      allow read: if beforeMaintenance() && (id == 'event');
+      allow create, update: if beforeMaintenance() && (id == 'event' && isAdmin()
+        && request.resource.data.keys().hasOnly(['kind', 'at'])
+        && request.resource.data.kind in ['shield', 'storm', 'stars']
+        && request.resource.data.at == request.time);
+      allow delete: if beforeMaintenance() && (false);
+    }
+
+    // ---------- friends and casual duel invitations (rooms use RTDB) ----------
+    match /friendCodes/{code} {
+      allow get: if beforeMaintenance() && (signedIn());
+      allow list: if beforeMaintenance() && (false);
+      allow create: if beforeMaintenance() && (signedIn() && code.matches('^CR[A-Z0-9]{4}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/socialProfiles/$(request.auth.uid)).data.code == code);
+      // A reservation may only be released together with its social profile.
+      allow update: if beforeMaintenance() && (false);
+      allow delete: if beforeMaintenance() && (isSelf(resource.data.uid)
+        && !existsAfter(/databases/$(database)/documents/socialProfiles/$(request.auth.uid)));
+    }
+
+    match /socialProfiles/{uid} {
+      function related(pair) {
+        let path = /databases/$(database)/documents/friendRequests/$(pair);
+        return exists(path) && get(path).data.members.hasAll([request.auth.uid, uid]);
+      }
+      allow get: if beforeMaintenance() && (signedIn() && (isSelf(uid) || related(uid + '_' + request.auth.uid)
+        || related(request.auth.uid + '_' + uid)));
+      allow list: if beforeMaintenance() && (false);
+      allow delete: if beforeMaintenance() && (isSelf(uid)
+        && !existsAfter(/databases/$(database)/documents/friendCodes/$(resource.data.code)));
+      allow create, update: if beforeMaintenance() && (isSelf(uid)
+        && request.resource.data.keys().hasOnly(['uid','code','name','skin','best'])
+        && request.resource.data.uid == uid
+        && request.resource.data.code.matches('^CR[A-Z0-9]{4}$')
+        && (!exists(/databases/$(database)/documents/socialProfiles/$(uid)) || request.resource.data.code == resource.data.code)
+        && getAfter(/databases/$(database)/documents/friendCodes/$(request.resource.data.code)).data.uid == uid
+        && request.resource.data.name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name
+        && request.resource.data.skin == get(/databases/$(database)/documents/profiles/$(uid)).data.equipped_skin
+        && request.resource.data.best == get(/databases/$(database)/documents/profiles/$(uid)).data.best_time_ms);
+    }
+
+    match /friendRequests/{id} {
+      allow read: if beforeMaintenance() && (signedIn() && request.auth.uid in resource.data.members);
+      // A missing pair can be checked before sending without allowing document enumeration.
+      allow get: if beforeMaintenance() && (signedIn() && !exists(/databases/$(database)/documents/friendRequests/$(id)));
+      function validRequest(d) {
+        return d.keys().hasOnly(['from','to','members','status'])
+          && d.from is string && d.to is string && d.from != d.to
+          && d.members is list && d.members.size() == 2 && d.members.hasAll([d.from,d.to])
+          && id == d.members[0] + '_' + d.members[1]
+          && exists(/databases/$(database)/documents/socialProfiles/$(d.from))
+          && exists(/databases/$(database)/documents/socialProfiles/$(d.to));
+      }
+      allow create: if beforeMaintenance() && (signedIn() && validRequest(request.resource.data)
+        && request.resource.data.from == request.auth.uid && request.resource.data.status == 'pending');
+      allow update: if beforeMaintenance() && (signedIn() && validRequest(request.resource.data) && (
+        (resource.data.status == 'pending' && resource.data.to == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['accepted','declined']) ||
+        (resource.data.status == 'declined' && resource.data.from == request.auth.uid
+          && request.resource.data.members.toSet() == resource.data.members.toSet()
+          && request.resource.data.status == 'pending')));
+      allow delete: if beforeMaintenance() && (signedIn() && request.auth.uid in resource.data.members);
+    }
+
+    match /duelInvites/{id} {
+      function involved() {
+        return signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      }
+      function validInvite(d) {
+        let pair = /databases/$(database)/documents/friendRequests/$(d.friendship);
+        return d.keys().hasOnly(['from','to','code','friendship','createdAt'])
+          && d.from == request.auth.uid && d.to is string && d.to != d.from
+          && d.code is string && d.code.matches('^[0-9]{4}$') && d.createdAt == request.time
+          && (d.friendship == d.from + '_' + d.to || d.friendship == d.to + '_' + d.from)
+          && get(pair).data.status == 'accepted' && get(pair).data.members.hasAll([d.from,d.to]);
+      }
+      allow read, delete: if beforeMaintenance() && (involved());
+      allow create: if beforeMaintenance() && (signedIn() && validInvite(request.resource.data));
+      allow update: if beforeMaintenance() && (involved() && validInvite(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code','createdAt']));
+    }
+
+    // Casual offline results never grant official ranks, rewards or profile changes.
+    match /offlineRanking/{uid} {
+      function validOfflineBest(d) {
+        return d.keys().hasOnly(['display_name', 'best_time_ms'])
+          && d.best_time_ms is int && d.best_time_ms > 0
+          && d.display_name == get(/databases/$(database)/documents/profiles/$(uid)).data.display_name;
+      }
+      allow read: if beforeMaintenance() && (true);
+      allow create: if beforeMaintenance() && (isSelf(uid) && validOfflineBest(request.resource.data));
+      allow update: if beforeMaintenance() && (isSelf(uid) && validOfflineBest(request.resource.data)
+        && request.resource.data.best_time_ms > resource.data.best_time_ms);
+      allow delete: if beforeMaintenance() && (isAdmin());
+    }
+  }
+}
