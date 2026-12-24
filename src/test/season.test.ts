@@ -130,7 +130,10 @@ describe("solo event mechanics", () => {
     expect(s.dead).toBe(false);
     put(s, "coin", 0.8);
     tick(s, 1);
-    expect(s.cause).toBe("coin");
+    expect(s.cause).toBeNull();
+    expect(s.dead).toBe(false);
+    expect(s.noCoinTime).toBeDefined();
+    expect(s.solo?.stars).toBe(2);
   });
 
   it("excludes blocked stars and retains an accessible arc", () => {
