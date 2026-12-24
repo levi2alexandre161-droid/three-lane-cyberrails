@@ -1,3 +1,4 @@
+
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import {
   collection,
@@ -34,29 +35,148 @@ export const DEFAULT_MAP: MapRow = {
   created_at: "",
 };
 
+// Cache temporária do ranking: cinco minutos.
+const RANKING_CACHE_MS = 5 * 60 * 1000;
+
+type RankingPlayer = {
+  id: string;
+  display_name: string;
+  best_time_ms: number;
+  position: number;
+};
+
+type RankCacheEntry = {
+  best: number;
+  rank: number;
+  expiresAt: number;
+};
+
+let rankingCache: RankingPlayer[] | null = null;
+let rankingCacheExpiresAt = 0;
+
+let rankingRequest: Promise<RankingPlayer[]> | null = null;
+
+const playerRankCache = new Map<string, RankCacheEntry>();
+
+const playerRankRequests = new Map<
+  string,
+  Promise<number>
+>();
+
 // The 100 best players, one owner per position.
-async function topPlayers() {
-  const snap = await getDocs(
-    query(collection(db(), "ranking"), orderBy("best_time_ms", "desc"), limit(100)),
-  );
-  return snap.docs.map((d, i) => ({
-    id: d.id,
-    display_name: String(d.data()["display_name"] ?? "Jogador"),
-    best_time_ms: Number(d.data()["best_time_ms"] ?? 0),
-    position: i + 1,
-  }));
+// Reutiliza o ranking durante cinco minutos e evita
+// consultas simultâneas duplicadas ao Firestore.
+async function topPlayers(): Promise<RankingPlayer[]> {
+  const now = Date.now();
+
+  if (rankingCache !== null && now < rankingCacheExpiresAt) {
+    return rankingCache;
+  }
+
+  if (rankingRequest !== null) {
+    return rankingRequest;
+  }
+
+  rankingRequest = (async () => {
+    const snap = await getDocs(
+      query(
+        collection(db(), "ranking"),
+        orderBy("best_time_ms", "desc"),
+        limit(100),
+      ),
+    );
+
+    const players: RankingPlayer[] = snap.docs.map((d, i) => ({
+      id: d.id,
+      display_name: String(d.data()["display_name"] ?? "Jogador"),
+      best_time_ms: Number(d.data()["best_time_ms"] ?? 0),
+      position: i + 1,
+    }));
+
+    rankingCache = players;
+    rankingCacheExpiresAt = Date.now() + RANKING_CACHE_MS;
+
+    playerRankCache.clear();
+
+    return players;
+  })();
+
+  try {
+    return await rankingRequest;
+  } finally {
+    rankingRequest = null;
+  }
 }
 
 // Position in the ranking; null without a record.
-async function rankOf(userId: string, best: number): Promise<number | null> {
-  if (best <= 0) return null;
+async function rankOf(
+  userId: string,
+  best: number,
+): Promise<number | null> {
+  if (best <= 0) {
+    playerRankCache.delete(userId);
+    return null;
+  }
+
   const top = await topPlayers();
+
   const mine = top.find((r) => r.id === userId);
-  if (mine) return mine.position;
-  const ahead = await getCountFromServer(
-    query(collection(db(), "ranking"), where("best_time_ms", ">", best)),
-  );
-  return Math.max(top.length, ahead.data().count) + 1;
+
+  if (mine) {
+    return mine.position;
+  }
+
+  const cached = playerRankCache.get(userId);
+
+  if (
+    cached &&
+    cached.best === best &&
+    Date.now() < cached.expiresAt
+  ) {
+    return cached.rank;
+  }
+
+  const requestKey = `${userId}:${best}`;
+
+  const pending = playerRankRequests.get(requestKey);
+
+  if (pending) {
+    return pending;
+  }
+
+  const expiresAt = rankingCacheExpiresAt;
+
+  const request = (async () => {
+    const ahead = await getCountFromServer(
+      query(
+        collection(db(), "ranking"),
+        where("best_time_ms", ">", best),
+      ),
+    );
+
+    const position = Math.max(top.length, ahead.data().count) + 1;
+
+    if (
+      Date.now() < expiresAt &&
+      rankingCacheExpiresAt === expiresAt
+    ) {
+      playerRankCache.set(userId, {
+        best,
+        rank: position,
+        expiresAt,
+      });
+    }
+
+    return position;
+  })();
+
+  playerRankRequests.set(requestKey, request);
+
+  try {
+    return await request;
+  } finally {
+    playerRankRequests.delete(requestKey);
+  }
 }
 
 export const meQuery = (userId: string) =>
@@ -68,16 +188,22 @@ export const meQuery = (userId: string) =>
         readBadges(userId),
         getDoc(doc(db(), "user_roles", userId)),
       ]);
+
       const data = snap.data();
+
       if (!data) throw new Error("Perfil não encontrado");
+
       const profile = toProfile(data);
+
       return {
         profile,
         badges,
         ownedSkins: profile.owned_skins,
         ownedMaps: profile.owned_maps,
         isAdmin: role.data()?.["role"] === "admin",
-        rank: await rankOf(userId, profile.best_time_ms).catch(() => null),
+        rank: await rankOf(userId, profile.best_time_ms).catch(
+          () => null,
+        ),
       };
     },
   });
@@ -85,23 +211,42 @@ export const meQuery = (userId: string) =>
 export function useMe() {
   const { user, ready } = useAuth();
   const online = useOnline();
-  const q = useQuery({ ...meQuery(user?.id ?? "none"), enabled: online && !!user });
-  return { user, ready, me: user ? q.data : undefined, loading: !ready || (!!user && q.isLoading) };
+
+  const q = useQuery({
+    ...meQuery(user?.id ?? "none"),
+    enabled: online && !!user,
+  });
+
+  return {
+    user,
+    ready,
+    me: user ? q.data : undefined,
+    loading: !ready || (!!user && q.isLoading),
+  };
 }
 
 export const skinsQuery = queryOptions({
   queryKey: ["skins"],
-  queryFn: async () => [...SKIN_CATALOG].sort((a, b) => a.sort - b.sort),
+  queryFn: async () =>
+    [...SKIN_CATALOG].sort((a, b) => a.sort - b.sort),
   staleTime: Infinity,
 });
 
 export const mapsQuery = queryOptions({
   queryKey: ["maps", "published"],
   queryFn: async () => {
-    const snap = await getDocs(query(collection(db(), "maps"), where("published", "==", true)));
+    const snap = await getDocs(
+      query(
+        collection(db(), "maps"),
+        where("published", "==", true),
+      ),
+    );
+
     return snap.docs
       .map((d) => toMap(d.id, d.data()))
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      .sort((a, b) =>
+        a.created_at.localeCompare(b.created_at),
+      );
   },
 });
 
@@ -109,11 +254,17 @@ export const announcementsQuery = queryOptions({
   queryKey: ["announcements", "active"],
   queryFn: async () => {
     const snap = await getDocs(
-      query(collection(db(), "announcements"), where("active", "==", true)),
+      query(
+        collection(db(), "announcements"),
+        where("active", "==", true),
+      ),
     );
+
     return snap.docs
       .map((d) => toAnnouncement(d.id, d.data()))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .sort((a, b) =>
+        b.created_at.localeCompare(a.created_at),
+      )
       .slice(0, 3);
   },
 });
@@ -123,4 +274,7 @@ export const leaderboardQuery = queryOptions({
   queryFn: async () => {
     return topPlayers();
   },
+  staleTime: RANKING_CACHE_MS,
+  refetchInterval: RANKING_CACHE_MS,
+  refetchIntervalInBackground: false,
 });
