@@ -23,6 +23,8 @@ export const DESPAWN_Z = 30;
 export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
 export const TRAIN_H = 2.728; // 3.1 m minus 12%
+export const LOW_PLATFORM_H = 0.6;
+export const LOW_PLATFORM_LEN = 18;
 const TRAIN_LENGTHS = [20, 26, 32];
 const SOLO_TRAIN_LENGTH = 36;
 // Height scales with the square of launch speed when gravity stays fixed.
@@ -58,7 +60,7 @@ export interface Entity {
   carrier?: Entity | undefined;
   carrierId?: number;
   y?: number | undefined;
-  platform?: "blue" | undefined;
+  platform?: "blue" | "white-low" | undefined;
   broken?: boolean;
   star?: boolean;
   ramp?: number | undefined; // horizontal length ahead of the train nose
@@ -301,7 +303,10 @@ function spawnSolo(s: SimState, solo: SoloState) {
     solo.follow.length > 0 ||
     (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
   if (special) {
-    spawnFormation(s, solo, eta, speedAt(s, eta));
+    if (!solo.follow.length && s.time > 20 && (solo.extraSeed >>> 0) % 17 === 0) {
+      spawnLowPlatforms(s);
+      roofRoll(solo);
+    } else spawnFormation(s, solo, eta, speedAt(s, eta));
     solo.classicLeft = 2;
     s.lastFullCoinsAt = -Infinity;
   } else {
@@ -392,6 +397,25 @@ function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
   if (roof && free.length && roof.len > speed * 0.7 && roofRoll(solo) < 0.38) {
     const kind = roofRoll(solo) < 0.5 ? "barrier" : "bar";
     add(s, kind, roof.lane, roof.z - roof.len * 0.18, 0.4, 0, undefined, 0).y = TRAIN_H;
+  }
+}
+
+export function spawnLowPlatforms(s: SimState) {
+  const front = SPAWN_Z - COIN_SPACING;
+  for (const lane of [0, 2]) {
+    const platform = add(s, "train", lane, front - LOW_PLATFORM_LEN / 2, LOW_PLATFORM_LEN, 0, undefined, 0);
+    platform.platform = "white-low";
+    const line = s.nextId;
+    for (let offset = 0.6; offset <= LOW_PLATFORM_LEN - 0.6; offset += 2.4) {
+      const coin = add(s, "coin", lane, front - offset, COIN_R * 2, 0, line, 0);
+      coin.y = LOW_PLATFORM_H + COIN_Y;
+      coin.carrier = platform;
+      coin.carrierId = platform.id;
+    }
+  }
+  const line = s.nextId;
+  for (let offset = -COIN_SPACING; offset <= LOW_PLATFORM_LEN - 2 * COIN_SPACING; offset += COIN_SPACING) {
+    add(s, "coin", 1, front - offset, COIN_R * 2, 0, line, 0);
   }
 }
 
@@ -710,7 +734,7 @@ function hits(s: SimState, e: Entity): boolean {
   if (!overlaps(s, e)) return false;
   const bottom = s.y;
   const top = s.y + (s.slideT > 0 && grounded(s) ? SLIDE_H : PLAYER_H);
-  if (e.kind === "train") return bottom < TRAIN_H;
+  if (e.kind === "train") return bottom < (e.platform === "white-low" ? LOW_PLATFORM_H : TRAIN_H);
   const floor = e.y ?? 0;
   if (e.kind === "barrier") return top > floor && bottom < floor + BARRIER_H;
   if (e.kind === "bar") return top > floor + BAR_BOTTOM;
@@ -730,7 +754,7 @@ function obstructed(s: SimState, coin: Entity) {
     if (coin.z < e.z - e.len / 2 - COIN_R || coin.z > front + ramp + COIN_R) continue;
     const floor = e.y ?? 0;
     if (e.kind === "train") {
-      const height = ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : TRAIN_H;
+      const height = e.platform === "white-low" ? LOW_PLATFORM_H : ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : TRAIN_H;
       if (y - COIN_R <= height) return true;
     } else if (e.kind === "bar" ? y + COIN_R >= floor + BAR_BOTTOM : y - COIN_R <= floor + BARRIER_H && y + COIN_R >= floor) {
       return true;
@@ -755,10 +779,11 @@ function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
     if (Math.abs(s.x - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) continue;
     const climbing = front < -PLAYER_HALF_D;
     const slope = ramp ? TRAIN_H / (ramp - PLAYER_HALF_D) : 0;
-    const height = climbing ? (front + ramp) * slope : TRAIN_H;
+    const roofHeight = train.platform === "white-low" ? LOW_PLATFORM_H : TRAIN_H;
+    const height = climbing ? (front + ramp) * slope : roofHeight;
     if (s.y > height) continue;
     // Compare the feet to the previous surface, even if a fast ramp overtakes a jump.
-    const previous = ramp ? Math.min(TRAIN_H, (front + ramp - scroll) * slope) : TRAIN_H;
+    const previous = ramp ? Math.min(roofHeight, (front + ramp - scroll) * slope) : roofHeight;
     if (oldY + 1e-6 < previous) {
       if (climbing && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) s.x = oldX;
       continue;
