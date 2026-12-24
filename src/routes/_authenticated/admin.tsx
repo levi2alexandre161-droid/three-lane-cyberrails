@@ -993,7 +993,7 @@ function CreatorReferralManagement() {
       <p>Recrutados: {item.count}</p>
       <Button variant="secondary" disabled={busy} onClick={() => void call("manageCreatorCode",{uid:item.uid,code:item.code,active:!item.active})}>{item.active ? "Desativar" : "Ativar"}</Button>
       {referralGoals.map(goal => <div key={goal} className="flex flex-wrap items-center justify-between gap-2">
-        <span>{goal} recrutados — {Number(settings.data?.goals?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</span>
+        <span>{goal} recrutados — {Number(settings.data?.["goals"]?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</span>
         <Button size="sm" disabled={busy || settings.isError || settings.isPending || item.count < goal || item.delivered.includes(goal)} onClick={() => {
           if (window.confirm("Liberar a recompensa desta meta?")) void call("markCreatorMilestoneDelivered",{uid:item.uid,goal});
         }}>{item.delivered.includes(goal) ? "Entregue" : item.count < goal ? "Não atingida" : "Liberar recompensa"}</Button>
@@ -1019,23 +1019,23 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
     queryFn: async () => (await getDoc(doc(db(), "creator_settings", "global"))).data(),
     staleTime: 60000,
   });
-  const count = Number(stats.data?.registered_count ?? 0);
-  const delivered = (stats.data?.delivered_goals ?? []) as number[];
+  const count = Number(stats.data?.["registered_count"] ?? 0);
+  const delivered = (stats.data?.["delivered_goals"] ?? []) as number[];
   return <section className="panel space-y-3 p-4 mt-4">
     <h2 className="text-xl font-bold">Meu Código de Criador</h2>
     {stats.isPending ? <p>Carregando...</p> : stats.isError ? <p role="alert">Não foi possível carregar seu código.</p> :
       !stats.data ? <p>Aguarde o dono atribuir seu código.</p> : <>
-        <p className="text-lg font-bold break-all">{String(stats.data.code ?? "")}</p>
-        <p>{stats.data.active === true ? "Código ativo" : "Código inativo"}</p>
-        <Button variant="secondary" disabled={stats.data.active !== true} onClick={() => void navigator.clipboard.writeText(String(stats.data?.code ?? "")).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código</Button>
+        <p className="text-lg font-bold break-all">{String(stats.data["code"] ?? "")}</p>
+        <p>{stats.data["active"] === true ? "Código ativo" : "Código inativo"}</p>
+        <Button variant="secondary" disabled={stats.data["active"] !== true} onClick={() => void navigator.clipboard.writeText(String(stats.data?.["code"] ?? "")).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código</Button>
         <p>Recrutados no total: <strong>{count}</strong></p>
         <progress className="w-full" max={100} value={Math.min(100, count)} />
         {referralGoals.map(goal => <div key={goal} className="rounded border p-2">
           <p className="font-medium">Meta: {goal} jogadores</p>
-          <p>{Number(settings.data?.goals?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</p>
+          <p>{Number(settings.data?.["goals"]?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</p>
           <p className="text-sm">{delivered.includes(goal) ? "Entregue" : count >= goal ? "Aguardando liberação do dono" : "Em progresso"}</p>
         </div>)}
-        {stats.data.custom_items_pending === true && <p>Skin e capa personalizadas aguardando entrega.</p>}
+        {stats.data["custom_items_pending"] === true && <p>Skin e capa personalizadas aguardando entrega.</p>}
         <CreatorPaymentHistory uid={uid} />
       </>}
     <Button variant="secondary" onClick={() => void stats.refetch()}>Atualizar progresso</Button>
@@ -1062,11 +1062,11 @@ function CreatorReferralHistory() {
     {history.isError && <p role="alert">Não foi possível carregar o histórico.</p>}
     {history.data?.map(d => {
       const row = d.data();
-      const date = row.created_at?.toDate?.();
+      const date = row["created_at"]?.toDate?.();
       return <article key={d.id} className="border-b py-2 text-sm break-all">
-        <p className="font-medium">{String(row.display_name ?? "Jogador")}</p>
-        <p>UID: {d.id}</p><p>Influenciador: {String(row.creator_uid ?? "")}</p>
-        <p>Código: {String(row.code ?? "")}</p>
+        <p className="font-medium">{String(row["display_name"] ?? "Jogador")}</p>
+        <p>UID: {d.id}</p><p>Influenciador: {String(row["creator_uid"] ?? "")}</p>
+        <p>Código: {String(row["code"] ?? "")}</p>
         <p>{date ? date.toLocaleString("pt-BR", {timeZone:"America/Sao_Paulo"}) : "Data indisponível"}</p>
       </article>;
     })}
