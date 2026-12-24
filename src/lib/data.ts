@@ -5,6 +5,7 @@ import {
   doc,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   orderBy,
@@ -82,11 +83,11 @@ async function topPlayers(): Promise<RankingPlayer[]> {
   rankingRequest = (async () => {
     // Prefer the server-owned snapshot; preserve the existing ranking during rollout.
     try {
-      const shared = await getDoc(doc(db(), "ranking_cache", "global"));
+      const shared = await getDocFromServer(doc(db(), "ranking_cache", "global"));
       const value = shared.data();
       const next = Number(value?.next_update_ms);
       if (Array.isArray(value?.players) && Number.isFinite(next) && next > Date.now() - RANKING_CACHE_MS) {
-        const players = value.players.map((p, i): RankingPlayer => ({
+        const players = value.players.map((p: { id: unknown; display_name?: unknown; best_time_ms?: unknown }, i: number): RankingPlayer => ({
           id: String(p.id),
           display_name: String(p.display_name ?? "Jogador"),
           best_time_ms: Number(p.best_time_ms ?? 0),
@@ -94,7 +95,7 @@ async function topPlayers(): Promise<RankingPlayer[]> {
         }));
         rankingCache = players;
         sharedRankingNextUpdate = next;
-        rankingCacheExpiresAt = Math.max(Date.now() + 1000, next);
+        rankingCacheExpiresAt = Math.max(Date.now() + 15000, next);
         playerRankCache.clear();
         return players;
       }
@@ -300,6 +301,6 @@ export const leaderboardQuery = queryOptions({
     return topPlayers();
   },
   staleTime: RANKING_CACHE_MS,
-  refetchInterval: () => Math.max(1000, Math.min(RANKING_CACHE_MS, rankingNextUpdateAt() - Date.now() + 2000)),
+  refetchInterval: () => Math.max(15000, Math.min(RANKING_CACHE_MS, rankingCacheExpiresAt - Date.now() + 2000)),
   refetchIntervalInBackground: false,
 });
