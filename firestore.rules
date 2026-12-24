@@ -75,12 +75,11 @@ service cloud.firestore {
         && after.at == request.time && day is int
         && utc >= day * 86400000 && utc < (day + 1) * 86400000
         && after.count == (before.get('day', -1) == day ? before.count + 1 : 1)
-        && after.count <= 2
+        && after.count <= 10
         && after.code.matches('^[A-Z0-9_-]{3,40}$')
         && !exists(code) && getAfter(code).data.created_by == uid
         && getAfter(code).data.created_at == request.time;
     }
-
     match /promoters/{uid} {
       allow get: if isSelf(uid) || isCreator();
       allow list: if isCreator();
