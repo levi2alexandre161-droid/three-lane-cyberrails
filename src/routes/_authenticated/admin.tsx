@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc, query, where, limit, startAfter, type QueryDocumentSnapshot, type DocumentData } from "firebase/firestore";
+import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc, query, where, limit, startAfter, orderBy, type QueryDocumentSnapshot, type DocumentData } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -108,6 +108,7 @@ function AdminPage() {
           <TabsTrigger className="min-h-11 flex-1" value="codes">🎟️ Códigos & Eventos</TabsTrigger>
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="badges">🏅 Gerenciar Insígnias</TabsTrigger>}
           <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1" value="security">Alertas Antitrapaça</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
@@ -118,6 +119,7 @@ function AdminPage() {
           <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>
           <TabsContent value="badges"><ManageInsignias /></TabsContent>
         </>}
+        <TabsContent value="security"><SecurityAlerts /></TabsContent>
         <TabsContent value="players">
           <Players />
         </TabsContent>
@@ -1097,5 +1099,31 @@ function CreatorPaymentHistory({uid}: {uid: string}) {
         <p>{row.date?.toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}) ?? "Data indisponível"}</p>
       </div>)}
     </>}
+  </section>;
+}
+
+
+function SecurityAlerts() {
+  const alerts = useQuery({
+    queryKey: ["security-alerts"],
+    queryFn: async () => (await getDocs(query(collection(db(), "security_alerts"), orderBy("created_at", "desc"), limit(50)))).docs.map(d => ({id:d.id, ...d.data()} as {id:string; uid?:string; display_name?:string; reason?:string; evidence?:string; created_at?:{toDate:()=>Date}; status?:string})),
+    staleTime: 60000,
+  });
+  return <section className="panel space-y-3 p-4">
+    <h2 className="text-xl font-bold">Central de Alertas Antitrapaça</h2>
+    <p className="text-sm text-muted-foreground">Ocorrências registradas pelo servidor. Um alerta não comprova sozinho uma trapaça.</p>
+    <Button variant="secondary" disabled={alerts.isFetching} onClick={() => void alerts.refetch()}>Atualizar alertas</Button>
+    {alerts.isPending && <p>Carregando...</p>}
+    {alerts.isError && <p role="alert">Não foi possível consultar os alertas.</p>}
+    {alerts.data?.length === 0 && <p>Nenhum alerta registrado. Isso não significa que todas as trapaças sejam detectadas.</p>}
+    {alerts.data?.map(a => <article key={a.id} className="rounded border p-3 space-y-1 break-all">
+      <p className="font-bold">{a.display_name ?? "Jogador"}</p>
+      <p className="text-sm">UID: {a.uid ?? "Não informado"}</p>
+      <p>Motivo: {a.reason ?? "Não informado"}</p>
+      {a.evidence && <p className="text-sm">Evidência: {String(a.evidence)}</p>}
+      <p className="text-sm">{a.created_at?.toDate?.().toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"}) ?? "Data indisponível"}</p>
+      <p>Status: {a.status ?? "Pendente de análise"}</p>
+    </article>)}
+    <p className="text-xs text-muted-foreground">Exibindo até 50 ocorrências recentes. Use a aba Moderação para investigar contas.</p>
   </section>;
 }
