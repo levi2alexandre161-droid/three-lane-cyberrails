@@ -17,6 +17,7 @@ import {
   LANES,
   LANE_W,
   TRAIN_H,
+  LOW_PLATFORM_H,
   type SimState,
 } from "../sim/sim";
 import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
@@ -111,6 +112,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff7d6" }),
+      whitePlatform: surface({ color: "#f5f6fa", metalness: 0.12, roughness: 0.42 }),
       under: surface({ color: "#0d0b1c", roughness: 0.9 }),
       post: surface({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
       hazard: surface({ map: tex.hazard, emissiveMap: tex.hazard,
@@ -140,6 +142,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     return {
       all, matrix: new Matrix4(),
       bodies: parts.faces.map(faces => batch(faces, TRAINS)),
+      whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
       headlights: batch(parts.light, TRAINS * 2, parts.lamp),
       posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
@@ -176,6 +179,10 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       if (e.kind === "train") {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
+        if (e.platform === "white-low") {
+          place(pool.whitePlatform, m, x, LOW_PLATFORM_H / 2, e.z, 1.9, LOW_PLATFORM_H, e.len);
+          continue;
+        }
         const body = pool.bodies[e.variant % pool.bodies.length]!;
         place(body, m, x, y + TRAIN_H / 2 + 0.15, e.z, 1.95, TRAIN_H - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
