@@ -287,9 +287,12 @@ service cloud.firestore {
     }
     function badgeAllowed(uid, p) {
       let badge = p.get('equipped_badge', null);
-      return badge == null || badge in p.get('owned_holiday_badges', [])
-        || (exists(/databases/$(database)/documents/player_badges/$(uid))
-          && badge in get(/databases/$(database)/documents/player_badges/$(uid)).data.get('badges', []));
+      return badge == null
+        || (badge == 'dono'
+          ? (isCreator() && request.auth.uid == uid)
+          : (badge in p.get('owned_holiday_badges', [])
+            || (exists(/databases/$(database)/documents/player_badges/$(uid))
+              && badge in get(/databases/$(database)/documents/player_badges/$(uid)).data.get('badges', []))));
     }
     function holidayInventoryUnchanged(old, next) {
       return next.get('owned_capes', []) == old.get('owned_capes', [])
@@ -556,7 +559,7 @@ service cloud.firestore {
         (resource.data.status == 'pending' && resource.data.to == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && request.resource.data.status in ['accepted','declined']) ||
-        (resource.data.status == 'declined' && request.resource.data.from == request.auth.uid
+        (resource.data.status == 'declined' && resource.data.from == request.auth.uid
           && request.resource.data.members.toSet() == resource.data.members.toSet()
           && request.resource.data.status == 'pending'));
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
