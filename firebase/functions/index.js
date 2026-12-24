@@ -150,9 +150,9 @@ export const activateCreatorCode = onCall({ region: 'us-central1', maxInstances:
     tx.create(referral, {
       uid: auth.uid, creator_uid: uid, code,
       display_name: String(profile.get('display_name') ?? 'Jogador'),
-      status: 'pending', created_at: FieldValue.serverTimestamp()
+      status: 'registered', created_at: FieldValue.serverTimestamp()
     });
-    tx.set(stats, { pending_count: FieldValue.increment(1) }, { merge: true });
-    return { code, status: 'pending' };
+    tx.set(stats, { registered_count: FieldValue.increment(1) }, { merge: true });
+    return { code, status: 'registered' };
   });
 });
