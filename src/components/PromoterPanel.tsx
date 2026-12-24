@@ -1,3 +1,4 @@
+
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
@@ -53,7 +54,7 @@ export function PromoterPanel({ uid, name }: { uid: string; name: string }) {
   return <div className="grid gap-4 lg:grid-cols-2">
     <form className="panel grid gap-3 p-4" onSubmit={event => void submitCode(event)}>
       <h2 className="font-display text-lg">Códigos de pacote</h2>
-      <p className="text-sm text-muted-foreground">Até 3 itens por código, 2 códigos por dia (Brasília) e 50 resgates por código.</p>
+      <p className="text-sm text-muted-foreground">Até 3 itens por código, 10 códigos por dia e 50 resgates por código. O limite diário é renovado à meia-noite, no horário de Brasília.</p>
       <Input aria-label="Código" placeholder="Código" required maxLength={40} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
       <label className="grid gap-1 text-sm">Limite de resgates
         <Input type="number" min={1} max={50} required value={maxUses} onChange={e => setMaxUses(Number(e.target.value))} />
