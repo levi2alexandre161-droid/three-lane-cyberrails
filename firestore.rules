@@ -128,6 +128,10 @@ service cloud.firestore {
       allow list: if isCreator();
       allow write: if false;
     }
+    match /creator_stats/{uid}/deliveries/{goal} {
+      allow read: if isSelf(uid) || isCreator();
+      allow write: if false;
+    }
     match /creator_settings/{id} {
       allow get: if signedIn() && id == 'global';
       allow list, write: if false;
