@@ -1,0 +1,35 @@
+name: Cyber Rails - verificar origem Firebase
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Instalar SDK administrativo
+        run: npm install --no-audit --no-fund --no-save firebase-admin@13.6.0
+      - name: Verificar acesso sem alterar dados
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node --input-type=module <<'JS'
+          import { initializeApp, cert } from 'firebase-admin/app';
+          import { getFirestore } from 'firebase-admin/firestore';
+          try {
+            const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
+            if (credentials.project_id !== 'cyber-rails') throw new Error('WRONG_PROJECT');
+            const app = initializeApp({ credential: cert(credentials), projectId: 'cyber-rails' });
+            const db = getFirestore(app);
+            const collections = await db.listCollections();
+            console.log('Acesso Firestore confirmado. Coleções raiz: ' + collections.length);
+            for (const c of collections) console.log(c.id);
+          } catch (e) {
+            console.error('Falha na verificação. Código: ' + (e.code || (e.message === 'WRONG_PROJECT' ? 'WRONG_PROJECT' : 'CONFIG_OR_ACCESS_ERROR')));
+            process.exitCode = 1;
+          }
+          JS
