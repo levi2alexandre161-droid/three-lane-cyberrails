@@ -89,7 +89,7 @@ function AdminPage() {
   const promoter = usePromoter(user?.id);
   if (loading) return <SiteShell title="Painel Admin">{null}</SiteShell>;
   if (promoter && user && me && !me.isAdmin) {
-    return <SiteShell title="Painel do Divulgador" wide><PromoterPanel uid={user.id} name={me.profile.display_name} /></SiteShell>;
+    return <SiteShell title="Painel do Divulgador" wide><PromoterPanel uid={user.id} name={me.profile.display_name} /><IndividualCreatorReferrals uid={user.id} /></SiteShell>;
   }
   if (!me?.isAdmin) {
     return (
@@ -112,7 +112,7 @@ function AdminPage() {
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview"><Overview /></TabsContent>
+        <TabsContent value="overview"><Overview />{user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
         {isCreator(user) && <>
           <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
           <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>
@@ -997,5 +997,42 @@ function CreatorReferralManagement() {
       </div>)}
       {item.customPending && <p>Entrega manual da skin e capa personalizadas pendente.</p>}
     </article>)}
+  </section>;
+}
+
+
+function IndividualCreatorReferrals({uid}: {uid: string}) {
+  const stats = useQuery({
+    queryKey: ["creator-referral-self", uid],
+    queryFn: async () => {
+      const snap = await getDoc(doc(db(), "creator_stats", uid));
+      return snap.exists() ? snap.data() : null;
+    },
+    staleTime: 60000,
+  });
+  const settings = useQuery({
+    queryKey: ["creator-referral-settings"],
+    queryFn: async () => (await getDoc(doc(db(), "creator_settings", "global"))).data(),
+    staleTime: 60000,
+  });
+  const count = Number(stats.data?.registered_count ?? 0);
+  const delivered = (stats.data?.delivered_goals ?? []) as number[];
+  return <section className="panel space-y-3 p-4 mt-4">
+    <h2 className="text-xl font-bold">Meu Código de Criador</h2>
+    {stats.isPending ? <p>Carregando...</p> : stats.isError ? <p role="alert">Não foi possível carregar seu código.</p> :
+      !stats.data ? <p>Aguarde o dono atribuir seu código.</p> : <>
+        <p className="text-lg font-bold break-all">{String(stats.data.code ?? "")}</p>
+        <p>{stats.data.active === true ? "Código ativo" : "Código inativo"}</p>
+        <Button variant="secondary" disabled={stats.data.active !== true} onClick={() => void navigator.clipboard.writeText(String(stats.data?.code ?? "")).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código</Button>
+        <p>Recrutados no total: <strong>{count}</strong></p>
+        <progress className="w-full" max={100} value={Math.min(100, count)} />
+        {referralGoals.map(goal => <div key={goal} className="rounded border p-2">
+          <p className="font-medium">Meta: {goal} jogadores</p>
+          <p>{Number(settings.data?.goals?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</p>
+          <p className="text-sm">{delivered.includes(goal) ? "Entregue" : count >= goal ? "Aguardando liberação do dono" : "Em progresso"}</p>
+        </div>)}
+        {stats.data.custom_items_pending === true && <p>Skin e capa personalizadas aguardando entrega.</p>}
+      </>}
+    <Button variant="secondary" onClick={() => void stats.refetch()}>Atualizar progresso</Button>
   </section>;
 }
