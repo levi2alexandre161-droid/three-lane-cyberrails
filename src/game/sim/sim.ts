@@ -87,6 +87,7 @@ export interface SimState {
   solo?: SoloState;
   onTrain: boolean;
   time: number; // seconds survived
+  noCoinTime?: number; // Solo: first ordinary coin contact, in seconds
   speed: number;
   speedMul: number;
   distance: number;
@@ -886,6 +887,11 @@ function advance(s: SimState, dt: number): void {
     if (solo?.immortal) {
       e.broken = true;
       solo.bursts++;
+      continue;
+    }
+    if (solo && e.kind === "coin") {
+      s.noCoinTime ??= s.time;
+      e.broken = true;
       continue;
     }
     if (e.kind === "train") {
