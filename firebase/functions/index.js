@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onValueWritten } from 'firebase-functions/v2/database';
 import { validateSettlement } from './settlement.js';
@@ -73,4 +74,45 @@ export const refreshGlobalRanking = onSchedule({
     if ((previous.get('slot') ?? -1) >= slot) return;
     tx.set(target, { players, slot, updated_at: FieldValue.serverTimestamp(), next_update_ms: slot + 300000 });
   });
+});
+
+ 
+// Owner-managed creator codes. No client can grant itself a code.
+export const manageCreatorCode = onCall({ region: 'us-central1', maxInstances: 5 }, async (request) => {
+  const auth = request.auth;
+  if (!auth || auth.uid !== 'ZA1beawdjWWozW9QTCtb8raS5YI2' || auth.token.email_verified !== true ||
+      String(auth.token.email).toLowerCase() !== 'levi2alexandre161@gmail.com') {
+    throw new HttpsError('permission-denied', 'Somente o dono pode administrar códigos.');
+  }
+  const { uid, active } = request.data ?? {};
+  const code = String(request.data?.code ?? '').trim().toUpperCase();
+  if (typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid) ||
+      !/^[A-Z0-9_-]{3,40}$/.test(code) || typeof active !== 'boolean') {
+    throw new HttpsError('invalid-argument', 'Código ou jogador inválido.');
+  }
+  const store = getFirestore();
+  await store.runTransaction(async tx => {
+    const ref = store.doc('creator_codes/' + code);
+    const stats = store.doc('creator_stats/' + uid);
+    const [profile, promoter, existing, current, suspension, ownerSuspension] = await Promise.all([
+      tx.get(store.doc('profiles/' + uid)), tx.get(store.doc('promoters/' + uid)),
+      tx.get(ref), tx.get(stats), tx.get(store.doc('game_suspensions/' + uid)),
+      tx.get(store.doc('game_suspensions/' + auth.uid))
+    ]);
+    if (ownerSuspension.exists || !profile.exists || suspension.exists ||
+        (uid !== auth.uid && promoter.get('isAdmin') !== true)) {
+      throw new HttpsError('failed-precondition', 'Influenciador não autorizado.');
+    }
+    if (existing.exists && existing.get('uid') !== uid) throw new HttpsError('already-exists', 'Código ocupado.');
+    const previous = current.get('code');
+    if (previous && previous !== code && !active) throw new HttpsError('failed-precondition', 'Código não é o atual.');
+    if (previous && previous !== code) {
+      const old = store.doc('creator_codes/' + previous);
+      const oldSnap = await tx.get(old);
+      if (oldSnap.exists && oldSnap.get('uid') === uid) tx.update(old, { active: false });
+    }
+    tx.set(ref, { uid, active, updated_at: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(stats, { code, active, display_name: String(profile.get('display_name') ?? 'Criador') }, { merge: true });
+  });
+  return { code, active };
 });
