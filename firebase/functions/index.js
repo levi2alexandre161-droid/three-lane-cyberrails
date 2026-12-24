@@ -116,3 +116,43 @@ export const manageCreatorCode = onCall({ region: 'us-central1', maxInstances: 5
   });
   return { code, active };
 });
+
+ 
+// One immutable referral per verified account; rewards are settled separately.
+export const activateCreatorCode = onCall({ region: 'us-central1', maxInstances: 5 }, async (request) => {
+  const auth = request.auth;
+  if (!auth || auth.token.email_verified !== true) {
+    throw new HttpsError('unauthenticated', 'Entre com uma conta verificada.');
+  }
+  const code = String(request.data?.code ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,40}$/.test(code)) throw new HttpsError('invalid-argument', 'Código inválido.');
+  const store = getFirestore();
+  return store.runTransaction(async tx => {
+    const referral = store.doc('creator_referrals/' + auth.uid);
+    const [prior, entry, profile, suspended] = await Promise.all([
+      tx.get(referral), tx.get(store.doc('creator_codes/' + code)),
+      tx.get(store.doc('profiles/' + auth.uid)), tx.get(store.doc('game_suspensions/' + auth.uid))
+    ]);
+    if (!profile.exists || suspended.exists) throw new HttpsError('permission-denied', 'Conta não autorizada.');
+    if (prior.exists) throw new HttpsError('already-exists', 'Você já ativou um código de criador.');
+    if (!entry.exists || entry.get('active') !== true) throw new HttpsError('not-found', 'Código indisponível.');
+    const uid = entry.get('uid');
+    if (typeof uid !== 'string' || uid === auth.uid) throw new HttpsError('failed-precondition', 'Você não pode usar seu próprio código.');
+    const stats = store.doc('creator_stats/' + uid);
+    const [creator, creatorSuspended, promoter, current] = await Promise.all([
+      tx.get(store.doc('profiles/' + uid)), tx.get(store.doc('game_suspensions/' + uid)),
+      tx.get(store.doc('promoters/' + uid)), tx.get(stats)
+    ]);
+    if (!creator.exists || creatorSuspended.exists || current.get('code') !== code ||
+        current.get('active') !== true || (uid !== 'ZA1beawdjWWozW9QTCtb8raS5YI2' && promoter.get('isAdmin') !== true)) {
+      throw new HttpsError('failed-precondition', 'Criador indisponível.');
+    }
+    tx.create(referral, {
+      uid: auth.uid, creator_uid: uid, code,
+      display_name: String(profile.get('display_name') ?? 'Jogador'),
+      status: 'pending', created_at: FieldValue.serverTimestamp()
+    });
+    tx.set(stats, { pending_count: FieldValue.increment(1) }, { merge: true });
+    return { code, status: 'pending' };
+  });
+});
