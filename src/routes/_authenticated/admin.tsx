@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { collection, getCountFromServer, doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -50,6 +50,7 @@ import {
 } from "@/lib/api";
 import { leaderboardQuery, skinsQuery, useMe, type MapRow, type SkinRow } from "@/lib/data";
 import { db } from "@/lib/firebase";
+import { getFunctions, httpsCallable } from "firebase/functions";
 import { CREATOR_UID, isCreator, creatorOptions, saveCreatorOptions, type CreatorOptions } from "@/game/creator";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -108,11 +109,13 @@ function AdminPage() {
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="badges">🏅 Gerenciar Insígnias</TabsTrigger>}
           <TabsTrigger className="min-h-11 flex-1" value="players">🛡️ Moderação</TabsTrigger>
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
+          {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview"><Overview /></TabsContent>
         {isCreator(user) && <>
           <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
+          <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>
           <TabsContent value="badges"><ManageInsignias /></TabsContent>
         </>}
         <TabsContent value="players">
@@ -938,4 +941,61 @@ function News() {
       </ul>
     </div>
   );
+}
+
+
+const referralGoals = [5, 10, 25, 50, 75, 100] as const;
+const referralDefaultRewards: Record<number, number> = {5:25000,10:50000,25:100000,50:250000,75:500000,100:1000000};
+function CreatorReferralManagement() {
+  const client = useQueryClient();
+  const [uid, setUid] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const stats = useQuery({
+    queryKey: ["creator-referral-admin"],
+    queryFn: async () => (await getDocs(collection(db(), "creator_stats"))).docs.map(d => ({
+      uid: d.id, name: String(d.get("display_name") ?? d.id), code: String(d.get("code") ?? ""),
+      active: d.get("active") === true, count: Number(d.get("registered_count") ?? 0),
+      delivered: (d.get("delivered_goals") ?? []) as number[],
+      customPending: d.get("custom_items_pending") === true,
+    })),
+    staleTime: 60000,
+  });
+  const settings = useQuery({
+    queryKey: ["creator-referral-settings"],
+    queryFn: async () => (await getDoc(doc(db(), "creator_settings", "global"))).data(),
+    staleTime: 60000,
+  });
+  const call = async (name: string, data: Record<string, unknown>) => {
+    setBusy(true);
+    try {
+      await httpsCallable(getFunctions(db().app, "us-central1"), name)(data);
+      await client.invalidateQueries({queryKey: ["creator-referral-admin"]});
+      toast.success("Atualizado.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível concluir.");
+    } finally { setBusy(false); }
+  };
+  return <section className="panel space-y-4 p-4">
+    <h2 className="text-xl font-bold">Gestão de Influenciadores</h2>
+    <Field label="UID do influenciador"><Input value={uid} onChange={e => setUid(e.target.value)} /></Field>
+    <Field label="Código de criador"><Input value={code} maxLength={40} onChange={e => setCode(e.target.value.toUpperCase())} /></Field>
+    <Button disabled={busy || !uid.trim() || !code.trim()} onClick={() => void call("manageCreatorCode", {uid:uid.trim(),code:code.trim(),active:true})}>Criar ou substituir código</Button>
+    <Button variant="secondary" disabled={busy} onClick={() => void stats.refetch()}>Atualizar lista</Button>
+    {stats.isError && <p role="alert">Não foi possível carregar os influenciadores.</p>}
+    {stats.data?.map(item => <article key={item.uid} className="rounded-lg border p-3 space-y-2">
+      <h3 className="font-bold">{item.name}</h3>
+      <p className="text-sm break-all">{item.uid}</p>
+      <p>{item.code} — {item.active ? "Ativo" : "Inativo"}</p>
+      <p>Recrutados: {item.count}</p>
+      <Button variant="secondary" disabled={busy} onClick={() => void call("manageCreatorCode",{uid:item.uid,code:item.code,active:!item.active})}>{item.active ? "Desativar" : "Ativar"}</Button>
+      {referralGoals.map(goal => <div key={goal} className="flex flex-wrap items-center justify-between gap-2">
+        <span>{goal} recrutados — {Number(settings.data?.goals?.[goal] ?? referralDefaultRewards[goal]).toLocaleString("pt-BR")} moedas</span>
+        <Button size="sm" disabled={busy || settings.isError || settings.isPending || item.count < goal || item.delivered.includes(goal)} onClick={() => {
+          if (window.confirm("Liberar a recompensa desta meta?")) void call("markCreatorMilestoneDelivered",{uid:item.uid,goal});
+        }}>{item.delivered.includes(goal) ? "Entregue" : item.count < goal ? "Não atingida" : "Liberar recompensa"}</Button>
+      </div>)}
+      {item.customPending && <p>Entrega manual da skin e capa personalizadas pendente.</p>}
+    </article>)}
+  </section>;
 }
