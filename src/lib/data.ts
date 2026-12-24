@@ -81,6 +81,9 @@ async function topPlayers(): Promise<RankingPlayer[]> {
   }
 
   rankingRequest = (async () => {
+    // Spark uses the existing direct ranking query; enable the shared snapshot
+    // only after deploying the scheduled Cloud Function.
+    if (import.meta.env.VITE_ENABLE_CLOUD_FUNCTIONS === "true") {
     // Prefer the server-owned snapshot; preserve the existing ranking during rollout.
     try {
       const shared = await getDocFromServer(doc(db(), "ranking_cache", "global"));
@@ -101,6 +104,7 @@ async function topPlayers(): Promise<RankingPlayer[]> {
       }
     } catch {
       // Rules or scheduled function may not have been deployed yet.
+    }
     }
     sharedRankingNextUpdate = 0;
     const snap = await getDocs(
