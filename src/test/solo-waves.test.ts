@@ -338,7 +338,14 @@ describe("solo formations", () => {
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin" && !e.carrier);
           if (!coins.length) continue;
-          expect(coins).toHaveLength(4);
+          const lowPlatforms = row.filter(e => e.kind === "train" && e.platform === "white-low");
+          if (lowPlatforms.length && lane === 1) {
+            expect(lowPlatforms).toHaveLength(2);
+            const length = lowPlatforms[0]!.len;
+            expect(coins).toHaveLength(Math.floor((length - 0.6 + 1.6) / 1.6) + 1);
+          } else {
+            expect(coins).toHaveLength(4);
+          }
           for (let j = 1; j < coins.length; j++) expect(coins[j - 1]!.z - coins[j]!.z).toBeCloseTo(1.6);
         }
       }
@@ -370,6 +377,8 @@ describe("solo neon ramps", () => {
       for (const time of [0, 110]) {
         const s = createSoloSim(seed, mul, false);
         s.time = time;
+        // Isolate the original ramp formation from the timed Nerdola wave.
+        s.solo!.nextNerdolaAt = Infinity;
         s.nextSpawnAt = 0;
         step(s, 1 / 30);
         s.nextSpawnAt = Infinity;
