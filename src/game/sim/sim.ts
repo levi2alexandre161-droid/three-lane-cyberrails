@@ -431,7 +431,7 @@ export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
     platform.platform = "white-low";
     const line = s.nextId;
     for (let i = 0; i < count; i++) {
-      const offset = 0.6 + i * spacing;
+      const offset = 0.6 + i * spacing + (i === 0 ? 0.4 : 0);
       const coin = add(s, "coin", lane, front - offset, COIN_R * 2, 0, line, 0);
       coin.y = LOW_PLATFORM_H + COIN_Y;
       coin.carrier = platform;
