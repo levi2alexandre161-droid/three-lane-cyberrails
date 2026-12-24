@@ -297,7 +297,7 @@ export function Game() {
     (s: SimState) => {
       soundFrame(s, !duel.code);
       duel.publish(s);
-      const ms = Math.floor(s.time * 1000 + 1e-6);
+      const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const run = solo.current;
       if (s.solo && run && !run.local && user && s.solo.tokens > run.submitted) {
         const count = s.solo.tokens;
@@ -374,7 +374,7 @@ export function Game() {
   const onDeath = useCallback(
     (s: SimState, finished = false) => {
       duel.publish(s, true);
-      const ms = Math.floor(s.time * 1000 + 1e-6);
+      const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const base: Result = {
         ms,
         tokens: s.solo?.tokens ?? 0,
@@ -806,7 +806,7 @@ export function Game() {
               <Pause className="size-4" /> Corrida pausada
             </div>
             <h2 className="mt-2 font-display text-4xl font-bold tabular-nums">
-              {formatTime(sim.current.time * 1000)}
+              {formatTime((sim.current.noCoinTime ?? sim.current.time) * 1000)}
             </h2>
             <div className="mt-5 grid gap-2 [&>button]:min-h-11 [&>button]:transition-transform [&>button]:active:scale-95">
               {practice.current && promoter && Object.entries(SOLO_EVENTS).map(([kind, title]) =>
