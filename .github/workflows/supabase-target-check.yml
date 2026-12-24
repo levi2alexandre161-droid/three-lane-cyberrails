@@ -1,0 +1,38 @@
+name: Cyber Rails - verificar destino Supabase
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-audit --no-fund pg@8.16.3
+      - name: Verificar destino sem escrever dados
+        env:
+          SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+        run: |
+          node --input-type=module <<'JS'
+          import pg from 'pg';
+          let client;
+          try {
+            const url = new URL(process.env.SUPABASE_DATABASE_URL);
+            if (decodeURIComponent(url.username) !== 'postgres.almobnenbknzdioyhkpm' || !url.hostname.endsWith('.pooler.supabase.com') || url.port !== '5432') throw new Error('WRONG_TARGET');
+            for (const key of ['sslmode','sslcert','sslkey','sslrootcert']) url.searchParams.delete(key);
+            client = new pg.Client({connectionString:url.toString(), ssl:{rejectUnauthorized:true}, connectionTimeoutMillis:20000, statement_timeout:20000});
+            await client.connect();
+            await client.query('BEGIN READ ONLY');
+            const result = await client.query('SELECT count(*)::text AS documents FROM cyberrails_import.documents');
+            console.log('Destino confirmado. Documentos existentes: ' + result.rows[0].documents);
+            await client.query('ROLLBACK');
+          } catch(e) {
+            console.error('Falha: ' + (e.message === 'WRONG_TARGET' ? 'WRONG_TARGET' : e.code || 'CONNECTION_ERROR'));
+            process.exitCode=1;
+          } finally {
+            if(client) await client.end().catch(()=>{});
+          }
+          JS
