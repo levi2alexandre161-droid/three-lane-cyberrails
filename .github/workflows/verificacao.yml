@@ -13,30 +13,30 @@ jobs:
 
     steps:
       - name: Baixar repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
+      - name: Atualizar npm
+        run: npm install -g npm@11
+
       - name: Instalar dependencias
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        id: dependencias
+        run: npm install --no-audit --no-fund
 
       - name: Verificar TypeScript e imports
+        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npx tsc --noEmit
 
       - name: Compilar jogo
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npm run build
 
       - name: Executar testes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npm run test
 
       - name: Verificar sintaxe Cloud Functions
