@@ -217,7 +217,8 @@ describe("solo formations", () => {
     expect(slots.every(e => s.entities.includes(e))).toBe(true);
     s.nextSpawnAt = Infinity;
     ticks(s, 600);
-    expect(s.cause).toBe("coin");
+    expect(s.dead).toBe(false);
+    expect(s.noCoinTime).toBeDefined();
   });
 
   it("generates four coins per line and 36 metre solo trains across classic rolls", () => {
@@ -401,5 +402,40 @@ describe("solo neon ramps", () => {
         }
       }
     }
+  });
+});
+
+
+describe("No Coin clock", () => {
+  function coin(s: SimState) {
+    s.entities.push({ id: s.nextId++, kind: "coin", lane: 1, z: -0.2, len: 0.7, vz: 0, variant: 0 });
+  }
+  it("freezes on the first ordinary solo coin and continues running", () => {
+    const s = createSoloSim(1, 1, false);
+    s.nextSpawnAt = Infinity;
+    ticks(s, 60);
+    coin(s);
+    ticks(s, 1);
+    const frozen = s.noCoinTime;
+    expect(frozen).toBe(s.time);
+    expect(s.dead).toBe(false);
+    ticks(s, 60);
+    coin(s);
+    ticks(s, 1);
+    expect(s.noCoinTime).toBe(frozen);
+    expect(s.time).toBeGreaterThan(frozen!);
+    train(s, 1, -1);
+    ticks(s, 10);
+    expect(s.dead).toBe(true);
+    expect(s.noCoinTime).toBe(frozen);
+  });
+  it("keeps ordinary coins fatal in classic duel simulation", () => {
+    const s = createSim(1);
+    s.nextSpawnAt = Infinity;
+    coin(s);
+    ticks(s, 1);
+    expect(s.dead).toBe(true);
+    expect(s.cause).toBe("coin");
+    expect(s.noCoinTime).toBeUndefined();
   });
 });
