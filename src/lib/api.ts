@@ -227,8 +227,8 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
-  return runTransaction(db(), async (tx) => {
+export async function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
+  const result = await runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
     const receipt = tokens ? (await tx.get(run)).data() : undefined;
@@ -259,8 +259,30 @@ export function finishRun(uid: string, runId: string, ms: number, tokens = 0, st
       last_run: runId,
       ...(earned > paid ? { christmas_tokens: p.christmas_tokens + earned - paid } : {}),
     });
-    if (!noRank) syncRanking(tx, uid, { ...p, ...next });
+
     return { reward, ...next, duration_ms: d, new_record: !noRank && d > p.best_time_ms };
+  });
+  if (!noRank && result.best_time_ms > 0) {
+    try {
+      await repairOwnRanking(uid);
+    } catch (error) {
+      console.warn("Recorde salvo no perfil; sincronização do ranking pendente.", error);
+    }
+  }
+  return result;
+}
+
+/** Repairs missing or stale public records without changing rewards or history. */
+export async function repairOwnRanking(uid: string): Promise<void> {
+  await runTransaction(db(), async tx => {
+    const p = await myProfile(tx, uid);
+    if (p.best_time_ms <= 0) return;
+    const current = (await tx.get(rankingRef(uid))).data();
+    if (current && num(current["best_time_ms"]) > p.best_time_ms) return;
+    if (current && current["best_time_ms"] === p.best_time_ms
+      && current["display_name"] === p.display_name
+      && current["equipped_skin"] === p.equipped_skin) return;
+    syncRanking(tx, uid, p);
   });
 }
 
