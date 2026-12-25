@@ -99,6 +99,8 @@ export function Game() {
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
   const [kuramaEventId,setKuramaEventId]=useState<string>();
+  const [automaticKurama,setAutomaticKurama]=useState<string>();
+  const kuramaCount=useRef(0);
   useEffect(()=>{
     if(!online||!user){setKuramaEventId(undefined);return;}
     return onSnapshot(doc(db(),"live_controls","kurama"),snap=>{
@@ -305,6 +307,15 @@ export function Game() {
       map,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
+    setAutomaticKurama(undefined);
+    if (!practice.current) {
+      const key="cyberrails:kurama-count:"+statsKey;
+      let count=kuramaCount.current;
+      try { count=Number(localStorage.getItem(key))||0; } catch { /* session fallback */ }
+      count=(count+1)%10;kuramaCount.current=count;
+      try { localStorage.setItem(key,String(count)); } catch { /* session fallback */ }
+      if(count===0)setAutomaticKurama("auto-"+Date.now());
+    }
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
     if (nerdolaTraining && sim.current.solo) {
       sim.current.solo.nerdolaTraining = true;
@@ -427,7 +438,7 @@ export function Game() {
       setPhase(duel.code || base.cause === "coin" || finished ? "over" : "sinking");
       if (!finished && base.cause !== "finished") hit(base.cause);
       if (!duel.code && base.cause === "coin") shadow();
-      if (practice.current || s.kuramaParticipated) {
+      if (practice.current) {
         setResult({ ...base, reward: 0, saved: "practice" });
         return;
       }
@@ -568,7 +579,7 @@ export function Game() {
         settings={settings}
         fps={fps}
         eventBanner={eventBanner}
-        kuramaEventId={duel.code?undefined:kuramaEventId}
+        kuramaEventId={duel.code?undefined:(automaticKurama??kuramaEventId)}
         title={equippedTitle ?? null}
         sim={sim}
         phase={phaseRef}
