@@ -98,6 +98,14 @@ export function Game() {
   const { data: equippedTitle } = usePlayerInsignia(online ? user?.id : undefined);
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
+  const [kuramaEventId,setKuramaEventId]=useState<string>();
+  useEffect(()=>{
+    if(!online||!user){setKuramaEventId(undefined);return;}
+    return onSnapshot(doc(db(),"live_controls","kurama"),snap=>{
+      const data=snap.data();
+      setKuramaEventId(data?.active===true&&typeof data.eventId==="string"?data.eventId:undefined);
+    },()=>setKuramaEventId(undefined));
+  },[online,user?.id]);
   const [nerdolaTraining, setNerdolaTraining] = useState(false);
   const [creatorCodeOpen, setCreatorCodeOpen] = useState(false);
   const [creatorCodeInput, setCreatorCodeInput] = useState("");
@@ -419,7 +427,7 @@ export function Game() {
       setPhase(duel.code || base.cause === "coin" || finished ? "over" : "sinking");
       if (!finished && base.cause !== "finished") hit(base.cause);
       if (!duel.code && base.cause === "coin") shadow();
-      if (practice.current) {
+      if (practice.current || s.kuramaParticipated) {
         setResult({ ...base, reward: 0, saved: "practice" });
         return;
       }
@@ -560,6 +568,7 @@ export function Game() {
         settings={settings}
         fps={fps}
         eventBanner={eventBanner}
+        kuramaEventId={duel.code?undefined:kuramaEventId}
         title={equippedTitle ?? null}
         sim={sim}
         phase={phaseRef}
