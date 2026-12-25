@@ -22,7 +22,7 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine") {
     // The UID is taken exclusively from the verified Firebase token.
     if (body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
@@ -31,6 +31,16 @@ Deno.serve(async (request: Request) => {
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "ranking.top" || body.action === "ranking.mine") {
+        const blocked = await sql`SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}`;
+        if (blocked.length) return reply(403, { error: "ACCOUNT_SUSPENDED" });
+        if (body.action === "ranking.mine") {
+          const rows = await sql`SELECT CASE WHEN p.best_time_ms > 0 THEN (SELECT count(*) + 1 FROM cyberrails_game.ranking r WHERE r.best_time_ms > p.best_time_ms) ELSE NULL END AS position FROM cyberrails_game.profiles p WHERE p.uid=${user.uid}`;
+          return reply(200, { position: rows[0]?.position == null ? null : Number(rows[0].position) });
+        }
+        const rows = await sql`SELECT uid AS id,display_name,best_time_ms FROM cyberrails_game.ranking ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
+        return reply(200, { players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) });
+      }
       if (body.action === "account.permissions") {
         const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin, COALESCE((SELECT original_fields->'badges'->'arrayValue'->'values' FROM cyberrails_game.player_badges WHERE id=${user.uid}), '[]'::jsonb) AS badges`;
         if (rows[0].suspended) return reply(403, { error: "ACCOUNT_SUSPENDED" });
