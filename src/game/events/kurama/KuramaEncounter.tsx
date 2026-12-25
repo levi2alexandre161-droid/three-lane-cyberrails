@@ -6,7 +6,7 @@ import {sampleAttack,impactTime,impactTarget,type AttackSpec,type EncounterGeome
 import {sampleCinematic} from "./cinematic";
 
 type Props={sequence:readonly AttackSpec[];elapsed:number;quality?:"low"|"medium"|"high"};
-const geometry:EncounterGeometry={mouth:[0,6,-22],trackCenter:[0,0,-8],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5};
+const geometry:EncounterGeometry={mouth:[0,6,-22],trackCenter:[0,0,0],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5};
 // Encounter coordinates already match the runner's world: forward is -Z.
 export function KuramaEncounter({sequence,elapsed,quality="medium"}:Props){
  const frame=sampleAttack(sequence,elapsed,geometry);
