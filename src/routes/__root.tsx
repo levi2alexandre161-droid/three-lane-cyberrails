@@ -9,7 +9,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -127,7 +127,41 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+// Temporary maintenance: 25/12/2026 00:00 Brasilia. Remove only after approval.
+const MAINTENANCE_START = Date.parse("2026-12-25T03:00:00Z");
+
+function MaintenanceScreen() {
+  return (
+    <main className="grid min-h-dvh place-items-center bg-[#0b0920] p-6 text-center text-white">
+      <section className="max-w-md space-y-5">
+        <h1 className="text-4xl font-black tracking-widest text-cyan-300">CYBER RAILS</h1>
+        <h2 className="text-2xl font-bold">Em manutenção</h2>
+        <p>Estamos atualizando nossos servidores para melhorar a estabilidade do jogo.</p>
+        <p className="text-sm text-cyan-200">Previsão de retorno: 25/12, durante a tarde.</p>
+        <p className="text-sm text-gray-300">Eu, Levi, criador do jogo, peço desculpas pelo transtorno. Estamos trabalhando para que, após a manutenção, esse problema não volte a ocorrer. Obrigado pela paciência!</p>
+      </section>
+    </main>
+  );
+}
+
 function RootComponent() {
+  const [maintenance, setMaintenance] = useState(false);
+  useEffect(() => {
+    const check = () => setMaintenance(Date.now() >= MAINTENANCE_START);
+    check();
+    const timer = window.setInterval(check, 1000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  return maintenance ? <MaintenanceScreen /> : <ActiveGameRoot />;
+}
+
+function ActiveGameRoot() {
   const { queryClient } = Route.useRouteContext();
   const online = useOnline();
   const path = useRouterState({ select: state => state.location.pathname });
