@@ -22,7 +22,7 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions") {
     // The UID is taken exclusively from the verified Firebase token.
     if (body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
@@ -31,6 +31,11 @@ Deno.serve(async (request: Request) => {
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "account.permissions") {
+        const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin`;
+        if (rows[0].suspended) return reply(403, { error: "ACCOUNT_SUSPENDED" });
+        return reply(200, { admin: rows[0].admin === true });
+      }
       if (body.action === "profile.ensure") {
         const name = (user.displayName || user.email?.split("@")[0] || "Jogador").trim().slice(0,24) || "Jogador";
         const created = new Date().toISOString();
