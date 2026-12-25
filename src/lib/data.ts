@@ -15,6 +15,7 @@ import {
 import { SKIN_CATALOG } from "@/game/catalog";
 import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
 import { useOnline } from "./offline";
+import { hybridRequest } from "./hybrid-backend";
 import { readHybridProfile } from "./hybrid-profile";
 import { readHybridPermissions } from "./hybrid-permissions";
 import { useAuth } from "./auth";
@@ -83,6 +84,14 @@ async function topPlayers(): Promise<RankingPlayer[]> {
   }
 
   rankingRequest = (async () => {
+    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+      const result = await hybridRequest<{ players: RankingPlayer[] }>("ranking.top");
+      rankingCache = result.players;
+      rankingCacheExpiresAt = Date.now() + RANKING_CACHE_MS;
+      sharedRankingNextUpdate = 0;
+      playerRankCache.clear();
+      return result.players;
+    }
     // Spark uses the existing direct ranking query; enable the shared snapshot
     // only after deploying the scheduled Cloud Function.
     if (import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true") {
@@ -178,6 +187,12 @@ async function rankOf(
   const expiresAt = Date.now() + RANKING_CACHE_MS;
 
   const request = (async () => {
+    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+      const result = await hybridRequest<{ position: number | null }>("ranking.mine");
+      if (result.position === null) throw new Error("Posição indisponível.");
+      playerRankCache.set(userId, { best, rank: result.position, expiresAt });
+      return result.position;
+    }
     const ahead = await getCountFromServer(
       query(
         collection(db(), "ranking"),
