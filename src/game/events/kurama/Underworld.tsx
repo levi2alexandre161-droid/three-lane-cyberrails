@@ -8,7 +8,7 @@ export function chooseUnderworldDuration(random:()=>number=Math.random){
  const n=random();
  return 60+Math.floor(Math.max(0,Math.min(.999999,Number.isFinite(n)?n:0))*121);
 }
-type Props={distance:number;laneSpacing:number;quality?:"low"|"medium"|"high";forwardSign?:1|-1};
+type Props={distance:number|{current:{distance:number}};laneSpacing:number;quality?:"low"|"medium"|"high";forwardSign?:1|-1};
 const LENGTH=24;
 const mod=(n:number,m:number)=>((n%m)+m)%m;
 // Visual environment only. The existing simulation remains responsible for
@@ -23,10 +23,11 @@ export function Underworld({distance,laneSpacing,quality="medium",forwardSign=-1
  })),[quality,width]);
  useFrame(()=>{
   root.current?.children.forEach((child,i)=>{
-   child.position.z=forwardSign*(mod(i*LENGTH-distance+LENGTH,chunks*LENGTH)-LENGTH);
+   child.position.z=forwardSign*(mod(i*LENGTH-(typeof distance==='number'?distance:distance.current.distance)+LENGTH,chunks*LENGTH)-LENGTH);
   });
  });
  return <group>
+  <ambientLight intensity={0.8}/>
   <group ref={root}>
    {Array.from({length:chunks},(_,i)=><group key={i} position={[0,0,forwardSign*i*LENGTH]}>
     <mesh position={[0,-.35,0]}><boxGeometry args={[width*2,.7,LENGTH]}/><meshStandardMaterial color="#211b30" roughness={.95}/></mesh>
