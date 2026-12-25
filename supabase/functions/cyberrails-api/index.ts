@@ -38,8 +38,20 @@ Deno.serve(async (request: Request) => {
           const rows = await sql`SELECT CASE WHEN p.best_time_ms > 0 THEN (SELECT count(*) + 1 FROM cyberrails_game.ranking r WHERE r.best_time_ms > p.best_time_ms) ELSE NULL END AS position FROM cyberrails_game.profiles p WHERE p.uid=${user.uid}`;
           return reply(200, { position: rows[0]?.position == null ? null : Number(rows[0].position) });
         }
-        const rows = await sql`SELECT uid AS id,display_name,best_time_ms FROM cyberrails_game.ranking ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
-        return reply(200, { next_update_ms: (Math.floor(Date.now() / 300000) + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) });
+        const snapshot = await sql.begin(async tx => {
+          await tx`SELECT pg_advisory_xact_lock(720261225)`;
+          const slots = await tx`SELECT floor(extract(epoch FROM clock_timestamp()) / 300)::bigint AS slot`;
+          const slot = Number(slots[0].slot);
+          const key = "hybrid_global";
+          const cached = await tx`SELECT original_fields FROM cyberrails_game.ranking_cache WHERE id=${key}`;
+          const value = cached[0]?.original_fields;
+          if (value?.slot === slot && Array.isArray(value.players)) return value;
+          const rows = await tx`SELECT uid AS id,display_name,best_time_ms FROM cyberrails_game.ranking ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
+          const result = { slot, next_update_ms: (slot + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) };
+          await tx`INSERT INTO cyberrails_game.ranking_cache(id,original_fields) VALUES(${key},${tx.json(result)}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
+          return result;
+        });
+        return reply(200, snapshot);
       }
       if (body.action === "account.permissions") {
         const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin, COALESCE((SELECT original_fields->'badges'->'arrayValue'->'values' FROM cyberrails_game.player_badges WHERE id=${user.uid}), '[]'::jsonb) AS badges`;
