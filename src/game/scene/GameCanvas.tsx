@@ -147,11 +147,12 @@ function Stepper({
     }
 
     if (shield.current) {
-      shield.current.visible = !s.dead && phase.current !== "menu" && shieldTime(s) > 0;
+      shield.current.visible = !s.dead && phase.current !== "menu" && (shieldTime(s) > 0 || !!(s.solo && s.kuramaShield));
       if (shield.current.visible) {
         const golden = s.solo?.events?.kind === "shield";
-        aura.current?.color.setHex(golden ? 0xffbf19 : 0x72eeff);
-        ring.current?.color.setHex(golden ? 0xffcb24 : 0xacffff);
+        const kurama = !!(s.solo && s.kuramaShield);
+        aura.current?.color.setHex(kurama ? 0xc36bff : golden ? 0xffbf19 : 0x72eeff);
+        ring.current?.color.setHex(kurama ? 0xff9944 : golden ? 0xffcb24 : 0xacffff);
         shield.current.rotation.y = s.time * 3 * factor;
       }
     }
