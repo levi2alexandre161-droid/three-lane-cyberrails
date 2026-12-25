@@ -214,14 +214,13 @@ export const meQuery = (userId: string) =>
     queryKey: ["me", userId],
     queryFn: async () => {
       if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
-        const [profile, permissions, badges] = await Promise.all([
+        const [profile, permissions] = await Promise.all([
           readHybridProfile(userId),
           readHybridPermissions(userId),
-          readBadges(userId),
         ]);
         return {
           profile,
-          badges,
+          badges: permissions.badges,
           ownedSkins: profile.owned_skins,
           ownedMaps: profile.owned_maps,
           isAdmin: permissions.admin,
