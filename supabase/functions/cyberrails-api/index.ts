@@ -22,15 +22,56 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift" || body?.action === "inventory.equip" || body?.action === "code.redeem") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift" || body?.action === "inventory.equip" || body?.action === "code.redeem" || body?.action === "shop.purchase") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.action !== "inventory.equip" && body.action !== "code.redeem" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.action !== "inventory.equip" && body.action !== "code.redeem" && body.action !== "shop.purchase" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "shop.purchase") {
+        const {kind,id}=body.input??{};
+        if (typeof kind!=="string" || typeof id!=="string" || Object.keys(body.input??{}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"Compra inválida"});
+        const skins:Record<string,number>={corredor:0,kage:10000,enaljack:25000,yuri22:30000,arlequim:42000,coringa:48000,dona19:50000,apex07:40000,frost:40000,"tung-tung-sahur":75000,"skibidi-toilet":40000,"baiacu-reef":32000};
+        const trails:Record<string,number>={flame:15000,blizzard:20000,cyber:25000,champion:35000,dragon:45000};
+        const holiday:Record<string,Record<string,number>>={skin:{frosty:60,elfo:90,"noel-drip":130},cape:{rena:35,glacial:55,real:75},badge:{floco:25,estrela:45}};
+        const result=await sql.begin(async tx=>{
+          const [p]=await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          if(!p)return {error:"Conta indisponível"};
+          let coins=Number(p.coins),tokens=Number(p.christmas_tokens);
+          const owned_skins=[...p.owned_skins],owned_trails=[...p.owned_trails],owned_capes=[...(p.owned_capes??[])],owned_holiday_badges=[...(p.owned_holiday_badges??[])];
+          let equipped_skin=p.equipped_skin,equipped_trail=p.equipped_trail;
+          if(kind==="skin" && Object.hasOwn(skins,id)){
+            if(owned_skins.includes(id))return {error:"Você já tem este personagem"};
+            coins-=skins[id];owned_skins.push(id);equipped_skin=id;
+          }else if(kind==="trail" && Object.hasOwn(trails,id)){
+            if(owned_trails.includes(id))return {error:"Trilha indisponível"};
+            coins-=trails[id];owned_trails.push(id);equipped_trail=id;
+          }else if(kind==="exchange"){
+            if(id==="small"){tokens-=3;coins+=1500;}
+            else if(id==="large"){tokens-=8;coins+=5000;}
+            else if(id==="frost"&&!owned_skins.includes(id)){tokens-=25;owned_skins.push(id);}
+            else if(id==="blizzard"&&!owned_trails.includes(id)){tokens-=15;owned_trails.push(id);equipped_trail=id;}
+            else return {error:"Oferta indisponível"};
+          }else if(kind.startsWith("holiday.")){
+            const k=kind.slice(8);
+            if(!Object.hasOwn(holiday,k)||!Object.hasOwn(holiday[k],id)||Date.now()<Date.parse("2026-12-22T00:00:00-03:00")||Date.now()>=Date.parse("2026-12-28T00:00:00-03:00"))return {error:"Item indisponível"};
+            const owned=k==="skin"?owned_skins:k==="cape"?owned_capes:owned_holiday_badges;
+            if(owned.includes(id))return {error:"Você já tem este item"};
+            tokens-=holiday[k][id];owned.push(id);
+          }else return {error:"Item indisponível"};
+          if(!Number.isSafeInteger(coins)||coins<0)return {error:"Moedas insuficientes"};
+          if(!Number.isSafeInteger(tokens)||tokens<0)return {error:"Tokens insuficientes"};
+          const array=(a:string[])=>({arrayValue:{values:a.map(s=>({stringValue:s}))}});
+          const fields={...p.original_fields,coins:{integerValue:String(coins)},christmas_tokens:{integerValue:String(tokens)},owned_skins:array(owned_skins),owned_trails:array(owned_trails),owned_capes:array(owned_capes),owned_holiday_badges:array(owned_holiday_badges),equipped_skin:{stringValue:equipped_skin},equipped_trail:equipped_trail===null?{nullValue:null}:{stringValue:equipped_trail}};
+          await tx`UPDATE cyberrails_game.profiles SET coins=${coins},christmas_tokens=${tokens},owned_skins=${owned_skins},owned_trails=${owned_trails},owned_capes=${owned_capes},owned_holiday_badges=${owned_holiday_badges},equipped_skin=${equipped_skin},equipped_trail=${equipped_trail},original_fields=${tx.json(fields)} WHERE uid=${user.uid}`;
+          if(equipped_skin!==p.equipped_skin)await tx`UPDATE cyberrails_game.ranking SET equipped_skin=${equipped_skin},original_fields=original_fields || ${tx.json({equipped_skin:{stringValue:equipped_skin}})} WHERE uid=${user.uid}`;
+          return {coins};
+        });
+        return "error" in result?reply(409,result):reply(200,result);
+      }
       if (body.action === "code.redeem") {
         const code = body.input?.code;
         if (typeof code !== "string" || !code.length || code.length>40 || code.includes("/") || code.includes(".") || code!==code.trim().toUpperCase()) return reply(400,{error:"Código inválido"});
