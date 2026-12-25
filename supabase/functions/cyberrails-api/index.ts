@@ -22,15 +22,48 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "run.finish") {
+        const { runId, ms, stars = 0 } = body.input ?? {};
+        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars"].includes(k))) return reply(400,{error:"INVALID_RUN"});
+        const result = await sql.begin(async tx => {
+          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = profiles[0];
+          if (!p) return null;
+          const runs = await tx`SELECT *, extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
+          const run = runs[0];
+          if (!run || run.original_fields.christmas_map) return null;
+          if (run.finished_at) return null;
+          const elapsed = Number(run.elapsed);
+          if (!Number.isFinite(elapsed) || ms > elapsed + 10000 || (stars > 0 && (ms < 2500 || stars*1000 > ms*6 || stars*1000 > elapsed*6))) return null;
+          const seconds = Math.floor(ms/1000);
+          const reward = Math.floor(seconds*Math.min(10,1+Math.floor(seconds/10)*0.5))+stars*10;
+          const coins = Number(p.coins)+reward;
+          const best = Math.max(Number(p.best_time_ms),ms);
+          const count = Number(p.runs_count)+1;
+          if (![reward,coins,best,count].every(Number.isSafeInteger)) return null;
+          const finished = new Date().toISOString();
+          const integer = (n:number) => ({integerValue:String(n)});
+          const runFields = {...run.original_fields,finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(stars ? {stars:integer(stars)} : {})};
+          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId}};
+          await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
+          await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;
+          if (best > 0) {
+            const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin}};
+            await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
+          }
+          return {reward,coins,best_time_ms:best,duration_ms:ms,new_record:ms>Number(p.best_time_ms)};
+        });
+        return result ? reply(200,result) : reply(409,{error:"RUN_UNAVAILABLE"});
+      }
       if (body.action === "run.start") {
         const id = crypto.randomUUID();
         const started = new Date().toISOString();
