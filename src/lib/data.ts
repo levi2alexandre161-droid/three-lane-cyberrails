@@ -15,6 +15,8 @@ import {
 import { SKIN_CATALOG } from "@/game/catalog";
 import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
 import { useOnline } from "./offline";
+import { readHybridProfile } from "./hybrid-profile";
+import { readHybridPermissions } from "./hybrid-permissions";
 import { useAuth } from "./auth";
 import { db } from "./firebase";
 import type { MapRow } from "./types";
@@ -211,6 +213,21 @@ export const meQuery = (userId: string) =>
   queryOptions({
     queryKey: ["me", userId],
     queryFn: async () => {
+      if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+        const [profile, permissions, badges] = await Promise.all([
+          readHybridProfile(userId),
+          readHybridPermissions(userId),
+          readBadges(userId),
+        ]);
+        return {
+          profile,
+          badges,
+          ownedSkins: profile.owned_skins,
+          ownedMaps: profile.owned_maps,
+          isAdmin: permissions.admin,
+          rank: await rankOf(userId, profile.best_time_ms).catch(() => null),
+        };
+      }
       const [snap, badges, role] = await Promise.all([
         getDoc(doc(db(), "profiles", userId)),
         readBadges(userId),
