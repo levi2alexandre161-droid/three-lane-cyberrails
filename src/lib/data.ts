@@ -85,10 +85,10 @@ async function topPlayers(): Promise<RankingPlayer[]> {
 
   rankingRequest = (async () => {
     if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
-      const result = await hybridRequest<{ players: RankingPlayer[] }>("ranking.top");
+      const result = await hybridRequest<{ players: RankingPlayer[]; next_update_ms: number }>("ranking.top");
       rankingCache = result.players;
-      rankingCacheExpiresAt = Date.now() + RANKING_CACHE_MS;
-      sharedRankingNextUpdate = 0;
+      rankingCacheExpiresAt = Math.max(Date.now() + 1000, result.next_update_ms);
+      sharedRankingNextUpdate = result.next_update_ms;
       playerRankCache.clear();
       return result.players;
     }
