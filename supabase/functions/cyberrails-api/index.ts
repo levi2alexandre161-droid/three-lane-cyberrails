@@ -22,15 +22,44 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift" || body?.action === "inventory.equip") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift" || body?.action === "inventory.equip" || body?.action === "code.redeem") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.action !== "inventory.equip" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.action !== "inventory.equip" && body.action !== "code.redeem" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "code.redeem") {
+        const code = body.input?.code;
+        if (typeof code !== "string" || !code.length || code.length>40 || code.includes("/") || code.includes(".") || code!==code.trim().toUpperCase()) return reply(400,{error:"Código inválido"});
+        const result = await sql.begin(async tx => {
+          const [p] = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          if (!p) return {error:"Conta indisponível"};
+          const [c] = await tx`SELECT * FROM cyberrails_game.codes WHERE id=${code} FOR UPDATE`;
+          if (!c || !c.active) return {error:"Código inválido ou inativo"};
+          if (c.expires_at && !(Date.parse(c.expires_at)>Date.now())) return {error:"Código expirado"};
+          const existing = await tx`SELECT uid FROM cyberrails_game.redemptions WHERE code_id=${code} AND uid=${user.uid}`;
+          if (existing.length) return {error:"Código já resgatado"};
+          if (c.max_uses!==null && Number(c.uses)>=Number(c.max_uses)) return {error:"Limite de usos atingido"};
+          const coins=Number(c.reward_coins),tokens=Number(c.reward_tokens),balance=Number(p.coins)+coins,gifts=Number(p.christmas_tokens)+tokens,uses=Number(c.uses)+1;
+          if (![coins,tokens,balance,gifts,uses].every(n=>Number.isSafeInteger(n)&&n>=0)) return {error:"Recompensa inválida"};
+          const skin=c.reward_skin,map=c.reward_map,skins=c.reward_skins,capes=c.reward_capes,trails=c.reward_trails;
+          const merge=(a:string[],b:string[])=>[...new Set([...a,...b])];
+          const owned_skins=merge(p.owned_skins,[...skins,...(skin?[skin]:[])]),owned_maps=merge(p.owned_maps,map?[map]:[]),owned_capes=merge(p.owned_capes??[],capes),owned_trails=merge(p.owned_trails,trails);
+          const integer=(n:number)=>({integerValue:String(n)});
+          const array=(a:string[])=>({arrayValue:{values:a.map(s=>({stringValue:s}))}});
+          const fields={...p.original_fields,coins:integer(balance),christmas_tokens:integer(gifts),owned_skins:array(owned_skins),owned_maps:array(owned_maps),owned_capes:array(owned_capes),owned_trails:array(owned_trails),last_code:{stringValue:code}};
+          const at=new Date().toISOString();
+          await tx`INSERT INTO cyberrails_game.redemptions(code_id,uid,redeemed_at,original_fields) VALUES(${code},${user.uid},${at},${tx.json({user_id:{stringValue:user.uid},redeemed_at:{timestampValue:at}})})`;
+          await tx`UPDATE cyberrails_game.codes SET uses=${uses},original_fields=${tx.json({...c.original_fields,uses:integer(uses)})} WHERE id=${code}`;
+          await tx`UPDATE cyberrails_game.profiles SET coins=${balance},christmas_tokens=${gifts},owned_skins=${owned_skins},owned_maps=${owned_maps},owned_capes=${owned_capes},owned_trails=${owned_trails},original_fields=${tx.json(fields)} WHERE uid=${user.uid}`;
+          const maps=map?await tx`SELECT name FROM cyberrails_game.maps WHERE id=${map} AND published`:[];
+          return {coins,tokens,skin,map:map?(maps[0]?.name??"exclusivo"):null,skins,capes,trails};
+        });
+        return "error" in result ? reply(409,result) : reply(200,result);
+      }
       if (body.action === "inventory.equip") {
         const {kind,id} = body.input ?? {};
         if (!["skin","cape","badge","trail","map"].includes(kind) || (id !== null && (typeof id !== "string" || !id || id.length > 128)) || Object.keys(body.input ?? {}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"INVALID_ITEM"});
