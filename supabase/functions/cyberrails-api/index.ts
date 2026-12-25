@@ -32,9 +32,9 @@ Deno.serve(async (request: Request) => {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
       if (body.action === "account.permissions") {
-        const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin`;
+        const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin, COALESCE((SELECT original_fields->'badges'->'arrayValue'->'values' FROM cyberrails_game.player_badges WHERE id=${user.uid}), '[]'::jsonb) AS badges`;
         if (rows[0].suspended) return reply(403, { error: "ACCOUNT_SUSPENDED" });
-        return reply(200, { admin: rows[0].admin === true });
+        return reply(200, { admin: rows[0].admin === true, badges: (Array.isArray(rows[0].badges) ? rows[0].badges : []).map((v: { stringValue?: unknown }) => v?.stringValue).filter((v: unknown) => v === "admin" || v === "creator" || v === "verified") });
       }
       if (body.action === "profile.ensure") {
         const name = (user.displayName || user.email?.split("@")[0] || "Jogador").trim().slice(0,24) || "Jogador";
