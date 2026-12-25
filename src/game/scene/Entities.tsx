@@ -1,7 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
-  BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
+  OctahedronGeometry, BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
   Object3D, AdditiveBlending, Shape, MeshLambertMaterial, type MeshStandardMaterialParameters,
   type Group,
   InstancedMesh, DynamicDrawUsage, Matrix4, type BufferGeometry, type Material,
@@ -109,7 +109,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       return [side, side, top, roof, end, end];
     });
     return {
-      faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
+      faces, crystal: new OctahedronGeometry(0.5), rock: surface({color:'#593b76',emissive:'#27163f',emissiveIntensity:0.8,roughness:1}), crystalGlow: new MeshBasicMaterial({color:'#b57aff'}), box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff7d6" }),
       whitePlatform: surface({ color: "#f5f6fa", metalness: 0.12, roughness: 0.42 }),
@@ -141,6 +141,8 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     }
     return {
       all, matrix: new Matrix4(),
+      rock: batch(parts.rock, BARRIERS+BARS),
+      crystal: batch(parts.crystalGlow, (BARRIERS+BARS)*3, parts.crystal),
       bodies: parts.faces.map(faces => batch(faces, TRAINS)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
@@ -205,7 +207,10 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       } else if (e.kind === "barrier") {
         if (bi++ >= BARRIERS) continue;
         const y = e.y ?? 0;
-        if (holiday) {
+        if (s.kuramaUnderground) {
+          place(pool.rock,m,x,y+BARRIER_H/2,e.z,1.9,BARRIER_H,0.4);
+          for(let i=-1;i<=1;i++) place(pool.crystal,m,x+i*0.55,y+BARRIER_H*0.7,e.z,0.48,BARRIER_H*0.6,0.4);
+        } else if (holiday) {
           place(pool.hurdle, m, x, y + BARRIER_H * 0.39, e.z, 1.9, BARRIER_H * 0.78, 0.42);
           place(pool.trim, m, x, y + BARRIER_H * 0.88, e.z + 0.04, 0.88, BARRIER_H * 0.48);
         } else {
@@ -217,6 +222,11 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       } else if (e.kind === "bar") {
         if (oi++ >= BARS) continue;
         const y = e.y ?? 0;
+        if(s.kuramaUnderground){
+          place(pool.rock,m,x,y+BAR_BOTTOM+0.5,e.z,2.14,1,0.4);
+          for(let i=-1;i<=1;i++) place(pool.crystal,m,x+i*0.65,y+BAR_BOTTOM+0.35,e.z,0.45,0.7,0.45);
+          continue;
+        }
         for (let side = -1; side <= 1; side += 2)
           place(pool.posts, m, x + side, y + 1.2, e.z, 0.14, 2.4, 0.14);
         place(pool.arch, m, x, y + BAR_BOTTOM + 0.5, e.z, 2.14, 1, 0.16);
