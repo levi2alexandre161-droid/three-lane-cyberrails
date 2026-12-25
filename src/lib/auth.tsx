@@ -5,6 +5,7 @@ import { getRedirectResult, onAuthStateChanged, signOut } from "firebase/auth";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ensureAccount } from "./api";
+import { initializeHybridAccount } from "./hybrid-account";
 import { forgetProfile, useOnline } from "./offline";
 import { auth } from "./firebase";
 import { clearInsigniaCache } from "./insignias";
@@ -106,7 +107,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
             if (!pending || pending.key !== key) {
               const promise = Promise.resolve().then(
-                () => ensureAccount(fb),
+                async () => {
+                  if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+                    await initializeHybridAccount(fb.uid);
+                  } else {
+                    await ensureAccount(fb);
+                  }
+                },
               );
 
               pending = {

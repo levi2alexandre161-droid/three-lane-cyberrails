@@ -15,6 +15,9 @@ import {
 import { SKIN_CATALOG } from "@/game/catalog";
 import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
 import { useOnline } from "./offline";
+import { hybridRequest } from "./hybrid-backend";
+import { readHybridProfile } from "./hybrid-profile";
+import { readHybridPermissions } from "./hybrid-permissions";
 import { useAuth } from "./auth";
 import { db } from "./firebase";
 import type { MapRow } from "./types";
@@ -81,6 +84,14 @@ async function topPlayers(): Promise<RankingPlayer[]> {
   }
 
   rankingRequest = (async () => {
+    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+      const result = await hybridRequest<{ players: RankingPlayer[]; next_update_ms: number }>("ranking.top");
+      rankingCache = result.players;
+      rankingCacheExpiresAt = Math.max(Date.now() + 1000, result.next_update_ms);
+      sharedRankingNextUpdate = result.next_update_ms;
+      playerRankCache.clear();
+      return result.players;
+    }
     // Spark uses the existing direct ranking query; enable the shared snapshot
     // only after deploying the scheduled Cloud Function.
     if (import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true") {
@@ -176,6 +187,12 @@ async function rankOf(
   const expiresAt = Date.now() + RANKING_CACHE_MS;
 
   const request = (async () => {
+    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+      const result = await hybridRequest<{ position: number | null }>("ranking.mine");
+      if (result.position === null) throw new Error("Posição indisponível.");
+      playerRankCache.set(userId, { best, rank: result.position, expiresAt });
+      return result.position;
+    }
     const ahead = await getCountFromServer(
       query(
         collection(db(), "ranking"),
@@ -211,6 +228,20 @@ export const meQuery = (userId: string) =>
   queryOptions({
     queryKey: ["me", userId],
     queryFn: async () => {
+      if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+        const [profile, permissions] = await Promise.all([
+          readHybridProfile(userId),
+          readHybridPermissions(userId),
+        ]);
+        return {
+          profile,
+          badges: permissions.badges,
+          ownedSkins: profile.owned_skins,
+          ownedMaps: profile.owned_maps,
+          isAdmin: permissions.admin,
+          rank: await rankOf(userId, profile.best_time_ms).catch(() => null),
+        };
+      }
       const [snap, badges, role] = await Promise.all([
         getDoc(doc(db(), "profiles", userId)),
         readBadges(userId),
