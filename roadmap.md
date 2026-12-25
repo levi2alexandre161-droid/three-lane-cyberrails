@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] Deploy da função cyberrails-api com verify_jwt=false: implantada e respondendo; chamada sem token válido devolve o 401 próprio da função, provando que a validação do Supabase está desligada e o login do Firebase decide quem entra.
-- [ ] Função atender dados aqui: este banco ainda não tem o esquema cyberrails_game nem o segredo SUPABASE_DB_URL, e o app aponta para a função de outro projeto. Aguarda a decisão do dono.
+- [x] Função atender dados aqui: decisão do dono foi deixar como está — o app continua chamando a função de outro projeto e este banco segue sem o esquema cyberrails_game e sem o segredo SUPABASE_DB_URL.
 - [x] Variáveis VITE_ENABLE_HYBRID_ACCOUNT, VITE_ENABLE_HYBRID_RUNS e VITE_ENABLE_HYBRID_INVENTORY ativadas na prévia e na produção.
 
 - [x] Título equipado único: corrida, remoção e nomes no Top Global verificados com dados de teste; seleção única coberta por testes. X1 com duas contas reais ainda depende de conferência do dono.
