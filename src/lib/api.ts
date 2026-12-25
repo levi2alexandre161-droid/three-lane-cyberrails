@@ -1,3 +1,5 @@
+import { hybridRequest } from "./hybrid-backend";
+import { auth as hybridAuth } from "./firebase";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "../game/season";
 // Every read-modify-write of the game's Firestore data. firestore.rules re-checks each of these
 // on the server side, so a tampered client cannot grant itself coins, characters, maps or records.
@@ -184,8 +186,19 @@ export function ensureAccount(user: User): Promise<void> {
 }
 
 /* ---------------- runs ---------------- */
+const hybridRunsEnabled = () => import.meta.env["VITE_ENABLE_HYBRID_RUNS"] === "true";
+function requireHybridRunUser(uid: string) {
+  if (hybridAuth().currentUser?.uid !== uid) throw new Error("Sessão inválida.");
+}
+
 
 export async function startRun(uid: string, christmasMap?: string): Promise<string> {
+  if (hybridRunsEnabled()) {
+    requireHybridRunUser(uid);
+    const result = await hybridRequest<{id:string}>("run.start", christmasMap ? {christmasMap} : {});
+    requireHybridRunUser(uid);
+    return result.id;
+  }
   const runs = collection(db(), "runs");
   const record = {
     user_id: uid,
@@ -213,6 +226,10 @@ export interface RunResult {
 
 // The run counter makes a retry idempotent, even if the response was lost.
 export function claimGift(uid: string, runId: string, count: number) {
+  if (hybridRunsEnabled()) {
+    requireHybridRunUser(uid);
+    return hybridRequest<{ok:boolean}>("run.gift", {runId,count}).then(() => { requireHybridRunUser(uid); });
+  }
   return runTransaction(db(), async (tx) => {
     const ref = doc(db(), "runs", runId);
     const run = (await tx.get(ref)).data();
@@ -228,6 +245,13 @@ export function claimGift(uid: string, runId: string, count: number) {
 }
 
 export async function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
+  if (hybridRunsEnabled()) {
+    requireHybridRunUser(uid);
+    if (noRank || collected) throw new Error("Modalidade especial ainda indisponível no servidor de migração.");
+    const result = await hybridRequest<RunResult>("run.finish", {runId,ms:Math.max(0,Math.floor(ms)),tokens,stars});
+    requireHybridRunUser(uid);
+    return result;
+  }
   const result = await runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const run = doc(db(), "runs", runId);
