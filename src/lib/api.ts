@@ -469,6 +469,11 @@ export async function redeemCode(
 ): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null; items: string[] }> {
   const code = normalizeCode(raw);
   if (!validCodeId(code)) throw new GameError("Código inválido");
+  if (import.meta.env["VITE_ENABLE_HYBRID_INVENTORY"] === "true") {
+    if (auth().currentUser?.uid !== uid) throw new GameError("Conta inválida");
+    const won = await hybridRequest<{coins:number;tokens:number;skin:string|null;map:string|null;skins:string[];capes:string[];trails:string[]}>("code.redeem",{code});
+    return {coins:won.coins,tokens:won.tokens,skin:won.skin?(skinRow(won.skin)?.name??won.skin):null,map:won.map,items:[...won.skins.map(id=>skinRow(id)?.name??id),...won.capes.map(id=>CHRISTMAS_CAPES.find(item=>item.id===id)?.name??id),...won.trails.map(id=>PREMIUM_TRAILS.find(item=>item.id===id)?.name??id)]};
+  }
   const codeRef = doc(db(), "codes", code);
   const redemptionRef = doc(db(), "codes", code, "redemptions", uid);
   const won = await runTransaction(db(), async (tx) => {
