@@ -18,5 +18,6 @@ export async function verifyFirebaseUser(request: Request) {
     throw new Error("UNAUTHENTICATED");
   }
   return { uid: payload.sub, email: typeof payload.email === "string" ? payload.email : null,
+    displayName: typeof payload.name === "string" ? payload.name : null,
     emailVerified: payload.email_verified === true };
 }
