@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc, query, where, limit, startAfter, orderBy, type QueryDocumentSnapshot, type DocumentData } from "firebase/firestore";
+import { onSnapshot, collection, getCountFromServer, doc, setDoc, serverTimestamp, getDocs, getDoc, query, where, limit, startAfter, orderBy, type QueryDocumentSnapshot, type DocumentData } from "firebase/firestore";
 import {
   BADGE_INFO,
   BADGE_ORDER,
@@ -84,6 +84,16 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+import { KuramaAdminControls } from "@/game/events/kurama/KuramaAdminControls";
+import { useEffect as useKuramaEffect, useState as useKuramaState } from "react";
+
+function KuramaAdminPanel(){
+ const [active,setActive]=useKuramaState(false);
+ useKuramaEffect(()=>onSnapshot(doc(db(),"live_controls","kurama"),snap=>setActive(snap.data()?.active===true),()=>setActive(false)),[]);
+ return <KuramaAdminControls isAdmin={true} active={active} sendCommand={async command=>{
+  await setDoc(doc(db(),"live_controls","kurama"),{active:command==="start",eventId:crypto.randomUUID(),at:serverTimestamp()});
+ }}/>;
+}
 function AdminPage() {
   const { me, loading, user } = useMe();
   const promoter = usePromoter(user?.id);
@@ -113,7 +123,7 @@ function AdminPage() {
           {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview"><Overview />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
+        <TabsContent value="overview"><Overview /><KuramaAdminPanel />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
         {isCreator(user) && <>
           <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
           {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>}
