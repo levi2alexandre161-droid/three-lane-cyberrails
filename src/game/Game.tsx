@@ -103,9 +103,16 @@ export function Game() {
   const kuramaCount=useRef(0);
   useEffect(()=>{
     if(!online||!user){setKuramaEventId(undefined);return;}
-    return onSnapshot(doc(db(),"live_controls","kurama"),snap=>{
+    setKuramaEventId(undefined);
+    let baseline=false;
+    let lastId:string|undefined;
+    return onSnapshot(doc(db(),"live_controls","kurama"),{includeMetadataChanges:true},snap=>{
+      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
       const data=snap.data();
-      setKuramaEventId(data?.active===true&&typeof data.eventId==="string"?data.eventId:undefined);
+      const id=typeof data?.eventId==="string"?data.eventId:undefined;
+      if(!baseline){baseline=true;lastId=id;return;}
+      if(data?.active!==true){setKuramaEventId(undefined);lastId=id;return;}
+      if(id&&id!==lastId){lastId=id;setKuramaEventId(id);}
     },()=>setKuramaEventId(undefined));
   },[online,user?.id]);
   const [nerdolaTraining, setNerdolaTraining] = useState(false);
