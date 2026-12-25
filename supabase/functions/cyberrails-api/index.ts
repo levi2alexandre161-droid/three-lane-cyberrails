@@ -22,15 +22,41 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift" || body?.action === "inventory.equip") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.action !== "inventory.equip" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "inventory.equip") {
+        const {kind,id} = body.input ?? {};
+        if (!["skin","cape","badge","trail","map"].includes(kind) || (id !== null && (typeof id !== "string" || !id || id.length > 128)) || Object.keys(body.input ?? {}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"INVALID_ITEM"});
+        const result = await sql.begin(async tx => {
+          const rows = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = rows[0];
+          if (!p) return false;
+          const fields = {skin:"equipped_skin",cape:"equipped_cape",badge:"equipped_badge",trail:"equipped_trail",map:"equipped_map"} as const;
+          const field = fields[kind as keyof typeof fields];
+          if (kind==="skin" && (id===null || (id!=="corredor" && !p.owned_skins.includes(id)))) return false;
+          if (kind==="cape" && id!==null && !(p.owned_capes??[]).includes(id)) return false;
+          if (kind==="badge" && id!==null && !(p.owned_holiday_badges??[]).includes(id)) return false;
+          if (kind==="trail" && id!==null && !p.owned_trails.includes(id)) return false;
+          if (kind==="map") {
+            if (id===null) return false;
+            const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${id} AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
+            if (!maps.length) return false;
+          }
+          const original = {...p.original_fields,[field]:id===null?{nullValue:null}:{stringValue:id}};
+          await tx`UPDATE cyberrails_game.profiles SET ${tx({[field]:id,original_fields:tx.json(original)})} WHERE uid=${user.uid}`;
+          if (kind==="skin") await tx`UPDATE cyberrails_game.ranking SET equipped_skin=${id},original_fields=original_fields || ${tx.json({equipped_skin:{stringValue:id}})} WHERE uid=${user.uid}`;
+          if (kind==="badge") await tx`INSERT INTO cyberrails_game.badge_display(id,original_fields) VALUES(${user.uid},${tx.json({equipped:id===null?{nullValue:null}:{stringValue:id},purchased:{booleanValue:id!==null}})}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
+          return true;
+        });
+        return result ? reply(200,{ok:true}) : reply(409,{error:"ITEM_UNAVAILABLE"});
+      }
       if (body.action === "run.gift") {
         const {runId,count} = body.input ?? {};
         if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(count) || count < 1 || Object.keys(body.input ?? {}).some(k=>!["runId","count"].includes(k))) return reply(400,{error:"INVALID_GIFT"});
