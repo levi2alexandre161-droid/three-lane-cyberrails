@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PerspectiveCamera, Quaternion, Vector3, type MeshBasicMaterial, type Group } from "three";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
@@ -29,6 +29,11 @@ import { DynamicEvents } from "./DynamicEvents";
 import { RunnerTitle } from "./RunnerTitle";
 import type { Insignia } from "@/lib/insignias";
 
+import { KuramaEncounter } from "../events/kurama/KuramaEncounter";
+import { createAttackSequence, impactTime, sampleAttack } from "../events/kurama/attackSequence";
+import { sampleCinematic, cameraShakeOffset } from "../events/kurama/cinematic";
+import { Underworld, chooseUnderworldDuration } from "../events/kurama/Underworld";
+
 export type Phase = "menu" | "launch" | "running" | "paused" | "sinking" | "over";
 
 interface Shared {
@@ -39,6 +44,7 @@ interface Shared {
   onLaunched: () => void;
   onDeath: (s: SimState) => void;
   onSunk: (() => void) | undefined;
+  kurama?: { current: { paused: boolean; fall: number } };
 }
 
 const LOOK = new Vector3();
@@ -57,6 +63,7 @@ function Stepper({
   rank,
   factor,
   title,
+  kurama,
 }: Shared & { factor: number; skinId: string; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
@@ -86,7 +93,7 @@ function Stepper({
   useFrame(({ clock }, deltaRaw) => {
     const dt = Math.min(deltaRaw, 0.05);
     const s = sim.current;
-    if (phase.current === "running") {
+    if (phase.current === "running" && !kurama?.current.paused) {
       for (const a of actions.current) {
         const before = s.vy;
         applyAction(s, a);
@@ -142,7 +149,7 @@ function Stepper({
     if (player.current && phase.current !== "sinking") {
       if (phase.current !== "over") player.current.visible = true;
       if (phase.current !== "launch") {
-        player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
+        player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y - (kurama?.current.fall ?? 0)*8, 0);
       }
     }
 
@@ -252,6 +259,54 @@ function Stepper({
   );
 }
 
+// Local event bridge. An authenticated command source must supply a unique ID.
+function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:{sim:Shared["sim"];phase:Shared["phase"];eventId:string;control:NonNullable<Shared["kurama"]>;overlay:{current:HTMLDivElement|null};onUnderground:(value:boolean)=>void;quality:"low"|"medium"|"high"}){
+ const sequence=useMemo(()=>createAttackSequence(),[eventId]);
+ const duration=useMemo(()=>chooseUnderworldDuration(),[eventId]);
+ const elapsed=useRef(0);
+ const [visualTime,setVisualTime]=useState(0);
+ const underground=useRef(false);
+ const finished=useRef(false);
+ const final=impactTime(sequence[sequence.length-1]);
+ useEffect(()=>{
+  const state=sim.current;
+  return ()=>{state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";onUnderground(false);};
+ },[sim,control,overlay,onUnderground]);
+ useFrame(({camera},dt)=>{
+  const state=sim.current;
+  if(finished.current||!state.solo||state.dead||phase.current==="over"||phase.current==="menu"){
+   state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";
+   if(underground.current){underground.current=false;onUnderground(false);}
+   if(state.dead||phase.current==="over")finished.current=true;
+   return;
+  }
+  if(phase.current!=="running")return;
+  elapsed.current+=Math.min(dt,.05);
+  const t=elapsed.current;
+  const cinema=t>=final?sampleCinematic(t-final):null;
+  const below=!!cinema?.undergroundRequested;
+  if(t>=final+6.8+duration){
+   finished.current=true;state.kuramaShield=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
+  }
+  state.kuramaShield=!below;
+  control.current={paused:!!cinema?.pauseGameplay,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
+  if(overlay.current)overlay.current.style.opacity=String(cinema?.opacity??0);
+  if(below!==underground.current){underground.current=below;onUnderground(below);}
+  if(!below){
+   const shake=cinema?.shake??sampleAttack(sequence,t,{mouth:[0,6,-22],trackCenter:[0,0,-8],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5}).cameraShake;
+   const offset=cameraShakeOffset(t,shake,typeof window!=="undefined"&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+   camera.position.x+=offset[0];camera.position.y+=offset[1];camera.position.z+=offset[2];
+   setVisualTime(t);
+  }
+ });
+ return visualTime<final+6.8&&!finished.current?<KuramaEncounter sequence={sequence} elapsed={visualTime} quality={quality}/>:null;
+}
+function UndergroundScene({sim,quality}:{sim:Shared["sim"];quality:"low"|"medium"|"high"}){
+ const [distance,setDistance]=useState(sim.current.distance);
+ useFrame(()=>setDistance(sim.current.distance));
+ return <Underworld distance={distance} laneSpacing={2.3} quality={quality}/>;
+}
+
 interface Display {
   settings: Preferences;
   fps: { current: HTMLSpanElement | null };
@@ -288,12 +343,16 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
+    Display & { kuramaEventId?: string; title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
 ) {
   const { quality, visuals } = props.settings;
   const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
   const low = !factor || quality === "Baixa";
   const wrap = useRef<HTMLDivElement>(null);
+  const control = useRef({paused:false,fall:0});
+  const overlay = useRef<HTMLDivElement>(null);
+  const [underground,setUnderground]=useState(false);
+  const eventQuality=low?"low":quality==="Alta"?"high":"medium";
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
     <div ref={wrap} className="absolute inset-0">
@@ -307,12 +366,14 @@ export default function GameCanvas(
         }}
       >
         <Renderer settings={props.settings} fps={props.fps} />
-        <Stepper {...props} factor={factor} />
-        <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
+        <Stepper {...props} factor={factor} kurama={control} />
+        {underground?<UndergroundScene sim={props.sim} quality={eventQuality}/>:<World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />}
+        {props.kuramaEventId&&!props.ghost&&<KuramaBridge key={props.kuramaEventId} eventId={props.kuramaEventId} sim={props.sim} phase={props.phase} control={control} overlay={overlay} onUnderground={setUnderground} quality={eventQuality}/>}
         <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} />}
       </Canvas>
+      <div ref={overlay} aria-hidden="true" className="absolute inset-0 pointer-events-none bg-black" style={{opacity:0}}/>
     </div>
   );
 }
