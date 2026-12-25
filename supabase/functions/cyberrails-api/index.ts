@@ -22,15 +22,39 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish" || body?.action === "run.gift") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.action !== "run.finish" && body.action !== "run.start" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.action !== "run.start" && body.action !== "run.gift" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "run.gift") {
+        const {runId,count} = body.input ?? {};
+        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(count) || count < 1 || Object.keys(body.input ?? {}).some(k=>!["runId","count"].includes(k))) return reply(400,{error:"INVALID_GIFT"});
+        const result = await sql.begin(async tx => {
+          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = profiles[0];
+          if (!p) return false;
+          const runs = await tx`SELECT *,extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
+          const run = runs[0];
+          if (!run || run.finished_at || !run.original_fields.christmas_map) return false;
+          const active = await tx`SELECT id FROM cyberrails_game.active_christmas_runs WHERE id=${user.uid} AND original_fields->'run'->>'stringValue'=${runId}`;
+          if (!active.length) return false;
+          const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
+          if (count <= paid) return true;
+          if (count !== paid+1 || Number(run.elapsed)<count*20000) return false;
+          const total = Number(p.christmas_tokens)+1;
+          if (!Number.isSafeInteger(total)) return false;
+          const fields = {...p.original_fields,christmas_tokens:{integerValue:String(total)},last_gift:{mapValue:{fields:{run:{stringValue:runId},at:{timestampValue:new Date().toISOString()}}}}};
+          await tx`UPDATE cyberrails_game.runs SET original_fields=${tx.json({...run.original_fields,tokens:{integerValue:String(count)}})} WHERE id=${runId}`;
+          await tx`UPDATE cyberrails_game.profiles SET christmas_tokens=${total},original_fields=${tx.json(fields)} WHERE uid=${user.uid}`;
+          return true;
+        });
+        return result ? reply(200,{ok:true}) : reply(409,{error:"GIFT_UNAVAILABLE"});
+      }
       if (body.action === "run.finish") {
         const { runId, ms, stars = 0 } = body.input ?? {};
         if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars"].includes(k))) return reply(400,{error:"INVALID_RUN"});
