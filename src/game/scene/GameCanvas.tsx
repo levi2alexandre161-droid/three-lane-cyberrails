@@ -293,7 +293,7 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,onCrater,
   state.kuramaUnderground=below;
   control.current={paused:!below,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
   if(overlay.current)overlay.current.style.opacity=String(cinema?.opacity??0);
-  if(below!==underground.current){underground.current=below;onUnderground(below);}
+  if(below!==underground.current){underground.current=below;onUnderground(below);if(below)setVisualTime(Infinity);}
   if(!below){
    const shake=cinema?.shake??sampleAttack(sequence,t,{mouth:[0,6,-22],trackCenter:[0,0,0],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5}).cameraShake;
    const offset=cameraShakeOffset(t,shake,typeof window!=="undefined"&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -304,9 +304,7 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,onCrater,
  return visualTime<final+6.8&&!finished.current?<KuramaEncounter sequence={sequence} elapsed={visualTime} quality={quality}/>:null;
 }
 function UndergroundScene({sim,quality}:{sim:Shared["sim"];quality:"low"|"medium"|"high"}){
- const [distance,setDistance]=useState(sim.current.distance);
- useFrame(()=>setDistance(sim.current.distance));
- return <Underworld distance={distance} laneSpacing={2.3} quality={quality}/>;
+ return <Underworld distance={sim} laneSpacing={2.3} quality={quality}/>;
 }
 
 interface Display {
