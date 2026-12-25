@@ -533,10 +533,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /live_controls/{id} {
-      allow read: if id == 'event';
+      allow read: if id == 'event' || (id == 'kurama' && signedIn());
       allow create, update: if id == 'event' && isAdmin()
         && request.resource.data.keys().hasOnly(['kind', 'at'])
         && request.resource.data.kind in ['shield', 'storm', 'stars']
+        && request.resource.data.at == request.time;
+      allow create, update: if id == 'kurama' && isAdmin()
+        && request.resource.data.keys().hasOnly(['active','eventId','at'])
+        && request.resource.data.keys().hasAll(['active','eventId','at'])
+        && request.resource.data.active is bool
+        && request.resource.data.eventId is string
+        && request.resource.data.eventId.size() <= 100
         && request.resource.data.at == request.time;
       allow delete: if false;
     }
