@@ -39,7 +39,7 @@ Deno.serve(async (request: Request) => {
           return reply(200, { position: rows[0]?.position == null ? null : Number(rows[0].position) });
         }
         const rows = await sql`SELECT uid AS id,display_name,best_time_ms FROM cyberrails_game.ranking ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
-        return reply(200, { players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) });
+        return reply(200, { next_update_ms: (Math.floor(Date.now() / 300000) + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) });
       }
       if (body.action === "account.permissions") {
         const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin, COALESCE((SELECT original_fields->'badges'->'arrayValue'->'values' FROM cyberrails_game.player_badges WHERE id=${user.uid}), '[]'::jsonb) AS badges`;
