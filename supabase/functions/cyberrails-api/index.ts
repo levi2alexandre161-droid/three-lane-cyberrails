@@ -22,7 +22,7 @@ Deno.serve(async (request: Request) => {
     body = JSON.parse(raw);
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
-  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine") {
+  if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start") {
     // The UID is taken exclusively from the verified Firebase token.
     if (body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
@@ -31,6 +31,14 @@ Deno.serve(async (request: Request) => {
     try {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
+      if (body.action === "run.start") {
+        const id = crypto.randomUUID();
+        const started = new Date().toISOString();
+        const original = {user_id:{stringValue:user.uid},started_at:{timestampValue:started},finished_at:{nullValue:null},duration_ms:{nullValue:null},reward:{nullValue:null}};
+        const rows = await sql`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) SELECT ${id},${user.uid},${started},${sql.json(original)} WHERE EXISTS(SELECT 1 FROM cyberrails_game.profiles WHERE uid=${user.uid}) AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) RETURNING id`;
+        if (!rows.length) return reply(403, { error: "ACCOUNT_UNAVAILABLE" });
+        return reply(200, { id });
+      }
       if (body.action === "ranking.top" || body.action === "ranking.mine") {
         const blocked = await sql`SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}`;
         if (blocked.length) return reply(403, { error: "ACCOUNT_SUSPENDED" });
