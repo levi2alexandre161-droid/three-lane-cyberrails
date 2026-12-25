@@ -290,7 +290,7 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:
   }
   state.kuramaParticipated=true;
   state.kuramaShield=!below;
-  control.current={paused:!!cinema?.pauseGameplay,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
+  control.current={paused:!below,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
   if(overlay.current)overlay.current.style.opacity=String(cinema?.opacity??0);
   if(below!==underground.current){underground.current=below;onUnderground(below);}
   if(!below){
