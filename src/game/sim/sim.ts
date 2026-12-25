@@ -90,6 +90,7 @@ interface SoloState {
 export interface SimState {
   /** Temporary Solo-only Kurama protection; never persisted. */
   kuramaShield?: boolean;
+  kuramaParticipated?: boolean;
   solo?: SoloState;
   onTrain: boolean;
   time: number; // seconds survived
