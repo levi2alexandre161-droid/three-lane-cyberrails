@@ -311,6 +311,12 @@ export async function repairOwnRanking(uid: string): Promise<void> {
 }
 
 /* ---------------- shop ---------------- */
+const hybridInventoryEnabled = () => import.meta.env["VITE_ENABLE_HYBRID_INVENTORY"] === "true";
+async function equipHybridItem(uid:string,kind:string,id:string|null):Promise<void> {
+  requireHybridRunUser(uid);
+  await hybridRequest<{ok:boolean}>("inventory.equip",{kind,id});
+  requireHybridRunUser(uid);
+}
 
 export function buySkin(uid: string, skin: string): Promise<number> {
   return runTransaction(db(), async (tx) => {
@@ -332,6 +338,7 @@ export function buySkin(uid: string, skin: string): Promise<number> {
 }
 
 export function equipSkin(uid: string, skin: string): Promise<void> {
+  if (hybridInventoryEnabled()) return equipHybridItem(uid,"skin",skin);
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     if (!skinRow(skin) || (skin !== "corredor" && !p.owned_skins.includes(skin))) {
@@ -395,10 +402,12 @@ export function buyHolidayItem(uid: string, kind: keyof typeof holidayItems, id:
 }
 
 export function equipCape(uid: string, id: string | null) {
+  if (hybridInventoryEnabled()) return equipHybridItem(uid,"cape",id);
   return updateDoc(profileRef(uid), { equipped_cape: id });
 }
 
 export async function equipBadge(uid: string, id: string | null) {
+  if (hybridInventoryEnabled()) return equipHybridItem(uid,"badge",id);
   await runTransaction(db(), async tx => {
     const p = await myProfile(tx, uid);
     tx.update(profileRef(uid), { equipped_badge: id });
@@ -432,6 +441,7 @@ export async function setGameSuspension(uid: string, suspended: boolean) {
 }
 
 export async function equipTrail(uid: string, trail: string | null): Promise<void> {
+  if (hybridInventoryEnabled()) return equipHybridItem(uid,"trail",trail?.trim() || null);
   const t = trail?.trim() || null;
   if (t !== null && !(TRAIL_IDS as readonly string[]).includes(t)) {
     throw new GameError("Trilha não encontrada");
@@ -440,6 +450,7 @@ export async function equipTrail(uid: string, trail: string | null): Promise<voi
 }
 
 export async function equipMap(uid: string, map: string): Promise<void> {
+  if (hybridInventoryEnabled()) return equipHybridItem(uid,"map",map);
   try {
     await updateDoc(profileRef(uid), { equipped_map: map });
   } catch {
