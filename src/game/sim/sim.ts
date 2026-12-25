@@ -88,6 +88,8 @@ interface SoloState {
 }
 
 export interface SimState {
+  /** Temporary Solo-only Kurama protection; never persisted. */
+  kuramaShield?: boolean;
   solo?: SoloState;
   onTrain: boolean;
   time: number; // seconds survived
@@ -927,6 +929,7 @@ function advance(s: SimState, dt: number): void {
   }
   for (const e of s.entities) {
     if (e.broken || e.star || e.kind === "token" || distant(e) || !hits(s, e)) continue;
+    if (solo && s.kuramaShield && e.kind !== "coin") continue;
     if (shieldTime(s) > 0) {
       const center = LANES[e.lane]!;
       const side = oldX - center;
