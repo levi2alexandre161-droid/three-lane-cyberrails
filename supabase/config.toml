@@ -1,1 +1,4 @@
 project_id = "kbzbfrxcolujscdylagy"
+
+[functions.cyberrails-api]
+verify_jwt = false
