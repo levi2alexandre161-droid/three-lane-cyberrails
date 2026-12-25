@@ -24,7 +24,7 @@ Deno.serve(async (request: Request) => {
   if (body?.action === "session.check") return reply(200, { uid: user.uid });
   if (body?.action === "profile.get" || body?.action === "profile.ensure" || body?.action === "account.permissions" || body?.action === "ranking.top" || body?.action === "ranking.mine" || body?.action === "run.start" || body?.action === "run.finish") {
     // The UID is taken exclusively from the verified Firebase token.
-    if (body.action !== "run.finish" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
+    if (body.action !== "run.finish" && body.action !== "run.start" && body.input && Object.keys(body.input).length !== 0) return reply(400, { error: "INVALID_REQUEST" });
     const databaseUrl = Deno.env.get("SUPABASE_DB_URL");
     if (!databaseUrl) return reply(503, { error: "BACKEND_UNAVAILABLE" });
     let sql;
@@ -65,10 +65,24 @@ Deno.serve(async (request: Request) => {
         return result ? reply(200,result) : reply(409,{error:"RUN_UNAVAILABLE"});
       }
       if (body.action === "run.start") {
+        const map = body.input?.christmasMap;
+        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap") || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
         const id = crypto.randomUUID();
         const started = new Date().toISOString();
         const original = {user_id:{stringValue:user.uid},started_at:{timestampValue:started},finished_at:{nullValue:null},duration_ms:{nullValue:null},reward:{nullValue:null}};
-        const rows = await sql`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) SELECT ${id},${user.uid},${started},${sql.json(original)} WHERE EXISTS(SELECT 1 FROM cyberrails_game.profiles WHERE uid=${user.uid}) AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) RETURNING id`;
+        const rows = await sql.begin(async tx => {
+          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = profiles[0];
+          if (!p) return [];
+          if (map !== undefined) {
+            const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${map} AND lower(name)='natal' AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
+            if (p.equipped_map !== map || !maps.length) return [];
+          }
+          const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {})};
+          const inserted = await tx`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) VALUES(${id},${user.uid},${started},${tx.json(fields)}) RETURNING id`;
+          if (map !== undefined) await tx`INSERT INTO cyberrails_game.active_christmas_runs(id,original_fields) VALUES(${user.uid},${tx.json({run:{stringValue:id}})}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
+          return inserted;
+        });
         if (!rows.length) return reply(403, { error: "ACCOUNT_UNAVAILABLE" });
         return reply(200, { id });
       }
