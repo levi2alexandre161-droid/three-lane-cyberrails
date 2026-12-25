@@ -288,6 +288,7 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:
   if(t>=final+6.8+duration){
    finished.current=true;state.kuramaShield=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
   }
+  state.kuramaParticipated=true;
   state.kuramaShield=!below;
   control.current={paused:!!cinema?.pauseGameplay,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
   if(overlay.current)overlay.current.style.opacity=String(cinema?.opacity??0);
