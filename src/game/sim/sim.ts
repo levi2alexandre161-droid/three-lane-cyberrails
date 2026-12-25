@@ -90,6 +90,7 @@ interface SoloState {
 export interface SimState {
   /** Temporary Solo-only Kurama protection; never persisted. */
   kuramaShield?: boolean;
+  kuramaUnderground?: boolean;
   kuramaParticipated?: boolean;
   solo?: SoloState;
   onTrain: boolean;
@@ -295,6 +296,19 @@ function spawnClassic(s: SimState) {
 }
 
 function spawnSolo(s: SimState, solo: SoloState) {
+  if (s.kuramaUnderground) {
+    const lane = Math.floor(rand(s)*3);
+    const kind = rand(s)<0.5?"barrier":"bar";
+    const window = availableWindow(s,-SPAWN_Z-0.2,-SPAWN_Z+0.2);
+    if(window && s.entities.filter(e=>e.kind===kind).length<BARRIER_POOL-3){
+      const id=s.nextId;
+      add(s,kind,lane,SPAWN_Z,0.4);
+      s.windows.push({...window,lanes:[],barrierIds:[id]});
+    }
+    addCoinLine(s,(lane+1)%3,SPAWN_Z);
+    s.nextSpawnAt=s.distance+Math.max(18,s.speed*1.4);
+    return;
+  }
   if (solo.nerdolaTraining) {
     const first = s.entities.length;
     const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
