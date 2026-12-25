@@ -32,7 +32,7 @@ Deno.serve(async (request: Request) => {
       const { default: postgres } = await import("npm:postgres@3.4.7");
       sql = postgres(databaseUrl, { max: 1, connect_timeout: 10, idle_timeout: 5, prepare: false });
       if (body.action === "profile.ensure") {
-        const name = (user.email?.split("@")[0] || "Jogador").trim().slice(0,24) || "Jogador";
+        const name = (user.displayName || user.email?.split("@")[0] || "Jogador").trim().slice(0,24) || "Jogador";
         const created = new Date().toISOString();
         const original = {display_name:{stringValue:name},email:user.email===null?{nullValue:null}:{stringValue:user.email},coins:{integerValue:"0"},best_time_ms:{integerValue:"0"},runs_count:{integerValue:"0"},equipped_skin:{stringValue:"corredor"},equipped_map:{nullValue:null},equipped_trail:{nullValue:null},owned_skins:{arrayValue:{values:[{stringValue:"corredor"}]}},owned_maps:{arrayValue:{}},last_run:{nullValue:null},last_code:{nullValue:null},created_at:{timestampValue:created}};
         await sql`INSERT INTO cyberrails_game.profiles(uid,display_name,email,coins,best_time_ms,runs_count,equipped_skin,owned_skins,owned_maps,owned_trails,christmas_tokens,created_at,original_fields) SELECT ${user.uid},${name},${user.email},0,0,0,'corredor',ARRAY['corredor']::text[],ARRAY[]::text[],ARRAY[]::text[],0,${created},${sql.json(original)} WHERE NOT EXISTS (SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) ON CONFLICT(uid) DO NOTHING`;
