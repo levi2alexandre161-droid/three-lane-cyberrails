@@ -269,12 +269,12 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,onCrater,
  const finished=useRef(false);
  const final=impactTime(sequence[sequence.length-1]);
  useEffect(()=>{
-  return ()=>{sim.current.kuramaShield=false;onCrater(false);control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";onUnderground(false);};
+  return ()=>{sim.current.kuramaShield=false;sim.current.kuramaUnderground=false;onCrater(false);control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";onUnderground(false);};
  },[sim,control,overlay,onUnderground,onCrater]);
  useFrame(({camera},dt)=>{
   const state=sim.current;
   if(finished.current||!state.solo||state.dead||phase.current==="over"||phase.current==="menu"){
-   onCrater(false);state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";
+   onCrater(false);state.kuramaShield=false;state.kuramaUnderground=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";
    if(underground.current){underground.current=false;onUnderground(false);}
    if(state.dead||phase.current==="over")finished.current=true;
    return;
@@ -285,16 +285,17 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,onCrater,
   const cinema=t>=final?sampleCinematic(t-final):null;
   const below=!!cinema?.undergroundRequested;
   if(t>=final+6.8+duration){
-   finished.current=true;onCrater(false);state.kuramaShield=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
+   finished.current=true;onCrater(false);state.kuramaShield=false;state.kuramaUnderground=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
   }
   onCrater(!!cinema && cinema.craterProgress>0 && !below);
   state.kuramaParticipated=true;
   state.kuramaShield=!below;
+  state.kuramaUnderground=below;
   control.current={paused:!below,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
   if(overlay.current)overlay.current.style.opacity=String(cinema?.opacity??0);
   if(below!==underground.current){underground.current=below;onUnderground(below);}
   if(!below){
-   const shake=cinema?.shake??sampleAttack(sequence,t,{mouth:[0,6,-22],trackCenter:[0,0,-8],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5}).cameraShake;
+   const shake=cinema?.shake??sampleAttack(sequence,t,{mouth:[0,6,-22],trackCenter:[0,0,0],laneSpacing:2.3,trackHalfWidth:3.45,projectileRadius:1.5}).cameraShake;
    const offset=cameraShakeOffset(t,shake,typeof window!=="undefined"&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
    camera.position.x+=offset[0];camera.position.y+=offset[1];camera.position.z+=offset[2];
    setVisualTime(t);
