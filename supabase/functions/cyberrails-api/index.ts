@@ -56,18 +56,27 @@ Deno.serve(async (request: Request) => {
         return result ? reply(200,{ok:true}) : reply(409,{error:"GIFT_UNAVAILABLE"});
       }
       if (body.action === "run.finish") {
-        const { runId, ms, stars = 0 } = body.input ?? {};
-        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars"].includes(k))) return reply(400,{error:"INVALID_RUN"});
+        const { runId, ms, stars = 0, tokens = 0 } = body.input ?? {};
+        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars","tokens"].includes(k))) return reply(400,{error:"INVALID_RUN"});
         const result = await sql.begin(async tx => {
           const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
           const p = profiles[0];
           if (!p) return null;
           const runs = await tx`SELECT *, extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
           const run = runs[0];
-          if (!run || run.original_fields.christmas_map) return null;
+          if (!run) return null;
           if (run.finished_at) return null;
           const elapsed = Number(run.elapsed);
           if (!Number.isFinite(elapsed) || ms > elapsed + 10000 || (stars > 0 && (ms < 2500 || stars*1000 > ms*6 || stars*1000 > elapsed*6))) return null;
+          const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
+          let earned = tokens;
+          if (run.original_fields.christmas_map) {
+            const active = await tx`SELECT id FROM cyberrails_game.active_christmas_runs WHERE id=${user.uid} AND original_fields->'run'->>'stringValue'=${runId}`;
+            if (!active.length) earned = paid;
+            if (earned < paid || earned*20000 > ms || earned*20000 > elapsed) return null;
+          } else if (earned !== paid) return null;
+          const giftTotal = Number(p.christmas_tokens)+earned-paid;
+          if (!Number.isSafeInteger(giftTotal)) return null;
           const seconds = Math.floor(ms/1000);
           const reward = Math.floor(seconds*Math.min(10,1+Math.floor(seconds/10)*0.5))+stars*10;
           const coins = Number(p.coins)+reward;
@@ -76,10 +85,10 @@ Deno.serve(async (request: Request) => {
           if (![reward,coins,best,count].every(Number.isSafeInteger)) return null;
           const finished = new Date().toISOString();
           const integer = (n:number) => ({integerValue:String(n)});
-          const runFields = {...run.original_fields,finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(stars ? {stars:integer(stars)} : {})};
-          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId}};
+          const runFields = {...run.original_fields,finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(stars ? {stars:integer(stars)} : {})};
+          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId},...(earned>paid ? {christmas_tokens:integer(giftTotal)} : {})};
           await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
-          await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;
+          await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},christmas_tokens=${giftTotal},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;
           if (best > 0) {
             const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin}};
             await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
