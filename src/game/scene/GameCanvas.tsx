@@ -260,7 +260,7 @@ function Stepper({
 }
 
 // Local event bridge. An authenticated command source must supply a unique ID.
-function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:{sim:Shared["sim"];phase:Shared["phase"];eventId:string;control:NonNullable<Shared["kurama"]>;overlay:{current:HTMLDivElement|null};onUnderground:(value:boolean)=>void;quality:"low"|"medium"|"high"}){
+function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,onCrater,quality}:{sim:Shared["sim"];phase:Shared["phase"];eventId:string;control:NonNullable<Shared["kurama"]>;overlay:{current:HTMLDivElement|null};onUnderground:(value:boolean)=>void;onCrater:(value:boolean)=>void;quality:"low"|"medium"|"high"}){
  const sequence=useMemo(()=>createAttackSequence(),[eventId]);
  const duration=useMemo(()=>chooseUnderworldDuration(),[eventId]);
  const elapsed=useRef(0);
@@ -269,13 +269,12 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:
  const finished=useRef(false);
  const final=impactTime(sequence[sequence.length-1]);
  useEffect(()=>{
-  const state=sim.current;
-  return ()=>{state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";onUnderground(false);};
- },[sim,control,overlay,onUnderground]);
+  return ()=>{sim.current.kuramaShield=false;onCrater(false);control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";onUnderground(false);};
+ },[sim,control,overlay,onUnderground,onCrater]);
  useFrame(({camera},dt)=>{
   const state=sim.current;
   if(finished.current||!state.solo||state.dead||phase.current==="over"||phase.current==="menu"){
-   state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";
+   onCrater(false);state.kuramaShield=false;control.current={paused:false,fall:0};if(overlay.current)overlay.current.style.opacity="0";
    if(underground.current){underground.current=false;onUnderground(false);}
    if(state.dead||phase.current==="over")finished.current=true;
    return;
@@ -286,8 +285,9 @@ function KuramaBridge({sim,phase,eventId,control,overlay,onUnderground,quality}:
   const cinema=t>=final?sampleCinematic(t-final):null;
   const below=!!cinema?.undergroundRequested;
   if(t>=final+6.8+duration){
-   finished.current=true;state.kuramaShield=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
+   finished.current=true;onCrater(false);state.kuramaShield=false;control.current={paused:false,fall:0};onUnderground(false);setVisualTime(Infinity);return;
   }
+  onCrater(!!cinema && cinema.craterProgress>0 && !below);
   state.kuramaParticipated=true;
   state.kuramaShield=!below;
   control.current={paused:!below,fall:cinema?.phase==="falling"?cinema.fallProgress:0};
@@ -353,6 +353,7 @@ export default function GameCanvas(
   const control = useRef({paused:false,fall:0});
   const overlay = useRef<HTMLDivElement>(null);
   const [underground,setUnderground]=useState(false);
+  const [craterOpen,setCraterOpen]=useState(false);
   const eventQuality=low?"low":quality==="Alta"?"high":"medium";
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
@@ -368,10 +369,10 @@ export default function GameCanvas(
       >
         <Renderer settings={props.settings} fps={props.fps} />
         <Stepper {...props} factor={factor} kurama={control} />
-        {underground?<UndergroundScene sim={props.sim} quality={eventQuality}/>:<World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />}
-        {props.kuramaEventId&&!props.ghost&&<KuramaBridge key={props.kuramaEventId} eventId={props.kuramaEventId} sim={props.sim} phase={props.phase} control={control} overlay={overlay} onUnderground={setUnderground} quality={eventQuality}/>}
-        <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
-        <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
+        {underground?<UndergroundScene sim={props.sim} quality={eventQuality}/>:craterOpen?null:<World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />}
+        {props.kuramaEventId&&!props.ghost&&<KuramaBridge key={props.kuramaEventId} eventId={props.kuramaEventId} sim={props.sim} phase={props.phase} control={control} overlay={overlay} onUnderground={setUnderground} onCrater={setCraterOpen} quality={eventQuality}/>}
+        {!craterOpen&&<Entities sim={props.sim} map={props.map} low={low} factor={factor} />}
+        {!craterOpen&&!underground&&<DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />}
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} />}
       </Canvas>
       <div ref={overlay} aria-hidden="true" className="absolute inset-0 pointer-events-none bg-black" style={{opacity:0}}/>
