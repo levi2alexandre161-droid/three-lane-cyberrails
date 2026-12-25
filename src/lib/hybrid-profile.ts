@@ -8,3 +8,10 @@ export async function readHybridProfile(expectedUid: string): Promise<Profile> {
   if (auth().currentUser?.uid !== expectedUid) throw new Error("Sessão alterada.");
   return profile;
 }
+
+export async function ensureHybridProfile(expectedUid: string): Promise<Profile> {
+  if (auth().currentUser?.uid !== expectedUid) throw new Error("Sessão inválida.");
+  const profile = await hybridRequest<Profile>("profile.ensure");
+  if (auth().currentUser?.uid !== expectedUid) throw new Error("Sessão alterada.");
+  return profile;
+}
