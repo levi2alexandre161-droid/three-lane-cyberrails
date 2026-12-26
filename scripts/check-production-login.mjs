@@ -58,6 +58,14 @@ try {
     const profile = await call("profile.ensure");
     if (!profile.ok) throw Error("HTTP_" + profile.status);
     if ((await profile.json()).profile?.coins !== 0) throw Error("NONEMPTY_TEST_PROFILE");
+    stage = "FEATURE_MAPS_EQUIP";
+    const listed = await call("maps.list");
+    if (!listed.ok) throw Error("HTTP_" + listed.status);
+    const maps = await listed.json();
+    for (const name of ["Metrô Subterrâneo", "Cidade Futurista", "Deserto com Tempestade"])
+      if (!maps.some((map) => map.name === name && map.is_free && map.published)) throw Error("MISSING_FEATURE_MAP");
+    const metro = maps.find((map) => map.name === "Metrô Subterrâneo");
+    if (!(await call("inventory.equip", {kind:"map",id:metro.id})).ok) throw Error("MAP_EQUIP_FAILED");
     stage = "COSMETIC_PERMISSIONS";
     for (const action of ["owner.badge.save", "owner.badge.archive", "badges.grant", "owner.star.grant"]) {
       if ((await call(action)).status !== 403) throw Error("INVALID_PERMISSION");
@@ -87,6 +95,7 @@ try {
     if (!after.ok) throw Error("HTTP_" + after.status);
     const {profile: final} = await after.json();
     if (final?.equipped_skin !== "soberano-eclipse" || final.equipped_cape !== "aurora" ||
+        final.equipped_map !== metro.id ||
         final.owned_stars?.length !== 0) throw Error("INVALID_INVENTORY");
     if (final?.coins !== 17 || final?.christmas_tokens !== 2) throw Error("WRONG_FINAL_BALANCE");
   }
