@@ -1,10 +1,17 @@
 name: Cyber Rails - verificar destino Supabase
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Operação
+        type: choice
+        options: [audit, rehearse, release]
+        default: audit
 permissions:
   contents: read
 jobs:
   inspect:
+    if: inputs.operation == 'audit'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -22,3 +29,9 @@ jobs:
           SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/check-target.mjs
+  release:
+    if: inputs.operation == 'rehearse' || inputs.operation == 'release'
+    uses: ./.github/workflows/hybrid-release.yml
+    with:
+      apply_release: ${{ inputs.operation == 'release' }}
+    secrets: inherit

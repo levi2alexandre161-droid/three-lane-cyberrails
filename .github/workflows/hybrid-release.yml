@@ -1,9 +1,8 @@
 name: Cyber Rails - conciliar recordes e publicar API
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       apply_release:
-        description: Publicar e confirmar a transação após o ensaio
         type: boolean
         default: false
 permissions:
