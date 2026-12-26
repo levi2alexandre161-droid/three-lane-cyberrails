@@ -1,0 +1,244 @@
+// Disposable local PostgreSQL only. Never connect to the application database.
+import postgres from "npm:postgres@3.4.7";
+import { strict as assert } from "node:assert";
+import { handler } from "../functions/cyberrails-api/index.ts";
+import { ownerId } from "../functions/cyberrails-api/storage.ts";
+import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
+
+Deno.test(
+  "Edge + PostgreSQL: identity, permissions, social, inventory, rewards and X1",
+  async () => {
+    const host = Deno.env.get("TEST_PG_SOCKET");
+    assert(host?.startsWith("/"));
+    const options = { host, port: 55432, username: Deno.env.get("USER"), max: 4, prepare: false };
+    const db = "hybrid_test_" + crypto.randomUUID().replaceAll("-", "");
+    const admin = postgres({ ...options, database: "postgres" });
+    const sql = postgres({ ...options, database: db });
+    try {
+      await admin`create database ${admin(db)}`;
+      await sql`create schema cyberrails_game`;
+      for (const name of [
+        "game_suspensions",
+        "user_roles",
+        "player_badges",
+        "badge_definitions",
+        "badge_display",
+        "live_controls",
+        "creator_codes",
+        "creator_referrals",
+        "creator_settings",
+        "creator_stats",
+        "security_alerts",
+        "promoters",
+        "promoter_code_quotas",
+        "promoter_code_audit",
+        "promoter_live",
+        "friend_codes",
+        "social_profiles",
+        "friend_requests",
+        "duel_invites",
+        "ranking_cache",
+        "active_christmas_runs",
+      ]) {
+        await sql`create table ${sql("cyberrails_game." + name)}(id text primary key,original_fields jsonb not null)`;
+      }
+      await sql`create table cyberrails_game.profiles(uid text primary key,display_name text,email text,coins bigint,best_time_ms numeric,runs_count bigint,
+      owned_skins text[],owned_maps text[],owned_capes text[],owned_trails text[],owned_holiday_badges text[],
+      equipped_skin text,equipped_map text,equipped_trail text,equipped_cape text,equipped_badge text,christmas_tokens bigint,created_at text,original_fields jsonb)`;
+      await sql`create table cyberrails_game.ranking(uid text primary key,display_name text,best_time_ms numeric,equipped_skin text,original_fields jsonb)`;
+      await sql`create table cyberrails_game.runs(id text primary key,user_id text,started_at text,finished_at text,duration_ms numeric,reward bigint,original_fields jsonb)`;
+      await sql`create table cyberrails_game.codes(id text primary key,active boolean,uses int,max_uses int,expires_at text,created_at text,created_by text,
+      reward_coins bigint,reward_tokens bigint,reward_skin text,reward_map text,reward_skins text[],reward_capes text[],reward_trails text[],original_fields jsonb)`;
+      await sql`create table cyberrails_game.redemptions(code_id text,uid text,redeemed_at text,original_fields jsonb,primary key(code_id,uid))`;
+      await sql`create table cyberrails_game.maps(id text primary key,name text,sky_color text,fog_color text,ground_color text,accent_color text,train_color text,
+        speed_mul numeric,is_free boolean,published boolean,created_at text,original_fields jsonb)`;
+      await sql`create table cyberrails_game.announcements(id text primary key,title text,body text,active boolean,created_at text,original_fields jsonb)`;
+
+      const api = handler(sql, async (req) => {
+        const uid = req.headers.get("authorization")?.slice(7);
+        if (!uid) throw new Error();
+        return {
+          uid,
+          displayName: uid,
+          email: uid === ownerId ? "levi2alexandre161@gmail.com" : uid + "@example.test",
+          emailVerified: true,
+        };
+      });
+      async function call(uid: string, action: string, input = {}, status = 200) {
+        const res = await api(
+          new Request("http://localhost", {
+            method: "POST",
+            headers: uid ? { Authorization: "Bearer " + uid } : {},
+            body: JSON.stringify({ action, input }),
+          }),
+        );
+        const data = await res.json();
+        assert.equal(res.status, status, action + " " + res.status + " " + JSON.stringify(data));
+        return data;
+      }
+      const own = (action: string, input = {}) => call(ownerId, action, input);
+      await call("", "profile.get", {}, 401);
+      await call("a", "admin.count", {}, 403);
+      await call("a", "owner.balance", { kind: "coins" }, 403);
+      await call("a", "profile.ensure", { uid: "b" }, 400);
+      await call("a", "unknown", {}, 404);
+      for (const uid of ["a", "b", ownerId]) await call(uid, "profile.ensure");
+      assert.equal(await own("admin.count"), 3);
+      assert.equal((await own("account.permissions")).admin, true);
+      await own("admin.coins", { uid: "a", amount: 50000 });
+      await call("a", "profile.ensure");
+      assert.equal((await call("a", "profile.get")).coins, 50000);
+      await call("a", "shop.purchase", { kind: "skin", id: "ben-10" }, 409);
+      await call("a", "shop.purchase", { kind: "skin", id: "kage", price: 0 }, 400);
+      await call("a", "shop.purchase", { kind: "skin", id: "kage" });
+      await call("a", "shop.purchase", { kind: "skin", id: "kage" }, 409);
+      await call("a", "inventory.equip", { kind: "trail", id: "money" });
+      await call("a", "inventory.equip", { kind: "badge", id: "dono" }, 409);
+      await own("badges.grant", { uid: "a", id: "verified", grant: true });
+      await call("a", "inventory.equip", { kind: "badge", id: "verified" });
+      assert.deepEqual(await call("", "badges.public", { uids: ["a", "b"] }), [
+        { id: "verified" },
+        null,
+      ]);
+      await own("badges.grant", { uid: "a", id: "verified", grant: false });
+      assert.deepEqual(await call("", "badges.public", { uids: ["a"] }), [null]);
+      const a = await call("a", "social.ensure"),
+        b = await call("b", "social.ensure");
+      assert.equal((await call("a", "social.ensure")).code, a.code);
+      await call("a", "social.get", { uid: "b" }, 403);
+      await call("a", "friends.send", { code: b.code });
+      assert.equal((await call("a", "social.get", { uid: "b" })).code, b.code);
+      const [{ id }] = await call("b", "friends.list");
+      await call("a", "friends.answer", { id, accept: true }, 403);
+      await call("a", "invites.send", { to: "b", code: "1234" }, 403);
+      await call("b", "friends.answer", { id, accept: true });
+      await call("a", "invites.send", { to: "b", code: "1234" });
+      const [invite] = await call("b", "invites.list");
+      await call("a", "invites.dismiss", { id: invite.id }, 403);
+      await call("b", "invites.dismiss", { id: invite.id });
+      await own("owner.promoter", { uid: "a", enabled: true, badge: true });
+      const pack = { code: "PACK", items: ["skin:ben-10"], maxUses: 1 };
+      await call("a", "promoter.code", pack, 400);
+      await call("a", "promoter.code", { ...pack, items: ["cape:real", "trail:dragon"] });
+      assert.equal((await own("owner.audit"))[0].code, "PACK");
+      const races = await Promise.all(
+        ["b", "a"].map((uid) =>
+          api(
+            new Request("http://localhost", {
+              method: "POST",
+              headers: { Authorization: "Bearer " + uid },
+              body: JSON.stringify({ action: "code.redeem", input: { code: "PACK" } }),
+            }),
+          ),
+        ),
+      );
+      assert.deepEqual(races.map((r) => r.status).sort(), [200, 409]);
+      assert.equal((await own("admin.codes"))[0].uses, 1);
+      await own("admin.code.create", {
+        code: "TEST",
+        reward_coins: 100,
+        reward_tokens: 5,
+        max_uses: null,
+      });
+      await call("a", "code.redeem", { code: "TEST" });
+      await call("a", "code.redeem", { code: "TEST" }, 409);
+      await own("admin.announcement.create", { title: "Teste", body: "Mensagem" });
+      await own("admin.event", { kind: "shield" });
+      await call("a", "promoter.live", { message: "Live" });
+      assert.equal((await call("", "live.get")).live.message, "Live");
+      await own("admin.map.create", {
+        name: "Natal",
+        published: true,
+        is_free: true,
+        speed_mul: 1,
+        sky_color: "#123456",
+        fog_color: "#123456",
+        ground_color: "#123456",
+        train_color: "#123456",
+        accent_color: "#123456",
+      });
+      const [map] = await call("", "maps.list");
+      await call("a", "inventory.equip", { kind: "map", id: map.id });
+      const winter = await call("a", "run.start", { christmasMap: map.id });
+      const gift = { runId: winter.id, count: 1 };
+      await call("a", "run.gift", gift, 409);
+      await sql`update cyberrails_game.runs set started_at=now()-interval '41 seconds' where id=${winter.id}`;
+      await call("a", "run.gift", gift);
+      await call("a", "run.gift", gift);
+      const finish = { runId: winter.id, ms: 40003, tokens: 2, stars: 1 };
+      await call("b", "run.finish", finish, 409);
+      await call("a", "run.finish", { ...finish, noRank: true }, 403);
+      await call("a", "run.finish", { ...finish, collected: 1 }, 403);
+      const results = await Promise.all([
+        call("a", "run.finish", finish),
+        call("a", "run.finish", finish),
+      ]);
+      assert.deepEqual(results[0], results[1]);
+      assert.equal(results[0].reward, 130);
+      assert.equal((await call("a", "profile.get")).christmas_tokens, 7);
+      assert.equal((await call("", "ranking.top")).players[0].best_time_ms, 40003);
+      assert.equal((await call("a", "ranking.mine")).position, 1);
+      await call("a", "run.finish", { ...finish, ms: 40004 }, 409);
+      const c = await own("run.start");
+      assert.equal(
+        (await own("run.finish", { runId: c.id, ms: 1001, noRank: true, collected: 3 })).reward,
+        31,
+      );
+      assert.equal((await own("profile.get")).best_time_ms, 0);
+      const ids = ["a", "b"],
+        startAt = Date.now(),
+        runs: string[] = [];
+      for (const uid of ids) {
+        const run = await call(uid, "run.start");
+        runs.push(run.id);
+        await call(uid, "run.finish", { runId: run.id, ms: uid === "a" ? 3000 : 1000 });
+      }
+      const room = {
+        host: "a",
+        guest: "b",
+        startAt,
+        players: { a: { connected: true }, b: { connected: true } },
+        states: {
+          a: { finished: true, mode: "dead", score: 3000 },
+          b: { finished: true, mode: "dead", score: 1000 },
+        },
+      };
+      const duel = () => settleHybrid(sql, room, "1234", ids, runs);
+      assert.equal((await duel()).winner, "a");
+      await duel();
+      assert.equal((await call("a", "profile.get")).coins, 41233);
+      await own("owner.creator.manage", { uid: "a", code: "VID", active: true });
+      await call("b", "creator.activate", { code: "VID" });
+      await call("b", "creator.activate", { code: "VID" }, 409);
+      await call(ownerId, "owner.creator.pay", { uid: "a", goal: 5 }, 409);
+      for (const uid of ["c", "d", "e", "f"]) {
+        await call(uid, "profile.ensure");
+        await call(uid, "creator.activate", { code: "VID" });
+      }
+      await Promise.all([
+        own("owner.creator.pay", { uid: "a", goal: 5 }),
+        own("owner.creator.pay", { uid: "a", goal: 5 }),
+      ]);
+      assert.equal((await call("a", "profile.get")).coins, 66233);
+      assert.equal((await call("a", "creator.payments", { uid: "a" }))[0].amount, 25000);
+      await call("b", "creator.payments", { uid: "a" }, 403);
+      await call("a", "admin.search", { q: "b" }, 403);
+      assert.equal((await own("admin.search", { q: "a" }))[0].id, "a");
+      await call("a", "owner.promoter", { uid: "a", enabled: true, badge: true }, 403);
+      for (let n = 2; n <= 10; n++)
+        await call("a", "promoter.code", { code: "PACK" + n, items: ["skin:kage"], maxUses: 50 });
+      await call("a", "promoter.code", { code: "EXTRA", items: ["skin:kage"], maxUses: 50 }, 409);
+      await own("owner.promoter", { uid: "a", enabled: false, badge: false });
+      await call("a", "promoter.live", { message: "Live" }, 403);
+      await own("admin.suspend", { uid: "b", suspended: true });
+      await call("b", "friends.list", {}, 403);
+      await call("b", "run.start", {}, 403);
+      await own("admin.reset", { uid: "a" });
+      assert.equal((await call("a", "profile.get")).best_time_ms, 0);
+    } finally {
+      await sql.end();
+      await admin`drop database if exists ${admin(db)}`;
+      await admin.end();
+    }
+  },
+);

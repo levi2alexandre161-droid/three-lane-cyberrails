@@ -4,9 +4,21 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onValueWritten } from 'firebase-functions/v2/database';
+import { settleHybrid } from './hybrid-settlement.js';
+import postgres from 'postgres';
 import { validateSettlement } from './settlement.js';
 
 initializeApp({ databaseURL: 'https://cyber-rails-default-rtdb.firebaseio.com/' });
+
+const hybrid = process.env.CYBERRAILS_BACKEND === "supabase";
+let pool;
+function duelPool() {
+  const url = new URL(process.env.CYBERRAILS_DUEL_DATABASE_URL);
+  if (!url.hostname.endsWith(".pooler.supabase.com") ||
+      !decodeURIComponent(url.username).endsWith(".almobnenbknzdioyhkpm") || url.search)
+    throw new Error("Wrong duel database");
+  return pool ??= postgres(url.toString(), {max:2,prepare:false,idle_timeout:10,ssl:{rejectUnauthorized:true}});
+}
 
 // No HTTP endpoint, secret in the app, or client permission to change coins.
 export const settleCyberDuel = onValueWritten({
@@ -14,6 +26,7 @@ export const settleCyberDuel = onValueWritten({
   instance: 'cyber-rails-default-rtdb',
   region: 'us-central1',
   retry: true,
+  secrets: hybrid ? ["CYBERRAILS_DUEL_DATABASE_URL"] : [],
   maxInstances: 5,
 }, async (event) => {
   if (!event.data.after.exists()) return;
@@ -24,6 +37,11 @@ export const settleCyberDuel = onValueWritten({
   const ids = [room.host, room.guest];
   const runIds = ids.map((uid) => room.settlements?.[uid]?.runId);
   if (runIds.some((id) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) return;
+  if (hybrid) {
+    const result = await settleHybrid(duelPool(),room,code,ids,runIds);
+    if (result) await roomRef.child('result').set(result);
+    return;
+  }
   const store = getFirestore();
   const receipt = store.doc(`duelReceipts/${code}`);
   const result = await store.runTransaction(async (tx) => {
@@ -58,6 +76,7 @@ export const refreshGlobalRanking = onSchedule({
   region: 'us-central1',
   maxInstances: 1,
 }, async (event) => {
+  if (hybrid) return;
   const store = getFirestore();
   const slot = Math.floor(Date.parse(event.scheduleTime) / 300000) * 300000;
   if (!Number.isFinite(slot)) throw new Error('Invalid schedule time');
@@ -79,6 +98,7 @@ export const refreshGlobalRanking = onSchedule({
  
 // Owner-managed creator codes. No client can grant itself a code.
 export const manageCreatorCode = onCall({ region: 'us-central1', maxInstances: 5 }, async (request) => {
+  if (hybrid) throw new HttpsError("failed-precondition", "Use a API do jogo.");
   const auth = request.auth;
   if (!auth || auth.uid !== 'ZA1beawdjWWozW9QTCtb8raS5YI2' || auth.token.email_verified !== true ||
       String(auth.token.email).toLowerCase() !== 'levi2alexandre161@gmail.com') {
@@ -120,6 +140,7 @@ export const manageCreatorCode = onCall({ region: 'us-central1', maxInstances: 5
  
 // One immutable referral per verified account; rewards are settled separately.
 export const activateCreatorCode = onCall({ region: 'us-central1', maxInstances: 5 }, async (request) => {
+  if (hybrid) throw new HttpsError("failed-precondition", "Use a API do jogo.");
   const auth = request.auth;
   if (!auth || auth.token.email_verified !== true) {
     throw new HttpsError('unauthenticated', 'Entre com uma conta verificada.');
@@ -160,6 +181,7 @@ export const activateCreatorCode = onCall({ region: 'us-central1', maxInstances:
 
 // Owner-only milestone acknowledgement; delivery remains manual.
 export const markCreatorMilestoneDelivered = onCall({ region: 'us-central1', maxInstances: 5 }, async request => {
+  if (hybrid) throw new HttpsError("failed-precondition", "Use a API do jogo.");
   const auth = request.auth;
   if (!auth || auth.uid !== 'ZA1beawdjWWozW9QTCtb8raS5YI2' || auth.token.email_verified !== true ||
       String(auth.token.email).toLowerCase() !== 'levi2alexandre161@gmail.com') {

@@ -1,3 +1,4 @@
+import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
@@ -250,7 +251,7 @@ function LiveEvents() {
     <p className="text-sm text-muted-foreground">Envia o evento às corridas solo conectadas neste momento.</p>
     <div className="grid gap-2 sm:grid-cols-2">{Object.entries(SOLO_EVENTS).map(([kind, label]) => <Button key={kind} disabled={busy} variant="secondary" onClick={async () => {
       setBusy(true);
-      const { error } = await attempt(() => setDoc(doc(db(), "live_controls", "event"), { kind, at: serverTimestamp() }));
+      const { error } = await attempt(() => hybridEnabled ? hybridRequest<void>("admin.event", { kind }) : setDoc(doc(db(), "live_controls", "event"), { kind, at: serverTimestamp() }));
       if (!fail(error)) toast.success("Evento enviado");
       setBusy(false);
     }}>{label}</Button>)}</div>
@@ -258,7 +259,7 @@ function LiveEvents() {
 }
 
 function Overview() {
-  const count = useQuery({ queryKey: ["admin", "player-count"], queryFn: async () => (await getCountFromServer(collection(db(), "profiles"))).data().count });
+  const count = useQuery({ queryKey: ["admin", "player-count"], queryFn: async () => hybridEnabled ? hybridRequest<number>("admin.count") : (await getCountFromServer(collection(db(), "profiles"))).data().count });
   const codes = useQuery({ queryKey: ["admin", "codes"], queryFn: adminListCodes });
   const ranking = useQuery(leaderboardQuery);
   const now = Date.now();
@@ -955,7 +956,7 @@ function CreatorReferralManagement() {
   const [busy, setBusy] = useState(false);
   const stats = useQuery({
     queryKey: ["creator-referral-admin"],
-    queryFn: async () => (await getDocs(collection(db(), "creator_stats"))).docs.map(d => ({
+    queryFn: async () => hybridEnabled ? hybridRequest<{ uid:string; name:string; code:string; active:boolean; count:number; delivered:number[]; customPending:boolean }[]>("owner.creators") : (await getDocs(collection(db(), "creator_stats"))).docs.map(d => ({
       uid: d.id, name: String(d.get("display_name") ?? d.id), code: String(d.get("code") ?? ""),
       active: d.get("active") === true, count: Number(d.get("registered_count") ?? 0),
       delivered: (d.get("delivered_goals") ?? []) as number[],
@@ -965,13 +966,14 @@ function CreatorReferralManagement() {
   });
   const settings = useQuery({
     queryKey: ["creator-referral-settings"],
-    queryFn: async () => (await getDoc(doc(db(), "creator_settings", "global"))).data(),
+    queryFn: async () => hybridEnabled ? hybridRequest<{goals?: Record<number,number>}>("creator.settings") : (await getDoc(doc(db(), "creator_settings", "global"))).data(),
     staleTime: 60000,
   });
   const call = async (name: string, data: Record<string, unknown>) => {
     setBusy(true);
     try {
-      await httpsCallable(getFunctions(db().app, "us-central1"), name)(data);
+      if (hybridEnabled) await hybridRequest(name === "manageCreatorCode" ? "owner.creator.manage" : "owner.creator.pay", data);
+      else await httpsCallable(getFunctions(db().app, "us-central1"), name)(data);
       await client.invalidateQueries({queryKey: ["creator-referral-admin"]});
       toast.success("Atualizado.");
     } catch (e) {
@@ -1009,6 +1011,7 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
   const stats = useQuery({
     queryKey: ["creator-referral-self", uid],
     queryFn: async () => {
+      if (hybridEnabled) return hybridRequest<Record<string,unknown> | null>("creator.stats", { uid });
       const snap = await getDoc(doc(db(), "creator_stats", uid));
       return snap.exists() ? snap.data() : null;
     },
@@ -1016,7 +1019,7 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
   });
   const settings = useQuery({
     queryKey: ["creator-referral-settings"],
-    queryFn: async () => (await getDoc(doc(db(), "creator_settings", "global"))).data(),
+    queryFn: async () => hybridEnabled ? hybridRequest<{goals?: Record<number,number>}>("creator.settings") : (await getDoc(doc(db(), "creator_settings", "global"))).data(),
     staleTime: 60000,
   });
   const count = Number(stats.data?.["registered_count"] ?? 0);
@@ -1044,14 +1047,18 @@ function IndividualCreatorReferrals({uid}: {uid: string}) {
 
 
 function CreatorReferralHistory() {
-  const [cursor, setCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [cursor, setCursor] = useState<{id:string} | null>(null);
   const [filter, setFilter] = useState("");
   const history = useQuery({
     queryKey: ["creator-referral-history", filter, cursor?.id ?? ""],
     queryFn: async () => {
+      if (hybridEnabled) {
+        const rows = await hybridRequest<(Record<string,unknown> & {id:string})[]>("owner.referrals", { filter: filter.trim(), after: cursor?.id });
+        return rows.map(row => ({ id: row.id, data: () => row }));
+      }
       const base = collection(db(), "creator_referrals");
       const constraints = filter.trim() ? [where("creator_uid", "==", filter.trim())] : [];
-      const q = cursor ? query(base, ...constraints, startAfter(cursor), limit(50)) : query(base, ...constraints, limit(50));
+      const q = cursor ? query(base, ...constraints, startAfter(cursor as QueryDocumentSnapshot<DocumentData>), limit(50)) : query(base, ...constraints, limit(50));
       return (await getDocs(q)).docs;
     },
     staleTime: 60000,
@@ -1062,7 +1069,7 @@ function CreatorReferralHistory() {
     {history.isError && <p role="alert">Não foi possível carregar o histórico.</p>}
     {history.data?.map(d => {
       const row = d.data();
-      const date = row["created_at"]?.toDate?.();
+      const date = typeof row["created_at"] === "string" ? new Date(row["created_at"]) : row["created_at"]?.toDate?.();
       return <article key={d.id} className="border-b py-2 text-sm break-all">
         <p className="font-medium">{String(row["display_name"] ?? "Jogador")}</p>
         <p>UID: {d.id}</p><p>Influenciador: {String(row["creator_uid"] ?? "")}</p>
@@ -1080,7 +1087,8 @@ function CreatorPaymentHistory({uid}: {uid: string}) {
   const [open, setOpen] = useState(false);
   const receipts = useQuery({
     queryKey: ["creator-payment-history", uid],
-    queryFn: async () => (await getDocs(collection(db(), "creator_stats", uid, "deliveries"))).docs.map(d => ({
+    queryFn: async () => hybridEnabled ? (await hybridRequest<{id:string;goal:number;amount:number;delivered_at:string}[]>("creator.payments", { uid }))
+      .map(d => ({...d, date:new Date(d.delivered_at)})) : (await getDocs(collection(db(), "creator_stats", uid, "deliveries"))).docs.map(d => ({
       id: d.id, goal: Number(d.get("goal")), amount: Number(d.get("amount")),
       date: d.get("delivered_at")?.toDate?.() as Date | undefined,
     })).sort((a,b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0)),
@@ -1106,7 +1114,8 @@ function CreatorPaymentHistory({uid}: {uid: string}) {
 function SecurityAlerts() {
   const alerts = useQuery({
     queryKey: ["security-alerts"],
-    queryFn: async () => (await getDocs(query(collection(db(), "security_alerts"), orderBy("created_at", "desc"), limit(50)))).docs.map(d => ({id:d.id, ...d.data()} as {id:string; uid?:string; display_name?:string; reason?:string; evidence?:string; created_at?:{toDate:()=>Date}; status?:string})),
+    queryFn: async () => hybridEnabled ? (await hybridRequest<{id:string;uid?:string;display_name?:string;reason?:string;evidence?:string;created_at:string;status?:string}[]>("admin.alerts"))
+      .map(d => ({...d, created_at:{toDate:()=>new Date(d.created_at)}})) : (await getDocs(query(collection(db(), "security_alerts"), orderBy("created_at", "desc"), limit(50)))).docs.map(d => ({id:d.id, ...d.data()} as {id:string; uid?:string; display_name?:string; reason?:string; evidence?:string; created_at?:{toDate:()=>Date}; status?:string})),
     staleTime: 60000,
   });
   return <section className="panel space-y-3 p-4">

@@ -15,7 +15,7 @@ import {
 import { SKIN_CATALOG } from "@/game/catalog";
 import { readBadges, toAnnouncement, toMap, toProfile } from "./api";
 import { useOnline } from "./offline";
-import { hybridRequest } from "./hybrid-backend";
+import { hybridEnabled, hybridRequest } from "./hybrid-backend";
 import { readHybridProfile } from "./hybrid-profile";
 import { readHybridPermissions } from "./hybrid-permissions";
 import { useAuth } from "./auth";
@@ -84,7 +84,7 @@ async function topPlayers(): Promise<RankingPlayer[]> {
   }
 
   rankingRequest = (async () => {
-    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+    if (hybridEnabled) {
       const result = await hybridRequest<{ players: RankingPlayer[]; next_update_ms: number }>("ranking.top");
       rankingCache = result.players;
       rankingCacheExpiresAt = Math.max(Date.now() + 1000, result.next_update_ms);
@@ -187,8 +187,8 @@ async function rankOf(
   const expiresAt = Date.now() + RANKING_CACHE_MS;
 
   const request = (async () => {
-    if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
-      const result = await hybridRequest<{ position: number | null }>("ranking.mine");
+    if (hybridEnabled) {
+      const result = await hybridRequest<{ position: number | null }>("ranking.mine", {}, userId);
       if (result.position === null) throw new Error("Posição indisponível.");
       playerRankCache.set(userId, { best, rank: result.position, expiresAt });
       return result.position;
@@ -228,7 +228,7 @@ export const meQuery = (userId: string) =>
   queryOptions({
     queryKey: ["me", userId],
     queryFn: async () => {
-      if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+      if (hybridEnabled) {
         const [profile, permissions] = await Promise.all([
           readHybridProfile(userId),
           readHybridPermissions(userId),
@@ -295,6 +295,7 @@ export const mapsQuery = queryOptions({
   queryKey: ["maps", "published"],
   staleTime: 5 * 60 * 1000,
   queryFn: async () => {
+    if (hybridEnabled) return hybridRequest<MapRow[]>("maps.list");
     const snap = await getDocs(
       query(
         collection(db(), "maps"),
@@ -314,6 +315,7 @@ export const announcementsQuery = queryOptions({
   queryKey: ["announcements", "active"],
   staleTime: 5 * 60 * 1000,
   queryFn: async () => {
+    if (hybridEnabled) return hybridRequest<import("./types").AnnouncementRow[]>("announcements.list");
     const snap = await getDocs(
       query(
         collection(db(), "announcements"),

@@ -1,0 +1,7 @@
+{
+  "emulators": {
+    "firestore": { "host": "127.0.0.1", "port": 8180 },
+    "database": { "host": "127.0.0.1", "port": 9190 },
+    "ui": { "enabled": false }
+  }
+}

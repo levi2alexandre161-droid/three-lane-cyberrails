@@ -1,3 +1,4 @@
+import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 
 import { arrayRemove, arrayUnion, collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy,
   query, runTransaction, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
@@ -15,6 +16,7 @@ export function usePromoter(uid?: string) {
   const [role, setRole] = useState<{ uid: string; active: boolean }>();
   useEffect(() => {
     if (!uid) return;
+    if (hybridEnabled) return watchHybrid<boolean>("promoter.mine", active => setRole({ uid, active }), () => setRole({ uid, active: false }), uid, 30000);
     return onSnapshot(doc(db(), "promoters", uid), snap => setRole({ uid, active: snap.data()?.["isAdmin"] === true }),
       () => setRole({ uid, active: false }));
   }, [uid]);
@@ -22,6 +24,7 @@ export function usePromoter(uid?: string) {
 }
 
 export async function setPromoter(uid: string, enabled: boolean, badge: boolean) {
+  if (hybridEnabled) return hybridRequest<void>("owner.promoter", { uid, enabled, badge });
   const batch = writeBatch(db());
   batch.set(doc(db(), "promoters", uid), { isAdmin: enabled });
   batch.set(doc(db(), "player_badges", uid), { badges: enabled && badge ? arrayUnion("divulgador") : arrayRemove("divulgador") }, { merge: true });
@@ -43,6 +46,7 @@ export async function createPromoterCode(uid: string, raw: string, items: string
   const matches = packItems.filter(item => items.includes(`${item.kind}:${item.id}`));
   if (matches.length !== items.length || items.length < 1 || items.length > 3) throw new GameError("Selecione de 1 a 3 itens válidos.");
   const ids = (kind: PackKind) => matches.filter(item => item.kind === kind).map(item => item.id);
+  if (hybridEnabled) return hybridRequest<void>("promoter.code", { code, items, maxUses }, uid);
   const day = Math.floor((Date.now() - 3 * 3600000) / 86400000);
   const codeRef = doc(db(), "codes", code);
   const quotaRef = doc(db(), "promoter_code_quotas", uid);
@@ -60,6 +64,7 @@ export async function createPromoterCode(uid: string, raw: string, items: string
 }
 
 export async function promoterCodeLog() {
+  if (hybridEnabled) return hybridRequest<{code:string;uid:string;at:string}[]>("owner.audit").then(rows => rows.map(row => ({ ...row, at: new Date(row.at) })));
   const snap = await getDocs(query(collection(db(), "promoter_code_audit"), orderBy("at", "desc"), limit(50)));
   return snap.docs.map(row => ({ code: row.id, uid: String(row.data()["uid"]), at: row.data()["at"]?.toDate?.() as Date | undefined }));
 }
@@ -67,6 +72,7 @@ export async function promoterCodeLog() {
 export function publishPromoterLive(uid: string, name: string, message: string) {
   const text = message.trim();
   if (!text || text.length > 100) throw new GameError("Informe um aviso de até 100 caracteres.");
+  if (hybridEnabled) return hybridRequest<void>("promoter.live", { message: text }, uid);
   return setDoc(doc(db(), "promoter_live", uid), { name, message: text, at: serverTimestamp() });
 }
-export const clearPromoterLive = (uid: string) => deleteDoc(doc(db(), "promoter_live", uid));
+export const clearPromoterLive = (uid: string) => hybridEnabled ? hybridRequest<void>("promoter.clear", {}, uid) : deleteDoc(doc(db(), "promoter_live", uid));

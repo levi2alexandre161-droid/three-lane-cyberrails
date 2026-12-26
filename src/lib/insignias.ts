@@ -1,3 +1,4 @@
+import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { CREATOR_UID } from "@/game/creator";
 import { CHRISTMAS_BADGES } from "@/game/christmas";
@@ -91,6 +92,7 @@ export function clearInsigniaCache(uid?: string) {
 
 export async function insigniaCatalog(): Promise<Insignia[]> {
   return cached(catalogCache, "catalog", async () => {
+    if (hybridEnabled) return [...CHRISTMAS_BADGES, ...legacyInsignias, ...await hybridRequest<Insignia[]>("badges.catalog")];
     const snap = await getDocs(definitions());
 
     return [
@@ -106,6 +108,7 @@ export async function insigniaCatalog(): Promise<Insignia[]> {
 
 export async function insigniaGrants(uid: string): Promise<string[]> {
   return cached(grantsCache, uid, async () => {
+    if (hybridEnabled) return hybridRequest<string[]>("badges.grants", { uid });
     const value = (await getDoc(grants(uid))).data()?.["badges"];
 
     return Array.isArray(value)
@@ -114,8 +117,28 @@ export async function insigniaGrants(uid: string): Promise<string[]> {
   });
 }
 
+// Coalesce the leaderboard's 100 titles into a single request.
+const pendingBadges = new Map<string, (item: Promise<Insignia | undefined>) => void>();
+function batchBadge(uid: string) {
+  return new Promise<Insignia | undefined>(resolve => {
+    if (!pendingBadges.size) queueMicrotask(() => {
+      const batch = [...pendingBadges];
+      pendingBadges.clear();
+      const result = hybridRequest<(Insignia | null)[]>("badges.public", { uids: batch.map(([id]) => id) });
+      batch.forEach(([,done], i) => done(result.then(items => items[i] ?? undefined)));
+    });
+    const previous = pendingBadges.get(uid);
+    pendingBadges.set(uid, item => { previous?.(item); resolve(item); });
+  });
+}
+
 export async function publicInsignia(uid: string): Promise<Insignia | undefined> {
   return cached(publicCache, uid, async () => {
+    if (hybridEnabled) {
+      const item = await batchBadge(uid);
+      if (!item) return undefined;
+      return [ownerInsignia, ...CHRISTMAS_BADGES, ...legacyInsignias].find(b => b.id === item.id) ?? item;
+    }
     const display = (await getDoc(doc(db(), "badge_display", uid))).data();
     const id = display?.["equipped"];
 
@@ -162,7 +185,8 @@ export async function publicInsignia(uid: string): Promise<Insignia | undefined>
 }
 
 export async function saveInsignia({ id, name, icon, color, glow }: Insignia) {
-  await setDoc(doc(definitions(), id), {
+  if (hybridEnabled) await hybridRequest("owner.badge.save", { id, name, icon, color, glow });
+  else await setDoc(doc(definitions(), id), {
     name: name.trim(),
     icon: icon.trim(),
     color,
@@ -175,7 +199,8 @@ export async function saveInsignia({ id, name, icon, color, glow }: Insignia) {
 }
 
 export async function deleteInsignia(id: string) {
-  await deleteDoc(doc(definitions(), id));
+  if (hybridEnabled) await hybridRequest("owner.badge.delete", { id });
+  else await deleteDoc(doc(definitions(), id));
 
   catalogCache.clear();
   customCache.delete(id);
@@ -183,7 +208,8 @@ export async function deleteInsignia(id: string) {
 }
 
 export async function grantInsignia(uid: string, id: string, grant: boolean) {
-  await setDoc(
+  if (hybridEnabled) await hybridRequest("badges.grant", { uid, id, grant });
+  else await setDoc(
     grants(uid),
     {
       badges: grant ? arrayUnion(id) : arrayRemove(id),

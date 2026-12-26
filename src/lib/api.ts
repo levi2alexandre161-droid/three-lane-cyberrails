@@ -1,8 +1,6 @@
-import { hybridRequest } from "./hybrid-backend";
-import { auth as hybridAuth } from "./firebase";
+import { hybridEnabled, BackendError, hybridRequest } from "./hybrid-backend";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "../game/season";
-// Every read-modify-write of the game's Firestore data. firestore.rules re-checks each of these
-// on the server side, so a tampered client cannot grant itself coins, characters, maps or records.
+// Hybrid writes are authorized by the Edge Function. The legacy branch is for explicit rollback only.
 import { FirebaseError } from "firebase/app";
 import { ref, set } from "firebase/database";
 import type { User } from "firebase/auth";
@@ -55,7 +53,7 @@ export async function attempt<T>(fn: () => Promise<T>): Promise<Outcome<T>> {
   try {
     return { data: await fn(), error: null };
   } catch (e) {
-    if (e instanceof GameError) return { data: null, error: { message: e.message } };
+    if (e instanceof GameError || e instanceof BackendError) return { data: null, error: { message: e.message } };
     console.error(e);
     const denied = e instanceof FirebaseError && e.code === "permission-denied";
     return {
@@ -126,6 +124,7 @@ export function toAnnouncement(id: string, d: DocumentData): AnnouncementRow {
 }
 
 export async function readBadges(uid: string): Promise<BadgeKind[]> {
+  if (hybridEnabled) return hybridRequest<BadgeKind[]>("badges.grants", { uid });
   const snap = await getDoc(badgesRef(uid));
   return list(snap.data()?.["badges"]) as BadgeKind[];
 }
@@ -152,6 +151,7 @@ const pending = new Map<string, Promise<void>>();
 
 /** Creates the profile on first sign-in and gives the owner's account the admin role. */
 export function ensureAccount(user: User): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("profile.ensure", {}, user.uid).then(() => {});
   const running = pending.get(user.uid);
   if (running) return running;
   const job = (async () => {
@@ -186,17 +186,16 @@ export function ensureAccount(user: User): Promise<void> {
 }
 
 /* ---------------- runs ---------------- */
-const hybridRunsEnabled = () => import.meta.env["VITE_ENABLE_HYBRID_RUNS"] === "true";
-function requireHybridRunUser(uid: string) {
-  if (hybridAuth().currentUser?.uid !== uid) throw new Error("Sessão inválida.");
+function requireHybridUser(uid: string) {
+  if (auth().currentUser?.uid !== uid) throw new Error("Sessão inválida.");
 }
 
 
 export async function startRun(uid: string, christmasMap?: string): Promise<string> {
-  if (hybridRunsEnabled()) {
-    requireHybridRunUser(uid);
+  if (hybridEnabled) {
+    requireHybridUser(uid);
     const result = await hybridRequest<{id:string}>("run.start", christmasMap ? {christmasMap} : {});
-    requireHybridRunUser(uid);
+    requireHybridUser(uid);
     return result.id;
   }
   const runs = collection(db(), "runs");
@@ -226,9 +225,9 @@ export interface RunResult {
 
 // The run counter makes a retry idempotent, even if the response was lost.
 export function claimGift(uid: string, runId: string, count: number) {
-  if (hybridRunsEnabled()) {
-    requireHybridRunUser(uid);
-    return hybridRequest<{ok:boolean}>("run.gift", {runId,count}).then(() => { requireHybridRunUser(uid); });
+  if (hybridEnabled) {
+    requireHybridUser(uid);
+    return hybridRequest<{ok:boolean}>("run.gift", {runId,count}).then(() => { requireHybridUser(uid); });
   }
   return runTransaction(db(), async (tx) => {
     const ref = doc(db(), "runs", runId);
@@ -245,11 +244,10 @@ export function claimGift(uid: string, runId: string, count: number) {
 }
 
 export async function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0): Promise<RunResult> {
-  if (hybridRunsEnabled()) {
-    requireHybridRunUser(uid);
-    if (noRank || collected) throw new Error("Modalidade especial ainda indisponível no servidor de migração.");
-    const result = await hybridRequest<RunResult>("run.finish", {runId,ms:Math.max(0,Math.floor(ms)),tokens,stars});
-    requireHybridRunUser(uid);
+  if (hybridEnabled) {
+    requireHybridUser(uid);
+    const result = await hybridRequest<RunResult>("run.finish", {runId,ms:Math.max(0,Math.floor(ms)),tokens,stars,...(noRank ? {noRank} : {}),...(collected ? {collected} : {})});
+    requireHybridUser(uid);
     return result;
   }
   const result = await runTransaction(db(), async (tx) => {
@@ -298,6 +296,7 @@ export async function finishRun(uid: string, runId: string, ms: number, tokens =
 
 /** Repairs missing or stale public records without changing rewards or history. */
 export async function repairOwnRanking(uid: string): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("ranking.repair", {}, uid);
   await runTransaction(db(), async tx => {
     const p = await myProfile(tx, uid);
     if (p.best_time_ms <= 0) return;
@@ -311,15 +310,14 @@ export async function repairOwnRanking(uid: string): Promise<void> {
 }
 
 /* ---------------- shop ---------------- */
-const hybridInventoryEnabled = () => import.meta.env["VITE_ENABLE_HYBRID_INVENTORY"] === "true";
 async function equipHybridItem(uid:string,kind:string,id:string|null):Promise<void> {
-  requireHybridRunUser(uid);
+  requireHybridUser(uid);
   await hybridRequest<{ok:boolean}>("inventory.equip",{kind,id});
-  requireHybridRunUser(uid);
+  requireHybridUser(uid);
 }
 
 export function buySkin(uid: string, skin: string): Promise<number> {
-  if (hybridInventoryEnabled()) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest<{coins:number}>("shop.purchase",{kind:"skin",id:skin}).then(r=>r.coins); }
+  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest<{coins:number}>("shop.purchase",{kind:"skin",id:skin}).then(r=>r.coins); }
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const row = skinRow(skin);
@@ -339,7 +337,7 @@ export function buySkin(uid: string, skin: string): Promise<number> {
 }
 
 export function equipSkin(uid: string, skin: string): Promise<void> {
-  if (hybridInventoryEnabled()) return equipHybridItem(uid,"skin",skin);
+  if (hybridEnabled) return equipHybridItem(uid,"skin",skin);
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     if (!skinRow(skin) || (skin !== "corredor" && !p.owned_skins.includes(skin))) {
@@ -351,7 +349,7 @@ export function equipSkin(uid: string, skin: string): Promise<void> {
 }
 
 export function purchaseExtra(uid: string, item: { trail: string } | { exchange: ChristmasOffer }) {
-  if (hybridInventoryEnabled()) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase","trail" in item?{kind:"trail",id:item.trail}:{kind:"exchange",id:item.exchange}).then(()=>{}); }
+  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase","trail" in item?{kind:"trail",id:item.trail}:{kind:"exchange",id:item.exchange}).then(()=>{}); }
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const next: Partial<Profile> = {};
@@ -387,7 +385,7 @@ const holidayItems = {
 } as const;
 
 export function buyHolidayItem(uid: string, kind: keyof typeof holidayItems, id: string) {
-  if (hybridInventoryEnabled()) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase",{kind:"holiday."+kind,id}).then(()=>{}); }
+  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase",{kind:"holiday."+kind,id}).then(()=>{}); }
   return runTransaction(db(), async (tx) => {
     if (!christmasOpen(Date.now())) throw new GameError("Compras do evento indisponíveis.");
     const { items, field } = holidayItems[kind];
@@ -405,12 +403,12 @@ export function buyHolidayItem(uid: string, kind: keyof typeof holidayItems, id:
 }
 
 export function equipCape(uid: string, id: string | null) {
-  if (hybridInventoryEnabled()) return equipHybridItem(uid,"cape",id);
+  if (hybridEnabled) return equipHybridItem(uid,"cape",id);
   return updateDoc(profileRef(uid), { equipped_cape: id });
 }
 
 export async function equipBadge(uid: string, id: string | null) {
-  if (hybridInventoryEnabled()) return equipHybridItem(uid,"badge",id);
+  if (hybridEnabled) return equipHybridItem(uid,"badge",id);
   await runTransaction(db(), async tx => {
     const p = await myProfile(tx, uid);
     tx.update(profileRef(uid), { equipped_badge: id });
@@ -421,12 +419,20 @@ export async function equipBadge(uid: string, id: string | null) {
 }
 
 export async function gameSuspended(uid: string) {
+  if (hybridEnabled) return hybridRequest<boolean>("account.suspended", { uid });
   return (await getDoc(doc(db(), "game_suspensions", uid))).exists();
 }
 
 export async function setGameSuspension(uid: string, suspended: boolean) {
   if (uid === CREATOR_UID) throw new GameError("A conta do criador está protegida.");
   const roomLock = ref(realtime(), `game_suspensions/${uid}`);
+  if (hybridEnabled) {
+    const change = () => hybridRequest("admin.suspend", { uid, suspended });
+    if (suspended) await change();
+    await set(roomLock, suspended ? true : null);
+    if (!suspended) await change();
+    return;
+  }
   const suspension = doc(db(), "game_suspensions", uid);
   if (suspended) {
     await runTransaction(db(), async tx => {
@@ -444,7 +450,7 @@ export async function setGameSuspension(uid: string, suspended: boolean) {
 }
 
 export async function equipTrail(uid: string, trail: string | null): Promise<void> {
-  if (hybridInventoryEnabled()) return equipHybridItem(uid,"trail",trail?.trim() || null);
+  if (hybridEnabled) return equipHybridItem(uid,"trail",trail?.trim() || null);
   const t = trail?.trim() || null;
   if (t !== null && !(TRAIL_IDS as readonly string[]).includes(t)) {
     throw new GameError("Trilha não encontrada");
@@ -453,7 +459,7 @@ export async function equipTrail(uid: string, trail: string | null): Promise<voi
 }
 
 export async function equipMap(uid: string, map: string): Promise<void> {
-  if (hybridInventoryEnabled()) return equipHybridItem(uid,"map",map);
+  if (hybridEnabled) return equipHybridItem(uid,"map",map);
   try {
     await updateDoc(profileRef(uid), { equipped_map: map });
   } catch {
@@ -472,7 +478,7 @@ export async function redeemCode(
 ): Promise<{ coins: number; tokens: number; skin: string | null; map: string | null; items: string[] }> {
   const code = normalizeCode(raw);
   if (!validCodeId(code)) throw new GameError("Código inválido");
-  if (import.meta.env["VITE_ENABLE_HYBRID_INVENTORY"] === "true") {
+  if (hybridEnabled) {
     if (auth().currentUser?.uid !== uid) throw new GameError("Conta inválida");
     const won = await hybridRequest<{coins:number;tokens:number;skin:string|null;map:string|null;skins:string[];capes:string[];trails:string[]}>("code.redeem",{code});
     return {coins:won.coins,tokens:won.tokens,skin:won.skin?(skinRow(won.skin)?.name??won.skin):null,map:won.map,items:[...won.skins.map(id=>skinRow(id)?.name??id),...won.capes.map(id=>CHRISTMAS_CAPES.find(item=>item.id===id)?.name??id),...won.trails.map(id=>PREMIUM_TRAILS.find(item=>item.id===id)?.name??id)]};
@@ -541,6 +547,7 @@ export async function redeemCode(
 /* ---------------- admin ---------------- */
 
 export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
+  if (hybridEnabled) return hybridRequest<AdminPlayer[]>("admin.search", { q: q.trim() });
   const needle = q.trim().toLowerCase();
   const direct = q.trim() && !q.includes("/") ? await getDoc(profileRef(q.trim())) : null;
   const profiles = collection(db(), "profiles");
@@ -573,6 +580,7 @@ export async function adminSearchPlayers(q: string): Promise<AdminPlayer[]> {
 }
 
 export async function adminSetBadge(uid: string, badge: BadgeKind, on: boolean): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("badges.grant", { uid, id: badge, grant: on });
   await setDoc(
     badgesRef(uid),
     { badges: on ? arrayUnion(badge) : arrayRemove(badge) },
@@ -581,6 +589,7 @@ export async function adminSetBadge(uid: string, badge: BadgeKind, on: boolean):
 }
 
 export function adminGrantCoins(uid: string, amount: number): Promise<number> {
+  if (hybridEnabled) return hybridRequest<number>("admin.coins", { uid, amount });
   return runTransaction(db(), async (tx) => {
     const snap = await tx.get(profileRef(uid));
     if (!snap.exists()) throw new GameError("Jogador não encontrado");
@@ -594,6 +603,7 @@ export async function creatorGrantTestBalance(kind: "coins" | "tokens"): Promise
   const user = auth().currentUser;
   if (!user || user.uid !== CREATOR_UID || user.email?.toLowerCase() !== CREATOR_EMAIL || !user.emailVerified)
     throw new GameError("Conta do criador não confirmada.");
+  if (hybridEnabled) return hybridRequest<void>("owner.balance", { kind }, CREATOR_UID);
   await runTransaction(db(), async (tx) => {
     const ref = profileRef(CREATOR_UID);
     const snap = await tx.get(ref);
@@ -604,6 +614,7 @@ export async function creatorGrantTestBalance(kind: "coins" | "tokens"): Promise
 }
 
 export async function adminResetRecord(uid: string): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("admin.reset", { uid });
   await runTransaction(db(), async (tx) => {
     const profile = profileRef(uid);
     const snap = await tx.get(profile);
@@ -614,11 +625,14 @@ export async function adminResetRecord(uid: string): Promise<void> {
 }
 
 export const adminGrantSkin = (uid: string, skin: string) =>
+  hybridEnabled ? hybridRequest<void>("admin.skin", { uid, skin }) :
   updateDoc(profileRef(uid), { owned_skins: arrayUnion(skin) });
 export const adminGrantMap = (uid: string, map: string) =>
+  hybridEnabled ? hybridRequest<void>("admin.map", { uid, map }) :
   updateDoc(profileRef(uid), { owned_maps: arrayUnion(map) });
 
 export async function adminListCodes(): Promise<CodeRow[]> {
+  if (hybridEnabled) return hybridRequest<CodeRow[]>("admin.codes");
   const snap = await getDocs(query(collection(db(), "codes"), orderBy("created_at", "desc")));
   return snap.docs.map((d) => {
     const c = d.data();
@@ -660,6 +674,7 @@ export async function adminCreateCode(input: {
   if (input.reward_tokens !== undefined && (!Number.isSafeInteger(input.reward_tokens) || input.reward_tokens < 0)) {
     throw new GameError("Quantidade de Tokens de Natal inválida.");
   }
+  if (hybridEnabled) return hybridRequest<void>("admin.code.create", { ...input, code });
   const ref = doc(db(), "codes", code);
   if (input.reward_cape && !CHRISTMAS_CAPES.some(item => item.id === input.reward_cape)) throw new GameError("Capa inválida.");
   if (input.reward_trail && !PREMIUM_TRAILS.some(item => item.id === input.reward_trail)) throw new GameError("Trilha inválida.");
@@ -680,22 +695,31 @@ export async function adminCreateCode(input: {
 }
 
 export const adminSetCodeActive = (id: string, active: boolean) =>
+  hybridEnabled ? hybridRequest<void>("admin.code.active", { id, active }) :
   updateDoc(doc(db(), "codes", id), { active });
-export const adminDeleteCode = (id: string) => deleteDoc(doc(db(), "codes", id));
+export const adminDeleteCode = (id: string) =>
+  hybridEnabled ? hybridRequest<void>("admin.code.delete", { id }) :
+  deleteDoc(doc(db(), "codes", id));
 
 export async function adminListMaps(): Promise<MapRow[]> {
+  if (hybridEnabled) return hybridRequest<MapRow[]>("admin.maps");
   const snap = await getDocs(query(collection(db(), "maps"), orderBy("created_at")));
   return snap.docs.map((d) => toMap(d.id, d.data()));
 }
 
 export async function adminCreateMap(input: Omit<MapRow, "id" | "created_at">): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("admin.map.create", { ...input });
   await addDoc(collection(db(), "maps"), { ...input, created_at: serverTimestamp() });
 }
 export const adminSetMapPublished = (id: string, published: boolean) =>
+  hybridEnabled ? hybridRequest<void>("admin.map.published", { id, published }) :
   updateDoc(doc(db(), "maps", id), { published });
-export const adminDeleteMap = (id: string) => deleteDoc(doc(db(), "maps", id));
+export const adminDeleteMap = (id: string) =>
+  hybridEnabled ? hybridRequest<void>("admin.map.delete", { id }) :
+  deleteDoc(doc(db(), "maps", id));
 
 export async function adminListAnnouncements(): Promise<AnnouncementRow[]> {
+  if (hybridEnabled) return hybridRequest<AnnouncementRow[]>("admin.announcements");
   const snap = await getDocs(
     query(collection(db(), "announcements"), orderBy("created_at", "desc")),
   );
@@ -703,6 +727,7 @@ export async function adminListAnnouncements(): Promise<AnnouncementRow[]> {
 }
 
 export async function adminCreateAnnouncement(title: string, body: string): Promise<void> {
+  if (hybridEnabled) return hybridRequest<void>("admin.announcement.create", { title, body });
   await addDoc(collection(db(), "announcements"), {
     title,
     body,
@@ -711,5 +736,8 @@ export async function adminCreateAnnouncement(title: string, body: string): Prom
   });
 }
 export const adminSetAnnouncementActive = (id: string, active: boolean) =>
+  hybridEnabled ? hybridRequest<void>("admin.announcement.active", { id, active }) :
   updateDoc(doc(db(), "announcements", id), { active });
-export const adminDeleteAnnouncement = (id: string) => deleteDoc(doc(db(), "announcements", id));
+export const adminDeleteAnnouncement = (id: string) =>
+  hybridEnabled ? hybridRequest<void>("admin.announcement.delete", { id }) :
+  deleteDoc(doc(db(), "announcements", id));

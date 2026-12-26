@@ -50,7 +50,7 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     });
   });
 
-  it("limits delegated codes to the permitted cosmetics and two audited packages per day", async () => {
+  it("limits delegated codes to the permitted cosmetics and ten audited packages per day", async () => {
     await seedWinterAccount(0);
     const alice = context("alice").firestore();
     const creator = env.authenticatedContext(CREATOR_UID, { email: CREATOR_EMAIL, email_verified: true }).firestore();
@@ -76,7 +76,8 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     await assertFails(updateDoc(doc(alice, "codes", "FIRST"), { max_uses: 100 }));
     await assertFails(updateDoc(doc(alice, "profiles", "alice"), { coins: 900 }));
     await assertSucceeds(packageCode("SECOND", 2, ["frost"]));
-    await assertFails(packageCode("THIRD", 3, ["frost"]));
+    for (let n=3; n<=10; n++) await assertSucceeds(packageCode("PACK"+n, n, ["frost"]));
+    await assertFails(packageCode("ELEVENTH", 11, ["frost"]));
     await assertSucceeds(setDoc(role, { isAdmin: false }));
     await assertFails(setDoc(doc(alice, "promoter_live", "alice"), { name: "Alice", message: "Live", at: serverTimestamp() }));
   });

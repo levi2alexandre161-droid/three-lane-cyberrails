@@ -44,11 +44,13 @@ describe("winter course", () => {
     s.nextSpawnAt = Infinity;
     const [left, right] = s.entities;
     expect(left?.platform).toBe("blue");
-    expect(right?.platform).toBe("white");
+    expect(right).toMatchObject({ kind: "train", lane: 2 });
+    expect(right?.platform).toBeUndefined();
     expect(s.entities.some((e) => e.lane === 1)).toBe(false);
     expect(right!.z + right!.len / 2).toBeLessThan(left!.z + left!.len / 2);
     expect(right!.z - right!.len / 2).toBeLessThan(left!.z - left!.len / 2);
-    expect(s.entities.filter((e) => e.kind === "coin")).toHaveLength(4);
+    expect(s.entities.filter((e) => e.kind === "coin" && !e.carrier)).toHaveLength(4);
+    expect(s.entities.filter((e) => e.kind === "coin" && e.carrier === left)).toHaveLength(5);
     for (let i = 0; i < 1000 && !s.onTrain && !s.dead; i++) step(s, 1 / 60);
     expect(s.y).toBe(TRAIN_H);
     expect(s.dead).toBe(false);

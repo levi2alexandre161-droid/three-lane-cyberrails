@@ -44,3 +44,48 @@ jobs:
         run: |
           node --check firebase/functions/index.js
           node --check firebase/functions/settlement.js
+          node --check firebase/functions/hybrid-settlement.js
+          node --test scripts/reconcile.test.mjs
+
+      - name: Verificar as regras existentes com os emuladores locais
+        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
+        env:
+          CI: true
+        run: |
+          npx --yes firebase-tools@14.27.0 emulators:exec --project demo-cyber-rails --config firebase/emulators.json --only firestore,database 'npm run test -- src/test/firebase-online-rules.test.ts --testTimeout=30000 --hookTimeout=30000'
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Testar API e pagamentos em banco descartável
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          export TEST_PG_SOCKET="$(mktemp -d)"
+          initdb -D "$TEST_PG_SOCKET/data" --auth-host=reject --auth-local=trust --locale=C --encoding=UTF8
+          pg_ctl -D "$TEST_PG_SOCKET/data" -l "$TEST_PG_SOCKET/log" -o "-p 55432 -k $TEST_PG_SOCKET -h ''" start
+          trap 'pg_ctl -D "$TEST_PG_SOCKET/data" stop' EXIT
+          deno test --no-config --no-lock --node-modules-dir=none -A supabase/tests/hybrid.test.ts
+
+  public-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verificar somente rotas de leitura da função ativa sem credenciais
+        run: |
+          node --input-type=module <<'JS'
+          const url = "https://almobnenbknzdioyhkpm.supabase.co/functions/v1/cyberrails-api";
+          for (const [action,expected] of [["session.check",401],["profile.get",401],["maps.list",200],["announcements.list",200],["live.get",200]]) {
+            const response = await fetch(url,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input:{}})});
+            const data = await response.json().catch(()=>null);
+            const matches = response.status===expected && (expected===401 || (action==="live.get" ? Array.isArray(data?.announcements) : Array.isArray(data)));
+            console.log("::"+(matches?"notice":"warning")+"::"+action+" HTTP "+response.status+" compatível="+matches);
+            if (!matches) process.exitCode=1;
+          }
+          JS

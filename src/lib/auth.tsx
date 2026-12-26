@@ -1,3 +1,4 @@
+import { hybridEnabled } from "./hybrid-backend";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -108,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (!pending || pending.key !== key) {
               const promise = Promise.resolve().then(
                 async () => {
-                  if (import.meta.env["VITE_ENABLE_HYBRID_ACCOUNT"] === "true") {
+                  if (hybridEnabled) {
                     await initializeHybridAccount(fb.uid);
                   } else {
                     await ensureAccount(fb);

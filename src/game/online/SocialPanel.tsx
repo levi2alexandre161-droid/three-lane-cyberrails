@@ -2,15 +2,13 @@ import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Copy, Users, Swords } from "lucide-react";
 import { toast } from "sonner";
-import { deleteDoc, doc } from "firebase/firestore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { db } from "@/lib/firebase";
 import type { Profile, MapRow } from "@/lib/types";
 import { skinRow } from "../catalog";
 import { formatTime } from "../sim/reward";
-import { ensureSocial, watchFriends, sendFriend, answerFriend, readSocial, inviteFriend, watchInvites } from "./friends";
+import { ensureSocial, watchFriends, sendFriend, answerFriend, readSocial, inviteFriend, watchInvites, dismissInvite } from "./friends";
 import { createRoom, joinRoom } from "./rooms";
 import type { FriendRequest, SocialProfile } from "./types";
 
@@ -27,7 +25,7 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
   useEffect(() => {
     if (!uid || !profile) { setSocial(null); setRequests([]); setPeople({}); setInvites([]); return; }
     let active = true;
-    void ensureSocial(uid, profile).then((p) => { if (active) { setSocial(p); setError(""); } }).catch(() => { if (active) setError("Amigos indisponíveis: publique as regras das novas coleções no Firebase."); });
+    void ensureSocial(uid, profile).then((p) => { if (active) { setSocial(p); setError(""); } }).catch(() => { if (active) setError("Não foi possível carregar os amigos. Tente novamente."); });
     return () => { active = false; };
   }, [uid, profile?.display_name, profile?.equipped_skin, profile?.best_time_ms]);
   useEffect(() => {
@@ -92,7 +90,7 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
             <div className="rounded-xl bg-muted/40 p-3 text-sm">Mapa da sua sala: <strong>{map.name}</strong></div>
             <Button variant="hero" disabled={busy} onClick={() => void act(() => create())}>Criar Sala</Button>
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void act(() => enter(roomCode)); }}><Input aria-label="Código da sala" placeholder="4 dígitos" inputMode="numeric" maxLength={4} value={roomCode} onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ""))} /><Button type="submit" disabled={busy}>Entrar na Sala</Button></form>
-            {invites.map((i) => <div key={i.id} className="rounded-xl border border-border p-3"><p>{people[i.from]?.name ?? "Um amigo"} convidou você · Sala {i.code}</p><div className="mt-2 flex gap-2"><Button disabled={busy} onClick={() => void act(async () => { await enter(i.code); await deleteDoc(doc(db(), "duelInvites", i.id)); })}>Entrar no duelo</Button><Button disabled={busy} variant="secondary" onClick={() => void act(async () => { await deleteDoc(doc(db(), "duelInvites", i.id)); })}>Recusar convite</Button></div></div>)}
+            {invites.map((i) => <div key={i.id} className="rounded-xl border border-border p-3"><p>{people[i.from]?.name ?? "Um amigo"} convidou você · Sala {i.code}</p><div className="mt-2 flex gap-2"><Button disabled={busy} onClick={() => void act(async () => { await enter(i.code); await dismissInvite(uid!, i.id); })}>Entrar no duelo</Button><Button disabled={busy} variant="secondary" onClick={() => void act(async () => { await dismissInvite(uid!, i.id); })}>Recusar convite</Button></div></div>)}
           </>}
         </>}
       </DialogContent>

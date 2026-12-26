@@ -1,3 +1,4 @@
+import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -113,11 +114,12 @@ export function Game() {
     setCreatorCodeBusy(true);
     setCreatorCodeMessage("");
     try {
-      await httpsCallable(getFunctions(db().app, "us-central1"), "activateCreatorCode")({ code });
+      if (hybridEnabled) await hybridRequest("creator.activate", { code }, user.id);
+      else await httpsCallable(getFunctions(db().app, "us-central1"), "activateCreatorCode")({ code });
       setCreatorCodeMessage("Código ativado com sucesso!");
     } catch (error) {
       const reason = error as { code?: string };
-      setCreatorCodeMessage(reason.code === "functions/already-exists" ? "Você já utilizou um código de criador." :
+      setCreatorCodeMessage(error instanceof BackendError ? error.message : reason.code === "functions/already-exists" ? "Você já utilizou um código de criador." :
         reason.code === "functions/not-found" ? "Código indisponível." :
         "Não foi possível ativar o código. Confira sua conta e tente novamente.");
     } finally { setCreatorCodeBusy(false); }
@@ -125,6 +127,7 @@ export function Game() {
   const [live, setLive] = useState<{ name: string; message: string } | null>(null);
   useEffect(() => {
     if (!online) { setLive(null); return; }
+    if (hybridEnabled) return;
     return onSnapshot(query(collection(db(), "promoter_live"), orderBy("at", "desc"), limit(1)), snapshot => {
       const notice = snapshot.docs[0]?.data();
       setLive(typeof notice?.["name"] === "string" && typeof notice?.["message"] === "string"
@@ -154,6 +157,7 @@ export function Game() {
   });
   useEffect(() => {
     if (!online) return;
+    if (hybridEnabled) return;
     return onSnapshot(query(collection(db(), "announcements"), where("active", "==", true)), (snapshot) => {
       const messages = snapshot.docs.map((item) => toAnnouncement(item.id, item.data()))
         .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 3);
@@ -185,21 +189,32 @@ export function Game() {
     if (!online) return;
     let initial = true;
     let last = 0;
-    return onSnapshot(doc(db(), "live_controls", "event"), (snapshot) => {
-      const data = snapshot.data();
-      const at = data?.["at"]?.toMillis?.() ?? 0;
+    const apply = (at: number, kind: keyof typeof SOLO_EVENTS) => {
       if (initial) { initial = false; last = at; return; }
       if (!at || at <= last) return;
       last = at;
-      const kind = data?.["kind"] as keyof typeof SOLO_EVENTS;
       const state = sim.current;
       const clock = state.solo?.events;
       if (!clock || phaseRef.current !== "running" || !(kind in SOLO_EVENTS)) return;
       clock.kind = kind;
       clock.end = state.time + 10;
       clock.next = clock.end + 10;
+    };
+    if (hybridEnabled) return watchHybrid<{
+      event: { kind: keyof typeof SOLO_EVENTS; at: string } | null;
+      live: typeof live;
+      announcements: typeof announcements;
+    }>("live.get", data => {
+      setLive(data.live);
+      queryClient.setQueryData(announcementsQuery.queryKey, data.announcements);
+      if (data.event) apply(Date.parse(data.event.at), data.event.kind);
+      else initial = false;
+    }, () => setLive(null), undefined, 5000);
+    return onSnapshot(doc(db(), "live_controls", "event"), snapshot => {
+      const data = snapshot.data();
+      apply(data?.["at"]?.toMillis?.() ?? 0, data?.["kind"]);
     }, () => {});
-  }, [online]);
+  }, [online, queryClient]);
   const actions = useRef<Action[]>([]);
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
