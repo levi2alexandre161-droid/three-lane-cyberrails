@@ -27,8 +27,9 @@ export function Underworld({distance,laneSpacing,quality="medium",forwardSign=-1
    child.position.z=forwardSign*(mod(i*LENGTH-(typeof distance==='number'?distance:distance.current.distance)+LENGTH,chunks*LENGTH)-LENGTH);
   });
  });
- return <group>
+ return <>
   {metro&&<><color attach="background" args={["#080d1c"]}/><fog attach="fog" args={["#10182b",18,quality==="low"?75:110]}/></>}
+  <group>
   <ambientLight intensity={0.8}/>
   <group ref={root}>
    {Array.from({length:chunks},(_,i)=><group key={i} position={[0,0,forwardSign*i*LENGTH]}>
@@ -47,6 +48,7 @@ export function Underworld({distance,laneSpacing,quality="medium",forwardSign=-1
    </group>)}
   </group>
   {quality!=="low"&&<pointLight position={[0,4,0]} color={metro?"#b4f4ff":"#9b60ff"} intensity={4} distance={22}/>}
- </group>;
+  </group>
+ </>;
 }
 export default Underworld;
