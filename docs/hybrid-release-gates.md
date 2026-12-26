@@ -1,6 +1,6 @@
 # Critérios de publicação do Cyber Rails
 
-**Publicação pendente.** Executar as verificações na branch `migration/supabase-hybrid`. Não substituir a função ativa nem reenviar a importação inicial. Não reativar a tela de manutenção.
+A API v4 foi publicada e dez recordes foram conciliados em 26/12/2026. A versão do cliente continua no canal de publicação existente. As próximas trocas devem usar a branch `migration/supabase-hybrid` e preservar os dados conciliados. A importação inicial continua guardada como referência.
 
 ## Verificar o destino e comparar a função
 
