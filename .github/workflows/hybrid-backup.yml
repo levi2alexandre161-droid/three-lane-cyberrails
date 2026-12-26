@@ -1,0 +1,52 @@
+name: Cyber Rails - backup privado e teste de restauração
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Preparar conexão e fazer backup consistente
+        env:
+          SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
+        run: |
+          set -eu
+          umask 077
+          node <<'JS'
+          const fs = require('fs');
+          const url = new URL(process.env.SUPABASE_DATABASE_URL);
+          if (decodeURIComponent(url.username) !== 'postgres.almobnenbknzdioyhkpm' || url.hostname !== 'aws-1-us-east-2.pooler.supabase.com' || url.port !== '5432') throw Error('WRONG_TARGET');
+          fs.writeFileSync('/tmp/cyber-backup-ca.pem', process.env.SUPABASE_CA_CERT);
+          url.search = '';
+          url.searchParams.set('sslmode', 'verify-full');
+          url.searchParams.set('sslrootcert', '/tmp/cyber-backup-ca.pem');
+          fs.writeFileSync('/tmp/cyber-backup-url', url.toString());
+          JS
+          pg_dump --format=custom --no-owner --no-acl --schema=cyberrails_game --schema=cyberrails_import --file=/tmp/cyber-backup.dump --dbname="$(cat /tmp/cyber-backup-url)"
+          pg_restore --list /tmp/cyber-backup.dump > /tmp/cyber-backup.manifest
+          test -s /tmp/cyber-backup.manifest
+      - name: Restaurar em banco isolado
+        run: |
+          set -eu
+          export PATH="$(pg_config --bindir):$PATH"
+          initdb -D /tmp/cyber-restore --auth-host=reject --auth-local=trust --locale=C --encoding=UTF8
+          pg_ctl -D /tmp/cyber-restore -l /tmp/cyber-restore.log -o "-p 55433 -k /tmp -h ''" start
+          trap 'pg_ctl -D /tmp/cyber-restore stop' EXIT
+          createdb -h /tmp -p 55433 cyberrestore
+          pg_restore --exit-on-error --no-owner --no-acl -h /tmp -p 55433 -d cyberrestore /tmp/cyber-backup.dump
+          psql -h /tmp -p 55433 -d cyberrestore -v ON_ERROR_STOP=1 -Atc "select count(*) from cyberrails_import.documents" | grep -E '^[1-9][0-9]*$'
+      - name: Guardar backup privado
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-rails-backup-${{ github.run_id }}
+          path: |
+            /tmp/cyber-backup.dump
+            /tmp/cyber-backup.manifest
+          retention-days: 7
+          if-no-files-found: error
