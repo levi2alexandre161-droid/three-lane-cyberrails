@@ -3,9 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       rehearse_records:
-        description: Ensaiar os nove casos revisados na cópia isolada
+        description: Ensaiar os casos revisados na cópia isolada
         type: boolean
         default: false
+      expected_total:
+        description: Total conferido de recordes
+        type: number
+        default: 10
+      expected_historical:
+        description: Total conferido de recordes históricos
+        type: number
+        default: 7
 permissions:
   contents: read
 jobs:
@@ -36,9 +44,15 @@ jobs:
           pg_dump --format=custom --no-owner --no-acl --schema=cyberrails_game --schema=cyberrails_import --file=/tmp/cyber-backup.dump --dbname="$(cat /tmp/cyber-backup-url)"
           pg_restore --list /tmp/cyber-backup.dump > /tmp/cyber-backup.manifest
           test -s /tmp/cyber-backup.manifest
+      - uses: denoland/setup-deno@v2
+        if: inputs.rehearse_records
+        with:
+          deno-version: v2.x
       - name: Restaurar em banco isolado
         env:
           REHEARSE_RECORDS: ${{ inputs.rehearse_records }}
+          EXPECTED_TOTAL: ${{ inputs.expected_total }}
+          EXPECTED_HISTORICAL: ${{ inputs.expected_historical }}
         run: |
           set -eu
           export PATH="$(pg_config --bindir):$PATH"
@@ -49,22 +63,24 @@ jobs:
           pg_restore --exit-on-error --no-owner --no-acl -h /tmp -p 55433 -d cyberrestore /tmp/cyber-backup.dump
           psql -h /tmp -p 55433 -d cyberrestore -v ON_ERROR_STOP=1 -Atc "select count(*) from cyberrails_import.documents" | grep -E '^[1-9][0-9]*$'
           if [ "$REHEARSE_RECORDS" = true ]; then
+            [[ "$EXPECTED_TOTAL" =~ ^[1-9][0-9]*$ && "$EXPECTED_HISTORICAL" =~ ^[0-9]+$ ]]
             {
               printf 'BEGIN;\nPREPARE reconcile(int, int) AS WITH candidates AS (\n'
               cat scripts/record-reconciliation.sql
               printf ')\n'
               cat scripts/apply-record-reconciliation.sql
-              printf ';\nEXECUTE reconcile(9, 6);\nSELECT count(*) FROM (\n'
+              printf ';\nEXECUTE reconcile(%s, %s);\nSELECT count(*) FROM (\n' "$EXPECTED_TOTAL" "$EXPECTED_HISTORICAL"
               cat scripts/record-reconciliation.sql
               printf ') AS remaining;\nROLLBACK;\n'
             } > /tmp/cyber-rehearse.sql
             result=$(psql -h /tmp -p 55433 -d cyberrestore -v ON_ERROR_STOP=1 -qAt -f /tmp/cyber-rehearse.sql)
-            expected=$(printf '9|9|9\n0')
+            expected=$(printf '%s|%s|%s\n0' "$EXPECTED_TOTAL" "$EXPECTED_TOTAL" "$EXPECTED_TOTAL")
             if [ "$result" != "$expected" ]; then
-              printf 'A cópia atual diverge dos nove casos revisados. Contagens: %s\n' "$result"
+              printf 'A cópia atual diverge dos casos revisados. Contagens: %s\n' "$result"
               exit 1
             fi
-            printf 'Nove perfis e nove entradas de ranking conciliados na cópia. Zero divergências de recorde restantes.\n'
+            printf '%s perfis e entradas de ranking conciliados na cópia. Zero divergências de recorde restantes.\n' "$EXPECTED_TOTAL"
+            deno test --no-config --no-lock --node-modules-dir=none -A supabase/tests/release-copy.test.ts
           fi
       - name: Criptografar e guardar a cópia
         run: |
