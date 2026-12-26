@@ -1,0 +1,43 @@
+name: Cyber Rails - preservar função publicada
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Baixar pacote e verificar versão estável
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -eu
+          umask 077
+          mkdir -p /tmp/cyber-edge
+          node <<'JS'
+          const fs = require('node:fs');
+          (async () => {
+            const endpoint = 'https://api.supabase.com/v1/projects/almobnenbknzdioyhkpm/functions/cyberrails-api';
+            const headers = { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}` };
+            async function read(suffix, accept) {
+              const response = await fetch(endpoint + suffix, { headers: {...headers, Accept: accept}, redirect: 'error' });
+              if (!response.ok) throw Error(`HTTP_${response.status}`);
+              return response;
+            }
+            const before = await (await read('', 'application/json')).json();
+            if (before.slug !== 'cyberrails-api' || before.status !== 'ACTIVE' || !Number.isInteger(before.version)) throw Error('INVALID_FUNCTION');
+            const body = await read('/body', 'multipart/form-data');
+            fs.writeFileSync('/tmp/cyber-edge/function.body', Buffer.from(await body.arrayBuffer()));
+            const after = await (await read('', 'application/json')).json();
+            if (before.id !== after.id || before.version !== after.version) throw Error('FUNCTION_CHANGED');
+            fs.writeFileSync('/tmp/cyber-edge/metadata.json', JSON.stringify({id:before.id, slug:before.slug, version:before.version, verify_jwt:before.verify_jwt, content_type:body.headers.get('content-type')}, null, 2));
+            console.log(`Função ativa v${before.version} preservada.`);
+          })().catch(e => { console.error('Falha ao preservar função:', e.message); process.exitCode = 1; });
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyber-rails-edge-${{ github.run_id }}
+          path: /tmp/cyber-edge/
+          retention-days: 7
+          if-no-files-found: error
