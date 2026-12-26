@@ -365,7 +365,10 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
     }
     case "admin.codes": {
       const rows =
-        await tx`select id,original_fields,active,uses,max_uses,expires_at,reward_coins,reward_tokens,reward_skin,reward_map,reward_skins,reward_capes,reward_trails from cyberrails_game.codes order by original_fields->'created_at'->>'timestampValue' desc`;
+        await tx`select c.id,c.original_fields,c.active,
+          greatest(c.uses,(select count(*) from cyberrails_game.redemptions r where r.code_id=c.id)) as uses,
+          c.max_uses,c.expires_at,c.reward_coins,c.reward_tokens,c.reward_skin,c.reward_map,c.reward_skins,c.reward_capes,c.reward_trails
+          from cyberrails_game.codes c order by c.original_fields->'created_at'->>'timestampValue' desc`;
       return rows.map(({ original_fields, ...c }) => ({
         ...unpack(original_fields),
         ...c,

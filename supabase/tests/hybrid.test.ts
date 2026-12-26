@@ -176,7 +176,11 @@ Deno.test(
       await call("a", "code.redeem", { code: "TEST" }, 409);
       await own("admin.code.create", { code: "OLD", reward_coins: 100, max_uses: 1 });
       await sql`insert into cyberrails_game.redemptions(code_id,uid,original_fields) values('OLD','a','{}')`;
-      await call("b", "code.redeem", { code: "OLD" }, 409);
+      const limited = (await own("admin.codes")).find((entry: { id: string }) => entry.id === "OLD");
+      assert.equal(limited.uses, 1);
+      const rejected = await call("b", "code.redeem", { code: "OLD" }, 409);
+      assert.equal(rejected.error, "Limite de resgates do código atingido.");
+      assert.equal(Number((await sql`select uses from cyberrails_game.codes where id='OLD'`)[0].uses), 0);
       assert.equal((await call("b","profile.get")).coins, 0);
       await own("admin.announcement.create", { title: "Teste", body: "Mensagem" });
       await own("admin.event", { kind: "shield" });

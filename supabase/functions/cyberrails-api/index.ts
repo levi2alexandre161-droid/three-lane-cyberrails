@@ -120,17 +120,18 @@ export function handler(
           const p = await lockProfile(tx, user.uid);
           if (!p) return {error:"Conta indisponível"};
           const [c] = await tx`SELECT * FROM cyberrails_game.codes WHERE id=${code} FOR UPDATE`;
-          if (!c || !c.active) return {error:"Código inválido ou inativo"};
+          if (!c) return {error:"Código não encontrado."};
+          if (!c.active) return {error:"Código desativado."};
           if (c.expires_at && !(Date.parse(c.expires_at)>Date.now())) return {error:"Código expirado"};
           const existing = await tx`SELECT uid FROM cyberrails_game.redemptions WHERE code_id=${code} AND uid=${user.uid}`;
           if (existing.length) return {error:"Código já resgatado"};
-          if (c.max_uses !== null) {
-            // Imported counters can lag behind receipts. Do not exceed either limit or rewrite history.
-            const [history] = await tx`SELECT count(*) AS total FROM cyberrails_game.redemptions WHERE code_id=${code}`;
-            if (Math.max(Number(c.uses), Number(history.total)) >= Number(c.max_uses))
-              return {error:"Limite de usos atingido"};
-          }
-          const coins=Number(c.reward_coins),tokens=Number(c.reward_tokens),balance=Number(p.coins)+coins,gifts=Number(p.christmas_tokens)+tokens,uses=Number(c.uses)+1;
+          // Older imports may have more receipts than the stored counter.
+          const [history] = await tx`SELECT count(*) AS total FROM cyberrails_game.redemptions WHERE code_id=${code}`;
+          const used = Math.max(Number(c.uses), Number(history.total));
+          if (c.max_uses !== null && used >= Number(c.max_uses))
+            return {error:"Limite de resgates do código atingido."};
+          const coins = Number(c.reward_coins), tokens = Number(c.reward_tokens);
+          const balance = Number(p.coins) + coins, gifts = Number(p.christmas_tokens) + tokens, uses = used + 1;
           if (![coins,tokens,balance,gifts,uses].every(n=>Number.isSafeInteger(n)&&n>=0)) return {error:"Recompensa inválida"};
           const skin=c.reward_skin,map=c.reward_map,skins=c.reward_skins??[],capes=c.reward_capes??[],trails=c.reward_trails??[];
           const merge=(a:string[],b:string[])=>[...new Set([...a,...b])];

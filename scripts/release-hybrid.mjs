@@ -5,7 +5,11 @@ import pg from "pg";
 const project = "almobnenbknzdioyhkpm";
 const token = process.env.SUPABASE_ACCESS_TOKEN;
 const endpoint = `https://api.supabase.com/v1/projects/${project}/functions/cyberrails-api`;
-const expectedV3Hash = "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb";
+const versions = {
+  migration: { version: 3, hash: "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb" },
+  save_hotfix: { version: 4, hash: "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" },
+  codes_hotfix: { version: 5, hash: "029b1ae51e8ca3ad6fb529df916ca0153f1070ee4a868a69b013ab12ffec5164" },
+};
 const sqlFile = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const detect = sqlFile("record-reconciliation.sql");
 const apply = "with candidates as (" + detect + ")" + sqlFile("apply-record-reconciliation.sql");
@@ -23,7 +27,7 @@ async function management(path, accept) {
 }
 
 async function publicSmoke() {
-  for (const [action, status] of [["session.check", 401], ["profile.get", 401], ["maps.list", 200], ["announcements.list", 200], ["live.get", 200]]) {
+  for (const [action, status] of [["session.check", 401], ["profile.get", 401], ["code.redeem", 401], ["maps.list", 200], ["announcements.list", 200], ["live.get", 200]]) {
     const response = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -40,21 +44,22 @@ let deployed = false;
 try {
   assert(token, "MISSING_TOKEN");
   const applyRelease = process.env.CYBER_APPLY_RELEASE === "true";
-  const hotfix = process.env.CYBER_RUN_SAVE_HOTFIX === "true";
-  const expectedVersion = hotfix ? 4 : 3;
-  const expectedHash = hotfix ? "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" : expectedV3Hash;
+  const mode = process.env.CYBER_RELEASE_MODE ?? "migration";
+  assert(Object.hasOwn(versions, mode), "UNEXPECTED_RELEASE_MODE");
+  const hotfix = mode !== "migration";
+  const expected = versions[mode];
   const before = await (await management("", "application/json")).json();
-  assert(before.slug === "cyberrails-api" && before.version === expectedVersion && before.status === "ACTIVE" &&
+  assert(before.slug === "cyberrails-api" && before.version === expected.version && before.status === "ACTIVE" &&
     before.verify_jwt === false, "UNEXPECTED_ACTIVE_VERSION");
   const form = await (await management("/body", "multipart/form-data")).formData();
   const entries = [...form].filter(([key, part]) =>
     (part.name || key).replaceAll("\\", "/").split("/").at(-1) === "index.ts"
   );
-  assert(entries.length === 1, "UNEXPECTED_V3_PACKAGE");
+  assert(entries.length === 1, "UNEXPECTED_ACTIVE_PACKAGE");
   const part = entries[0][1];
   const source = typeof part === "string" ? part : await part.text();
-  const actualV3Hash = createHash("sha256").update(source).digest("hex");
-  assert(actualV3Hash === expectedHash, "ACTIVE_PACKAGE_CHANGED");
+  const activeHash = createHash("sha256").update(source).digest("hex");
+  assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
   if (!hotfix) {
     const url = new URL(process.env.SUPABASE_DATABASE_URL);
@@ -109,7 +114,7 @@ try {
       }
     }
     if (client) await client.query("COMMIT");
-    annotations("Função v" + after.version + (hotfix ? " ativa. Correção de salvamento publicada e rotas públicas verificadas." :
+    annotations("Função v" + after.version + (hotfix ? " ativa. Correção publicada e rotas verificadas." :
       " ativa. Dez recordes conciliados e rotas públicas verificadas."));
   }
 } catch (error) {
