@@ -1,7 +1,8 @@
 -- Append to WITH candidates AS (<record-reconciliation.sql>) inside a transaction.
--- The v3 signature and the four-case evidence are required again at execution.
+-- Bind the reviewed total and the reviewed historical count as $1 and $2.
+-- The v3 signature and evidence are required again at execution.
 , ready as (
-  select count(*)=4 and count(*) filter(where historical)=3 as ok
+  select count(*)=$1::int and count(*) filter(where historical)=$2::int as ok
   from (
     select *,
       current_best<imported_best and imported_rank=imported_best and imported_run as historical
@@ -12,7 +13,7 @@
       and ((current_best<imported_best and imported_rank=imported_best and imported_run)
         or (current_best=0 and imported_best=0 and recent_best>0))
   ) as verified
-  having (select count(*) from candidates)=4
+  having (select count(*) from candidates)=$1::int
 ), updated as (
   update cyberrails_game.profiles p
   set best_time_ms=c.proposed,
@@ -36,7 +37,7 @@
   returning uid
 ), invalidated as (
   delete from cyberrails_game.ranking_cache
-  where id='hybrid_global' and (select count(*) from ranked)=4
+  where id='hybrid_global' and (select count(*) from ranked)=$1::int
 )
 select (select count(*)::int from candidates) as candidates,
   (select count(*)::int from updated) as profiles,

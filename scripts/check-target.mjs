@@ -137,6 +137,17 @@ async function verifyDb() {
        count(*) filter (where suspended)::int as suspended
        from (${recordSql}) as records`);
     notice("Diagnóstico de recordes: " + JSON.stringify(cases.rows[0]));
+    const { rows: [runs] } = await client.query(`
+      select count(*) filter (where p.uid is null)::int as orphan,
+        count(*) filter (where p.uid is null and r.finished_at is not null)::int as orphan_finished,
+        count(*) filter (where p.uid is null and (r.reward > 0 or r.duration_ms > 0))::int as orphan_with_result,
+        count(*) filter (where p.uid is null and d.source_path is not null)::int as orphan_in_import,
+        count(*) filter (where r.finished_at is null and
+          r.started_at::timestamptz >= transaction_timestamp() - interval '1 hour')::int as open_last_hour
+      from cyberrails_game.runs r
+      left join cyberrails_game.profiles p on p.uid=r.user_id
+      left join cyberrails_import.documents d on d.source_path='runs/'||r.id`);
+    notice("Estado das partidas: " + JSON.stringify(runs));
     const constraints =
       await client.query(`select c.relname as table_name, string_agg(pg_get_constraintdef(k.oid),',') as detail
         from pg_constraint k join pg_class c on c.oid=k.conrelid
