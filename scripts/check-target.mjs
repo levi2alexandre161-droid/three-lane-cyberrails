@@ -127,6 +127,20 @@ async function verifyDb() {
     notice("Staging: " + staging.rows[0].n);
     const report = await client.query(readFileSync("scripts/check-balances.sql", "utf8"));
     notice("Contagens de conciliação: " + JSON.stringify(report.rows[0]));
+    const { rows: [codes] } = await client.query(`
+      with counts as (
+        select c.*, (select count(*) from cyberrails_game.redemptions r where r.code_id=c.id) as receipts
+        from cyberrails_game.codes c
+      )
+      select count(*)::int as total,
+        count(*) filter (where active)::int as active,
+        count(*) filter (where active and nullif(expires_at, '')::timestamptz <= now())::int as expired,
+        count(*) filter (where active and max_uses is not null and uses < max_uses
+          and receipts >= max_uses and (nullif(expires_at, '') is null or expires_at::timestamptz>now()))::int
+          as appears_available_but_limit_reached,
+        count(*) filter (where active and receipts>uses)::int as active_counter_behind
+      from counts`);
+    notice("Diagnóstico de códigos: " + JSON.stringify(codes));
     const recordSql = readFileSync("scripts/record-reconciliation.sql", "utf8");
     const cases = await client.query(`select count(*)::int as candidates,
        count(*) filter (where current_best < proposed)::int as increases,
