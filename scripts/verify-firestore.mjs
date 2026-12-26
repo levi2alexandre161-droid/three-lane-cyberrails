@@ -1,3 +1,4 @@
+import { transferPromoCode } from "./transfer-promo-code.mjs";
 import { audit } from "./reconcile.mjs";
 import pg from "pg";
 import { cert } from "firebase-admin/app";
@@ -6,6 +7,9 @@ let client;
 let count = 0;
 
 const seen = new Map();
+const updateTimes = new Map();
+const operation = process.env.CYBER_FIRESTORE_OPERATION ?? "audit";
+const codesOnly = operation === "codes_preview" || operation === "codes_transfer";
 const root = "projects/cyber-rails/databases/(default)/documents";
 const base = "https://firestore.googleapis.com/v1/";
 try {
@@ -30,13 +34,13 @@ try {
   });
 
   const snapshot = new Date().toISOString();
-  async function request(path, body, params) {
+  async function request(path, body, params, method = body ? "POST" : "GET") {
     const endpoint = new URL(base + path);
     if (params) for (const [k, v] of Object.entries(params)) endpoint.searchParams.set(k, v);
     for (let attempt = 0; attempt < 4; attempt++) {
       const token = await credential.getAccessToken();
       const response = await fetch(endpoint, {
-        method: body ? "POST" : "GET",
+        method,
         headers: {
           Authorization: "Bearer " + token.access_token,
           "Content-Type": "application/json",
@@ -61,6 +65,7 @@ try {
         ...(token ? { pageToken: token } : {}),
       });
       for (const id of collections.collectionIds || []) {
+        if (codesOnly && id !== (parent === root ? "codes" : "redemptions")) continue;
         let page;
         do {
           const data = await request(encode(parent) + "/" + encodeURIComponent(id), null, {
@@ -75,6 +80,7 @@ try {
             if (doc.updateTime) {
               if (seen.has(path)) throw new Error("DUPLICATE_PATH");
               seen.set(path, doc.fields || {});
+              if (codesOnly) updateTimes.set(path, doc.updateTime);
               count++;
             }
             parents.push(doc.name);
@@ -88,9 +94,24 @@ try {
   while (parents.length) await Promise.all(parents.splice(0, 5).map(walk));
   if (!count) throw new Error("EMPTY_SOURCE");
   await client.connect();
-  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  if (operation === "codes_transfer") {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL lock_timeout = '4s'");
+    await client.query("LOCK TABLE cyberrails_game.codes, cyberrails_game.redemptions IN SHARE ROW EXCLUSIVE MODE");
+  } else {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  }
   console.log("::notice::Snapshot Firestore " + snapshot);
-  await audit(client, seen);
+  if (codesOnly) {
+    await transferPromoCode({
+      client, source: seen, updateTimes, apply: operation === "codes_transfer",
+      patchActive: (path, active, version) => request(encode(root + "/" + path),
+        { fields: { active: { booleanValue: active } } },
+        { "updateMask.fieldPaths": "active", "currentDocument.updateTime": version }, "PATCH"),
+    });
+  } else {
+    await audit(client, seen);
+  }
   await client.query("COMMIT");
 
   console.log("Documentos verificados: " + count);
@@ -107,7 +128,7 @@ try {
         e.message,
       )
         ? e.message
-        : e.code || "IMPORT_ERROR"),
+        : /^[A-Z0-9_]+$/.test(e.message) ? e.message : e.code || "IMPORT_ERROR"),
   );
 
   process.exitCode = 1;

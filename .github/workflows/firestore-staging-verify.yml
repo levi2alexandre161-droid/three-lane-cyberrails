@@ -1,6 +1,12 @@
 name: Cyber Rails - verificar copia Firestore
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Operação
+        type: choice
+        options: [audit, codes_preview, codes_transfer]
+        default: audit
 permissions:
   contents: read
 concurrency:
@@ -8,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   copy:
+    if: inputs.operation != 'codes_transfer' || github.ref == 'refs/heads/migration/supabase-hybrid'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -18,8 +25,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund pg@8.16.3 firebase-admin@13.6.0
-      - name: Comparar documentos sem alterar dados
+      - name: Conferir as origens ou transferir código novo
         env:
+          CYBER_FIRESTORE_OPERATION: ${{ inputs.operation }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
           SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
