@@ -5,7 +5,7 @@ on:
       operation:
         description: Operação
         type: choice
-        options: [audit, rehearse, release, login, save_hotfix, codes_hotfix]
+        options: [audit, rehearse, release, login, save_hotfix, codes_hotfix, codes_check]
         default: audit
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
       mode: ${{ endsWith(inputs.operation, '_hotfix') && inputs.operation || 'migration' }}
     secrets: inherit
   login:
-    if: inputs.operation == 'login'
+    if: inputs.operation == 'login' || (inputs.operation == 'codes_check' && github.ref == 'refs/heads/migration/supabase-hybrid')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -47,8 +47,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund firebase-admin@13.6.0
+      - run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund firebase-admin@13.6.0 pg@8.16.3
       - name: Verificar autenticação de produção com conta temporária
         env:
+          CYBER_CHECK_PROMO: ${{ inputs.operation == 'codes_check' }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
         run: node scripts/check-production-login.mjs
