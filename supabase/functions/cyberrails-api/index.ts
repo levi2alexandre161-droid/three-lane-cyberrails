@@ -8,10 +8,30 @@ const headers = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, content-type, apikey",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Max-Age": "86400",
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
 };
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
+
+function christmasOpen(now = Date.now()) {
+  return now >= Date.parse("2026-12-22T00:00:00-03:00")
+    && now < Date.parse("2026-12-28T00:00:00-03:00");
+}
+
+async function isSuspended(sql: postgres.Sql | postgres.TransactionSql, uid: string) {
+  const [row] = await sql`SELECT EXISTS(
+    SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${uid}
+  ) AS suspended`;
+  return row.suspended === true;
+}
+
+async function lockProfile(tx: postgres.TransactionSql, uid: string) {
+  const [profile] = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${uid} FOR UPDATE`;
+  // Read after the lock so a concurrent suspension committed while waiting is visible.
+  if (await isSuspended(tx, uid)) throw new Fault(403, "ACCOUNT_SUSPENDED");
+  return profile;
+}
 
 // Inject the connection and identity verifier in local integration tests only.
 export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUser) {
@@ -34,11 +54,16 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
     try { user = await verify(request); }
     catch { return reply(401, { error: "UNAUTHENTICATED" }); }
   }
-  if (body.action === "session.check") return reply(200, { uid: user.uid });
   if (!sql) return reply(503, { error: "BACKEND_UNAVAILABLE" });
   try {
+      const suspended = user.uid ? await isSuspended(sql, user.uid) : false;
+      if (body.action === "session.check")
+        return reply(200, { uid: user.uid, authenticated: true, suspended });
+      if (suspended && !(body.action === "account.suspended" && body.input?.uid === user.uid))
+        return reply(403, { error: "ACCOUNT_SUSPENDED" });
+
       const reads=["profile.get","profile.ensure","account.permissions","ranking.top","ranking.mine"];
-      if (reads.includes(body.action) && Object.keys(body.input??{}).length) return reply(400,{error:"INVALID_REQUEST"});
+      if (reads.includes(body.action) && Object.keys(body.input ?? {}).some(k => body.action !== "ranking.top" || k !== "limit")) return reply(400,{error:"INVALID_REQUEST"});
       if(!reads.includes(body.action) && !["shop.purchase","code.redeem","inventory.equip","run.start","run.finish","run.gift"].includes(body.action)){
         return reply(200,await sql.begin(tx=>community(tx,user,body.action,body.input??{})));
       }
@@ -47,7 +72,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         if (typeof kind!=="string" || typeof id!=="string" || Object.keys(body.input??{}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"Compra inválida"});
         const skins=skinPrices,trails=trailPrices,holiday=holidayPrices;
         const result=await sql.begin(async tx=>{
-          const [p]=await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = await lockProfile(tx, user.uid);
           if(!p)return {error:"Conta indisponível"};
           let coins=Number(p.coins),tokens=Number(p.christmas_tokens);
           const owned_skins=[...p.owned_skins],owned_trails=[...p.owned_trails],owned_capes=[...(p.owned_capes??[])],owned_holiday_badges=[...(p.owned_holiday_badges??[])];
@@ -59,6 +84,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
             if(owned_trails.includes(id))return {error:"Trilha indisponível"};
             coins-=trails[id];owned_trails.push(id);equipped_trail=id;
           }else if(kind==="exchange"){
+            if (!christmasOpen()) return {error:"Compras do evento indisponíveis."};
             if(id==="small"){tokens-=3;coins+=1500;}
             else if(id==="large"){tokens-=8;coins+=5000;}
             else if(id==="frost"&&!owned_skins.includes(id)){tokens-=25;owned_skins.push(id);}
@@ -66,7 +92,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
             else return {error:"Oferta indisponível"};
           }else if(kind.startsWith("holiday.")){
             const k=kind.slice(8);
-            if(!Object.hasOwn(holiday,k)||!Object.hasOwn(holiday[k],id)||Date.now()<Date.parse("2026-12-22T00:00:00-03:00")||Date.now()>=Date.parse("2026-12-28T00:00:00-03:00"))return {error:"Item indisponível"};
+            if(!Object.hasOwn(holiday,k)||!Object.hasOwn(holiday[k],id)||!christmasOpen())return {error:"Item indisponível"};
             const owned=k==="skin"?owned_skins:k==="cape"?owned_capes:owned_holiday_badges;
             if(owned.includes(id))return {error:"Você já tem este item"};
             tokens-=holiday[k][id];owned.push(id);
@@ -82,11 +108,12 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         return "error" in result?reply(409,result):reply(200,result);
       }
       if (body.action === "code.redeem") {
-        const code = body.input?.code;
+        const rawCode = body.input?.code ?? body.input?.codeId ?? body.input?.id;
+        const code = typeof rawCode === "string" ? rawCode.trim() : rawCode;
         if(Object.keys(body.input??{}).length!==1)return reply(400,{error:"INVALID_REQUEST"});
         if (typeof code !== "string" || !code.length || code.length>40 || code.includes("/") || code.includes(".") || code!==code.trim().toUpperCase()) return reply(400,{error:"Código inválido"});
         const result = await sql.begin(async tx => {
-          const [p] = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
+          const p = await lockProfile(tx, user.uid);
           if (!p) return {error:"Conta indisponível"};
           const [c] = await tx`SELECT * FROM cyberrails_game.codes WHERE id=${code} FOR UPDATE`;
           if (!c || !c.active) return {error:"Código inválido ou inativo"};
@@ -112,7 +139,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
           await tx`UPDATE cyberrails_game.codes SET uses=${uses},original_fields=${tx.json({...c.original_fields,uses:integer(uses)})} WHERE id=${code}`;
           await tx`UPDATE cyberrails_game.profiles SET coins=${balance},christmas_tokens=${gifts},owned_skins=${owned_skins},owned_maps=${owned_maps},owned_capes=${owned_capes},owned_trails=${owned_trails},original_fields=${tx.json(fields)} WHERE uid=${user.uid}`;
           const maps=map?await tx`SELECT name FROM cyberrails_game.maps WHERE id=${map} AND published`:[];
-          return {coins,tokens,skin,map:map?(maps[0]?.name??"exclusivo"):null,skins,capes,trails};
+          return {coins,tokens,balance,token_balance:gifts,skin,map:map?(maps[0]?.name??"exclusivo"):null,skins,capes,trails};
         });
         return "error" in result ? reply(409,result) : reply(200,result);
       }
@@ -120,8 +147,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         const {kind,id} = body.input ?? {};
         if (!["skin","cape","badge","trail","map"].includes(kind) || (id !== null && (typeof id !== "string" || !id || id.length > 128)) || Object.keys(body.input ?? {}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"INVALID_ITEM"});
         const result = await sql.begin(async tx => {
-          const rows = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
-          const p = rows[0];
+          const p = await lockProfile(tx, user.uid);
           if (!p) return false;
           const fields = {skin:"equipped_skin",cape:"equipped_cape",badge:"equipped_badge",trail:"equipped_trail",map:"equipped_map"} as const;
           const field = fields[kind as keyof typeof fields];
@@ -150,8 +176,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         const {runId,count} = body.input ?? {};
         if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(count) || count < 1 || Object.keys(body.input ?? {}).some(k=>!["runId","count"].includes(k))) return reply(400,{error:"INVALID_GIFT"});
         const result = await sql.begin(async tx => {
-          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
-          const p = profiles[0];
+          const p = await lockProfile(tx, user.uid);
           if (!p) return false;
           const runs = await tx`SELECT *,extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
           const run = runs[0];
@@ -160,7 +185,9 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
           if (!active.length) return false;
           const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
           if (count <= paid) return true;
-          if (count !== paid+1 || Number(run.elapsed)<count*20000) return false;
+          const lastGift = Date.parse(p.original_fields?.last_gift?.mapValue?.fields?.at?.timestampValue ?? "");
+          if (count !== paid+1 || !Number.isFinite(Number(run.elapsed)) || Number(run.elapsed)<count*20000 ||
+              (Number.isFinite(lastGift) && Date.now() - lastGift < 19000)) return false;
           const total = Number(p.christmas_tokens)+1;
           if (!Number.isSafeInteger(total)) return false;
           const fields = {...p.original_fields,christmas_tokens:{integerValue:String(total)},last_gift:{mapValue:{fields:{run:{stringValue:runId},at:{timestampValue:new Date().toISOString()}}}}};
@@ -176,8 +203,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         if((noRank || collected>0) && !owner(user)) return reply(403,{error:"ACCESS_DENIED"});
         if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars","tokens","noRank","collected"].includes(k))) return reply(400,{error:"INVALID_RUN"});
         const result = await sql.begin(async tx => {
-          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
-          const p = profiles[0];
+          const p = await lockProfile(tx, user.uid);
           if (!p) return null;
           const runs = await tx`SELECT *, extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
           const run = runs[0];
@@ -208,14 +234,16 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
           const finished = new Date().toISOString();
           const integer = (n:number) => ({integerValue:String(n)});
           const outcome={reward,coins,best_time_ms:best,duration_ms:ms,new_record:!noRank && ms>Number(p.best_time_ms)};
-          const runFields = {...run.original_fields,hybrid_receipt:{ms,stars,tokens,noRank,collected,result:outcome},
+          const runFields = {...run.original_fields,
+            user_id:{stringValue:user.uid},started_at:{timestampValue:new Date(run.started_at).toISOString()},
+            hybrid_receipt:{ms,stars,tokens,noRank,collected,result:outcome},
             ...(collected?{creator_coins:integer(collected)}:{}),...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(stars ? {stars:integer(stars)} : {})};
-          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId},...(earned>paid ? {christmas_tokens:integer(giftTotal)} : {})};
+          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId},christmas_tokens:integer(giftTotal)};
           await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
           await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},christmas_tokens=${giftTotal},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;
           if (!noRank && best > 0) {
             const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin}};
-            await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=cyberrails_game.ranking.original_fields || EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
+            await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=cyberrails_game.ranking.original_fields || EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms IS NULL OR cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
           }
           return outcome;
         });
@@ -228,8 +256,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         const started = new Date().toISOString();
         const original = {user_id:{stringValue:user.uid},started_at:{timestampValue:started},finished_at:{nullValue:null},duration_ms:{nullValue:null},reward:{nullValue:null}};
         const rows = await sql.begin(async tx => {
-          const profiles = await tx`SELECT * FROM cyberrails_game.profiles WHERE uid=${user.uid} AND NOT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) FOR UPDATE`;
-          const p = profiles[0];
+          const p = await lockProfile(tx, user.uid);
           if (!p) return [];
           if (map !== undefined) {
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${map} AND lower(name)='natal' AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
@@ -244,11 +271,10 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         return reply(200, { id });
       }
       if (body.action === "ranking.top" || body.action === "ranking.mine") {
-        const blocked = await sql`SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}`;
-        if (blocked.length) return reply(403, { error: "ACCOUNT_SUSPENDED" });
         if (body.action === "ranking.mine") {
           const rows = await sql`SELECT CASE WHEN p.best_time_ms > 0 THEN (SELECT count(*) + 1 FROM cyberrails_game.ranking r WHERE r.best_time_ms > p.best_time_ms OR (r.best_time_ms=p.best_time_ms AND r.uid<p.uid)) ELSE NULL END AS position FROM cyberrails_game.profiles p WHERE p.uid=${user.uid}`;
-          return reply(200, { position: rows[0]?.position == null ? null : Number(rows[0].position) });
+          const [ranking] = await sql`SELECT uid,display_name,best_time_ms,equipped_skin FROM cyberrails_game.ranking WHERE uid=${user.uid}`;
+          return reply(200, { position: rows[0]?.position == null ? null : Number(rows[0].position), ranking: ranking ?? null });
         }
         const snapshot = await sql.begin(async tx => {
           await tx`SELECT pg_advisory_xact_lock(720261225)`;
@@ -257,18 +283,26 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
           const key = "hybrid_global";
           const cached = await tx`SELECT original_fields FROM cyberrails_game.ranking_cache WHERE id=${key}`;
           const value = cached[0]?.original_fields;
-          if (value?.slot === slot && Array.isArray(value.players)) return value;
-          const rows = await tx`SELECT uid AS id,display_name,best_time_ms FROM cyberrails_game.ranking ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
-          const result = { slot, next_update_ms: (slot + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),position:i+1})) };
+          if (value?.slot === slot && value.version === 2 && Array.isArray(value.players)) return value;
+          const rows = await tx`SELECT uid AS id,display_name,best_time_ms,equipped_skin FROM cyberrails_game.ranking WHERE best_time_ms > 0 ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
+          const result = { version: 2, slot, next_update_ms: (slot + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),equipped_skin:p.equipped_skin,position:i+1})) };
           await tx`INSERT INTO cyberrails_game.ranking_cache(id,original_fields) VALUES(${key},${tx.json(result)}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
           return result;
         });
-        return reply(200, snapshot);
+        const requested = Number(body.input?.limit ?? 50);
+        const limit = Number.isFinite(requested) ? Math.max(1, Math.min(100, Math.trunc(requested))) : 50;
+        const ranking = snapshot.players.slice(0, limit).map(
+          ({ id, display_name, best_time_ms, equipped_skin }: {
+            id: string; display_name: string; best_time_ms: number; equipped_skin: string;
+          }) => ({ uid: id, display_name, best_time_ms, equipped_skin }),
+        );
+        return reply(200, { ...snapshot, ranking });
       }
       if (body.action === "account.permissions") {
         const rows = await sql`SELECT EXISTS(SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) AS suspended, EXISTS(SELECT 1 FROM cyberrails_game.user_roles WHERE id=${user.uid} AND original_fields->'role'->>'stringValue'='admin') AS admin, COALESCE((SELECT original_fields->'badges'->'arrayValue'->'values' FROM cyberrails_game.player_badges WHERE id=${user.uid}), '[]'::jsonb) AS badges`;
         if (rows[0].suspended) return reply(403, { error: "ACCOUNT_SUSPENDED" });
-        return reply(200, { admin: owner(user) || rows[0].admin === true, badges: (Array.isArray(rows[0].badges) ? rows[0].badges : []).map((v: { stringValue?: unknown }) => v?.stringValue).filter((v: unknown) => v === "admin" || v === "creator" || v === "verified") });
+        const admin = owner(user) || rows[0].admin === true;
+        return reply(200, { uid: user.uid, role: admin ? "admin" : null, suspended: false, admin, badges: (Array.isArray(rows[0].badges) ? rows[0].badges : []).map((v: { stringValue?: unknown }) => v?.stringValue).filter((v: unknown) => v === "admin" || v === "creator" || v === "verified") });
       }
       if (body.action === "profile.ensure") {
         const name = (user.displayName || user.email?.split("@")[0] || "Jogador").trim().slice(0,24) || "Jogador";
@@ -281,7 +315,8 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
       const p = rows[0];
       const values = [p.coins,p.best_time_ms,p.runs_count,p.christmas_tokens].map(Number);
       if (!values.every(Number.isSafeInteger)) return reply(500, { error: "INVALID_PROFILE_NUMERIC" });
-      return reply(200, { ...p, coins: values[0], best_time_ms: values[1], runs_count: values[2], christmas_tokens: values[3], owned_capes: p.owned_capes ?? [], owned_holiday_badges: p.owned_holiday_badges ?? [] });
+      const profile = { uid: user.uid, ...p, coins: values[0], best_time_ms: values[1], runs_count: values[2], christmas_tokens: values[3], owned_capes: p.owned_capes ?? [], owned_holiday_badges: p.owned_holiday_badges ?? [] };
+      return reply(200, { ...profile, profile, ...(body.action === "profile.ensure" ? { created_or_existing: true } : {}) });
   } catch (error) {
     if (error instanceof Fault) return reply(error.status,{error:error.message});
     return reply(503, { error: "BACKEND_UNAVAILABLE" });

@@ -4,7 +4,7 @@
 
 ## Verificar o destino e comparar a função
 
-1. Guardar uma cópia privada do código publicado de `cyberrails-api` e seus módulos no projeto `almobnenbknzdioyhkpm`. Comparar com o commit `72f7e6f` e com a candidata. Integrar as diferenças do trabalho feito diretamente no Supabase e revisar cada mudança de contrato, autorização e pagamento. Não enviar chaves em mensagens ou arquivos do repositório.
+1. Guardar uma cópia privada do código publicado de `cyberrails-api` e seus módulos no projeto `almobnenbknzdioyhkpm`. A candidata já foi comparada com o fonte da v3 enviado pelo proprietário. Conferir se a versão ativa ainda corresponde a essa cópia antes da troca. Não enviar chaves em mensagens ou arquivos do repositório.
 2. A ação `supabase-target-check.yml` inspeciona PostgreSQL em uma transação somente leitura. Para a comparação automática de versão e hashes, a ação usa o segredo do Actions `SUPABASE_ACCESS_TOKEN` com acesso de leitura às funções. Se indisponível, revisar a exportação privada. Um hash diferente exige revisão do código. A ação não publica funções.
 3. Conferir RLS, grants, restrições e contagens em `cyberrails_game`. Manter `cyberrails_import` privado. Revisar [as divergências identificadas](supabase-migration.md). Os relatórios são agregados e não contêm dados de jogadores.
 

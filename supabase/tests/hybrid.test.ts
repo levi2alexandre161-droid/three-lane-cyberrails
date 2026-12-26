@@ -108,6 +108,12 @@ Deno.test(
       );
       assert.equal(Number((await sql.unsafe(report))[0].runs_unexplained), 0);
       assert.equal((await own("account.permissions")).admin, true);
+      await sql`insert into cyberrails_game.user_roles(id,original_fields)
+        values('a','{"role":{"stringValue":"admin"}}')`;
+      assert.deepEqual(await call("a", "session.check"), { uid: "a", authenticated: true, suspended: false });
+      assert.equal((await call("a", "account.permissions")).admin, true);
+      assert.equal((await call("a", "profile.get")).profile.uid, "a");
+      await sql`delete from cyberrails_game.user_roles where id='a'`;
       await own("admin.coins", { uid: "a", amount: 50000 });
       await call("a", "profile.ensure");
       assert.equal((await call("a", "profile.get")).coins, 50000);
@@ -163,7 +169,9 @@ Deno.test(
         reward_tokens: 5,
         max_uses: null,
       });
-      await call("a", "code.redeem", { code: "TEST" });
+      const redeemed = await call("a", "code.redeem", { codeId: " TEST " });
+      assert.equal(redeemed.coins, 100);
+      assert.equal(redeemed.token_balance, 5);
       await call("a", "code.redeem", { code: "TEST" }, 409);
       await own("admin.code.create", { code: "OLD", reward_coins: 100, max_uses: 1 });
       await sql`insert into cyberrails_game.redemptions(code_id,uid,original_fields) values('OLD','a','{}')`;
@@ -186,6 +194,14 @@ Deno.test(
       });
       const [map] = await call("", "maps.list");
       await call("a", "inventory.equip", { kind: "map", id: map.id });
+      for (const kind of ["trail", "cape", "badge"]) await call("a", "inventory.equip", { kind, id: null });
+      const [gear] = await sql`select * from cyberrails_game.profiles where uid='a'`;
+      assert.equal(gear.equipped_map, map.id);
+      assert.equal(gear.original_fields.equipped_map.stringValue, map.id);
+      for (const kind of ["trail", "cape", "badge"]) {
+        assert.equal(gear["equipped_" + kind], null);
+        assert.deepEqual(gear.original_fields["equipped_" + kind], { nullValue: null });
+      }
       const winter = await call("a", "run.start", { christmasMap: map.id });
       const gift = { runId: winter.id, count: 1 };
       await call("a", "run.gift", gift, 409);
@@ -203,8 +219,14 @@ Deno.test(
       assert.deepEqual(results[0], results[1]);
       assert.equal(results[0].reward, 130);
       assert.equal((await call("a", "profile.get")).christmas_tokens, 7);
-      assert.equal((await call("", "ranking.top")).players[0].best_time_ms, 40003);
+      const shorter = await call("b", "run.start");
+      await call("b", "run.finish", { runId: shorter.id, ms: 1000 });
+      assert.deepEqual((await call("", "ranking.top")).players.map((p: { best_time_ms: number }) => p.best_time_ms), [40003, 1000]);
       assert.equal((await call("a", "ranking.mine")).position, 1);
+      const top = await call("", "ranking.top", { limit: 1 });
+      assert.equal(top.ranking[0].uid, "a");
+      assert.equal(top.next_update_ms - top.slot * 300000, 300000);
+      assert.deepEqual((await call("b", "ranking.top")).players, top.players);
       await call("a", "run.finish", { ...finish, ms: 40004 }, 409);
       const c = await own("run.start");
       assert.equal(
@@ -260,7 +282,32 @@ Deno.test(
       await call("a", "promoter.code", { code: "EXTRA", items: ["skin:kage"], maxUses: 50 }, 409);
       await own("owner.promoter", { uid: "a", enabled: false, badge: false });
       await call("a", "promoter.live", { message: "Live" }, 403);
+      await sql`insert into cyberrails_game.runs(id,user_id,started_at,original_fields)
+        values('v3-open','b',now()::text,'{}'),('v3-finished','b',now()::text,'{}')`;
+      await sql`update cyberrails_game.runs set finished_at=now()::text,duration_ms=1000,reward=1 where id='v3-finished'`;
+      const previousCoins = (await call("b", "profile.get")).coins;
+      await call("b", "run.finish", { runId: "v3-finished", ms: 1000 }, 409);
+      assert.equal((await call("b", "profile.get")).coins, previousCoins);
+      await call("b", "run.finish", { runId: "v3-open", ms: 1000 });
+      const [migratedRun] = await sql`select * from cyberrails_game.runs where id='v3-open'`;
+      assert.equal(migratedRun.original_fields.user_id.stringValue, "b");
+      assert.equal(migratedRun.original_fields.duration_ms.integerValue, "1000");
+
+      const pending = await call("b", "run.start");
+      const before = await call("b", "profile.get");
       await own("admin.suspend", { uid: "b", suspended: true });
+      assert.equal((await call("b", "session.check")).suspended, true);
+      assert.equal(await call("b", "account.suspended", { uid: "b" }), true);
+      for (const [action, input] of [
+        ["profile.get", {}], ["profile.ensure", {}], ["account.permissions", {}],
+        ["ranking.top", {}], ["run.finish", { runId: pending.id, ms: 1000 }],
+        ["run.gift", { runId: pending.id, count: 1 }],
+        ["inventory.equip", { kind: "trail", id: null }],
+        ["code.redeem", { code: "TEST" }], ["shop.purchase", { kind: "skin", id: "kage" }],
+      ] as const) await call("b", action, input, 403);
+      const [blockedProfile] = await sql`select coins,christmas_tokens,runs_count from cyberrails_game.profiles where uid='b'`;
+      for (const field of ["coins", "christmas_tokens", "runs_count"])
+        assert.equal(Number(blockedProfile[field]), before[field]);
       await call("b", "friends.list", {}, 403);
       await call("b", "run.start", {}, 403);
       await own("admin.reset", { uid: "a" });

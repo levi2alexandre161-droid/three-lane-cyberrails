@@ -24,7 +24,7 @@ Store original Firestore REST typed fields in payload, including integerValue st
 
 ## Verificação de 26/12/2026
 
-Branch `migration/supabase-hybrid`, com a remoção da tela de manutenção da main em `7a4d142`. A versão publicada informada é a v3. A confirmação independente da versão e a comparação do fonte continuam pendentes.
+Branch `migration/supabase-hybrid`, com a remoção da tela de manutenção da main em `7a4d142`. A versão publicada informada é a v3. O código da v3 fornecido pelo proprietário foi comparado com a candidata. A confirmação independente por hash da implantação continua pendente.
 
 | Auditoria | Resultado |
 | --- | --- |
@@ -37,7 +37,7 @@ A comparação usa duas leituras independentes, cada uma consistente internament
 ### Pendências de dados
 
 - As colunas SQL podem mudar sem atualizar `original_fields`. A igualdade dos documentos não basta. Das 20 partidas adicionais, 14 terminaram. As recompensas registradas explicam as variações de moedas, tokens e contagem de partidas dos perfis originais. O inventário conferido não perdeu itens da importação.
-- Quatro recordes divergem do maior valor entre a base e as novas partidas concluídas elegíveis. Três estão abaixo do original. Os valores normalizados de perfil e ranking coincidem. Antes de qualquer ajuste, conferir unidades, partidas sem ranking, moderação, recibos e a implementação publicada. Não recalcular cegamente máximos históricos após uma moderação.
+- Quatro recordes divergem do maior valor entre a base e as novas partidas concluídas elegíveis. Três estão abaixo do original. Os valores normalizados de perfil e ranking coincidem. No fonte da v3, `run.finish` atualiza perfil e ranking quando a nova marca é menor. Esse comportamento explica como uma partida válida pode reduzir uma marca, mas a causa individual de cada divergência ainda precisa de conferência. Não recalcular cegamente máximos históricos após uma moderação.
 - Há 36 resgates cujos códigos já faltavam na origem e três códigos ativos com contadores abaixo do número de recibos. As contagens de usos coincidem com a origem. Preservar recibos, verificar eventuais reedições e manter bloqueado o reaproveitamento de identificadores com histórico. A API candidata considera também os recibos para aplicar o limite de um código.
 - Manter `offline_stats` local e a linha histórica de `offline_ranking` preservada. O jogo não envia recordes locais ao Top Global.
 
@@ -46,3 +46,9 @@ A comparação usa duas leituras independentes, cada uma consistente internament
 A API fica em `supabase/functions/cyberrails-api`. O navegador usa a URL explícita do Cyber Rails1 e o ID token do Firebase. O servidor valida assinatura, emissor, público, validade e UID. O acesso público fica limitado a mapas publicados, anúncios ativos, evento/aviso, ranking e insígnias públicas. O transporte consulta atualizações sociais e de avisos periodicamente quando a página está visível e online. As salas e os movimentos do X1 continuam no RTDB.
 
 Para reversão explícita permanecem imports de Firestore em `src/lib/{firebase,api,data,insignias,promoters}.ts`, `src/game/Game.tsx`, `src/game/online/friends.ts`, `src/routes/_authenticated/admin.tsx` e `firebase/functions/index.js`. O modo híbrido bloqueia `db()` no cliente. Os outros usos estão nos testes, emuladores e ferramentas de origem. Ver [critérios de publicação](hybrid-release-gates.md).
+
+### Compatibilidade com a função v3
+
+A candidata mantém os campos `authenticated` e `suspended` da consulta de sessão, os envelopes legados de perfil e ranking e os aliases `codeId` e `id` no resgate. O cliente da branch continua recebendo o perfil direto, o Top 100 compartilhado por cinco minutos e a posição pessoal. No resgate, `coins` e `tokens` indicam o valor do prêmio conforme o jogo original. Os novos `balance` e `token_balance` indicam o saldo após a operação.
+
+Uma partida aberta pela v3 pode ser concluída uma única vez e registrar os campos que faltavam. Uma partida já concluída sem recibo da nova API é rejeitada em um reenvio para evitar pagamento duplicado. Os dados históricos permanecem disponíveis para conciliação.

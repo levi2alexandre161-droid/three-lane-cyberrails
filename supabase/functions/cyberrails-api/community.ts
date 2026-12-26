@@ -212,7 +212,7 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
         await tx`insert into cyberrails_game.ranking as r ${tx({ uid, ...data, original_fields: tx.json(fields(data)) })}
           on conflict(uid) do update set display_name=excluded.display_name,best_time_ms=excluded.best_time_ms,
           equipped_skin=excluded.equipped_skin,original_fields=r.original_fields || excluded.original_fields
-          where r.best_time_ms<=excluded.best_time_ms`;
+          where r.best_time_ms is null or r.best_time_ms<=excluded.best_time_ms`;
       }
       return ok;
     }
@@ -357,6 +357,8 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
         await remove("game_suspensions", target);
         return ok;
       }
+      // Coordinate invalidation with a concurrent snapshot refresh.
+      await tx`select pg_advisory_xact_lock(720261225)`;
       await tx`delete from cyberrails_game.ranking where uid=${target}`;
       await tx`delete from cyberrails_game.ranking_cache where id='hybrid_global'`;
       return ok;
