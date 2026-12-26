@@ -48,6 +48,7 @@ async function verifyEdge() {
     "cyberrails-api/index.ts",
     "_shared/firebase-auth.ts",
     "cyberrails-api/community.ts",
+    "cyberrails-api/maps.ts",
     "cyberrails-api/rewards.ts",
     "cyberrails-api/storage.ts",
   ]) {

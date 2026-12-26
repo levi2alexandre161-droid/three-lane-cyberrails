@@ -12,7 +12,16 @@ const v6 = {
   "index.ts": "faab4c66a6760b2b7dcad74a87fea771bb16ca1350e1d09ad51c2339e0c24cb8",
   "rewards.ts": "a575ac3d843d854210bca232c4ee5d414cc257babb280910cad01fd34276db54"
 };
+// Active v7 package immediately before the additive map release.
+const v7 = {
+  "firebase-auth.ts": "5f2083cd94fee8553db26a3ae522e322674d7a91e64d315c7743365a27e1cad6",
+  "community.ts": "73fbf966214f6a7718a22bb19c808f56dc9c4d2f86e330b2c1fdb412bdd1d672",
+  "storage.ts": "79b53e21abd991d8d896dcc18ca89e2c6c6b6137a946459b226bc6e858dc00c8",
+  "index.ts": "85e650337dec0664a4c4f8f413b9d8ecbbd718c9722375d5db0355b9db5f3fe8",
+  "rewards.ts": "2a8fd7a724285ece79dc65fc9b25542fe4e4640001acce82491349e8b618ca84",
+};
 const versions = {
+  maps_hotfix: { version: 7, hash: v7["index.ts"] },
   cosmetics_hotfix: { version: 6, hash: v6["index.ts"] },
   migration: { version: 3, hash: "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb" },
   save_hotfix: { version: 4, hash: "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" },
@@ -49,6 +58,7 @@ async function publicSmoke() {
 
 let client;
 let deployed = false;
+let restoreMapPackage;
 try {
   assert(token, "MISSING_TOKEN");
   const applyRelease = process.env.CYBER_APPLY_RELEASE === "true";
@@ -69,15 +79,39 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  if (mode === "cosmetics_hotfix") {
-    for (const [name, hash] of Object.entries(v6)) {
+  if (mode === "cosmetics_hotfix" || mode === "maps_hotfix") {
+    for (const [name, hash] of Object.entries(mode === "maps_hotfix" ? v7 : v6)) {
       const matches = [...form].filter(([key, item]) => (item.name || key).split("/").at(-1) === name);
-      assert(matches.length === 1, "UNEXPECTED_V6_PACKAGE");
+      assert(matches.length === 1, "UNEXPECTED_ACTIVE_PACKAGE");
       const part = matches[0][1];
       const content = typeof part === "string" ? part : await part.text();
-      assert(createHash("sha256").update(content).digest("hex") === hash, "V6_SOURCE_CHANGED");
+      assert(createHash("sha256").update(content).digest("hex") === hash, "ACTIVE_SOURCE_CHANGED");
     }
-    annotations("Todos os cinco arquivos da versão 6 conferidos.");
+    annotations("Todos os cinco arquivos da versão ativa conferidos.");
+  }
+  if (mode === "maps_hotfix") {
+    const originals = new Map();
+    for (const path of ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
+      "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts"]) {
+      const name = path.split("/").at(-1);
+      const [, part] = [...form].find(([key, item]) => (item.name || key).split("/").at(-1) === name);
+      originals.set(path, typeof part === "string" ? part : await part.text());
+    }
+    restoreMapPackage = async () => {
+      const previous = new FormData();
+      previous.set("metadata", new Blob([JSON.stringify({
+        name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
+      })], { type: "application/json" }));
+      for (const [path, source] of originals)
+        previous.append("file", new Blob([source], { type: "application/typescript" }), path);
+      const response = await fetch(`https://api.supabase.com/v1/projects/${project}/functions/deploy?slug=cyberrails-api`, {
+        method: "POST", headers: { Authorization: "Bearer " + token }, body: previous,
+        signal: AbortSignal.timeout(100000), redirect: "error",
+      });
+      assert(response.ok, "RESTORE_HTTP_" + response.status);
+      await publicSmoke();
+      annotations("Pacote anterior restaurado após falha na validação.");
+    };
   }
   if (!hotfix) {
     const url = new URL(process.env.SUPABASE_DATABASE_URL);
@@ -113,6 +147,7 @@ try {
     for (const path of [
       "cyberrails-api/index.ts", "cyberrails-api/community.ts", "cyberrails-api/rewards.ts",
       "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
+      ...(mode === "maps_hotfix" ? ["cyberrails-api/maps.ts"] : []),
     ]) {
       const file = new URL("../supabase/functions/" + path, import.meta.url);
       payload.append("file", new Blob([readFileSync(file)], { type: "application/typescript" }), path);
@@ -131,12 +166,27 @@ try {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
+    if (mode === "maps_hotfix") {
+      const res = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "maps.list", input: {} }),
+        signal: AbortSignal.timeout(10000), redirect: "error",
+      });
+      assert(res.ok, "MAPS_SMOKE_HTTP_" + res.status);
+      const names = (await res.json()).map((map) => map.name);
+      for (const name of ["Metrô Subterrâneo", "Cidade Futurista", "Deserto com Tempestade"])
+        assert(names.includes(name), "MISSING_FEATURE_MAP");
+    }
     if (client) await client.query("COMMIT");
     annotations("Função v" + after.version + (hotfix ? " ativa. Correção publicada e rotas verificadas." :
       " ativa. Dez recordes conciliados e rotas públicas verificadas."));
   }
 } catch (error) {
   if (client) await client.query("ROLLBACK").catch(() => {});
+  if (deployed && restoreMapPackage) {
+    try { await restoreMapPackage(); }
+    catch { console.error("::error::RESTORE_FAILED"); }
+  }
   const code = /^[A-Z0-9_]+$/.test(error.message) ? error.message : error.code || "RELEASE_FAILED";
   console.error("::error::" + code + (deployed ? " após publicação da função. Conferir versão ativa." : ""));
   process.exitCode = 1;
