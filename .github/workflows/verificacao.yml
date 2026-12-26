@@ -2,6 +2,11 @@ name: Verificacao Cyber Rails
 
 on:
   workflow_dispatch:
+    inputs:
+      emulators_only:
+        description: Executar somente os testes de regras do Firebase
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,19 +33,19 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Verificar TypeScript e imports
-        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
+        if: ${{ !inputs.emulators_only && !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npx tsc --noEmit
 
       - name: Compilar jogo
-        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
+        if: ${{ !inputs.emulators_only && !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npm run build
 
       - name: Executar testes
-        if: ${{ !cancelled() && steps.dependencias.outcome == 'success' }}
+        if: ${{ !inputs.emulators_only && !cancelled() && steps.dependencias.outcome == 'success' }}
         run: npm run test
 
       - name: Verificar sintaxe Cloud Functions
-        if: ${{ !cancelled() }}
+        if: ${{ !inputs.emulators_only && !cancelled() }}
         run: |
           node --check firebase/functions/index.js
           node --check firebase/functions/settlement.js
@@ -55,6 +60,7 @@ jobs:
           npx --yes firebase-tools@14.27.0 emulators:exec --project demo-cyber-rails --config firebase/emulators.json --only firestore,database 'npm run test -- src/test/firebase-online-rules.test.ts --testTimeout=30000 --hookTimeout=30000'
 
   postgres:
+    if: ${{ !inputs.emulators_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +80,7 @@ jobs:
           deno test --no-config --no-lock --node-modules-dir=none -A supabase/tests/hybrid.test.ts
 
   public-contract:
+    if: ${{ !inputs.emulators_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
