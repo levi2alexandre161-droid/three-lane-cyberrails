@@ -54,7 +54,9 @@ export async function hybridRequest<T>(
       response.status,
       response.status === 401 || response.status === 403
         ? "Acesso negado."
-        : [400, 409].includes(response.status) &&
+        : response.status === 503 && message === "RUN_ADMISSION_PAUSED"
+          ? "A manutenção pausou novas corridas online. Tente novamente em instantes."
+          : [400, 409].includes(response.status) &&
             typeof message === "string" &&
             message.includes(" ") &&
             message.length <= 150

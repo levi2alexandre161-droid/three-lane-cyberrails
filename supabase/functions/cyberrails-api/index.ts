@@ -34,7 +34,11 @@ async function lockProfile(tx: postgres.TransactionSql, uid: string) {
 }
 
 // Inject the connection and identity verifier in local integration tests only.
-export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUser) {
+export function handler(
+  sql: postgres.Sql | undefined,
+  verify = verifyFirebaseUser,
+  pauseNewRuns = () => Deno.env.get("CYBERRAILS_PAUSE_NEW_RUNS") === "true",
+) {
  return async (request: Request) => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return reply(405, { error: "METHOD_NOT_ALLOWED" });
@@ -250,6 +254,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
         return result ? reply(200,result) : reply(409,{error:"RUN_UNAVAILABLE"});
       }
       if (body.action === "run.start") {
+        if (pauseNewRuns()) return reply(503, { error: "RUN_ADMISSION_PAUSED" });
         const map = body.input?.christmasMap;
         if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap") || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
         const id = crypto.randomUUID();

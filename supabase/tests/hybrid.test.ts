@@ -65,6 +65,7 @@ Deno.test(
         }),
       );
       assert.equal(invalid.status, 401);
+      let pauseNewRuns = false;
       const api = handler(sql, async (req) => {
         const uid = req.headers.get("authorization")?.slice(7);
         if (!uid) throw new Error();
@@ -74,7 +75,7 @@ Deno.test(
           email: uid === ownerId ? "levi2alexandre161@gmail.com" : uid + "@example.test",
           emailVerified: true,
         };
-      });
+      }, () => pauseNewRuns);
       async function call(uid: string, action: string, input = {}, status = 200) {
         const res = await api(
           new Request("http://localhost", {
@@ -288,7 +289,15 @@ Deno.test(
       const previousCoins = (await call("b", "profile.get")).coins;
       await call("b", "run.finish", { runId: "v3-finished", ms: 1000 }, 409);
       assert.equal((await call("b", "profile.get")).coins, previousCoins);
-      await call("b", "run.finish", { runId: "v3-open", ms: 1000 });
+      pauseNewRuns = true;
+      const runsBeforePause = (await sql`select count(*) from cyberrails_game.runs`)[0].count;
+      const paused = await call("b", "run.start", {}, 503);
+      assert.equal(paused.error, "RUN_ADMISSION_PAUSED");
+      assert.equal((await sql`select count(*) from cyberrails_game.runs`)[0].count, runsBeforePause);
+      const settled = await call("b", "run.finish", { runId: "v3-open", ms: 1000 });
+      assert.deepEqual(await call("b", "run.finish", { runId: "v3-open", ms: 1000 }), settled);
+      assert.equal((await call("b", "profile.get")).coins, previousCoins + settled.reward);
+      pauseNewRuns = false;
       const [migratedRun] = await sql`select * from cyberrails_game.runs where id='v3-open'`;
       assert.equal(migratedRun.original_fields.user_id.stringValue, "b");
       assert.equal(migratedRun.original_fields.duration_ms.integerValue, "1000");
