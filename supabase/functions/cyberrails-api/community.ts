@@ -423,13 +423,17 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
         table = tx("cyberrails_game." + name + "s");
       if (action.endsWith("delete")) {
         if (name === "code") {
-          await tx`select id from cyberrails_game.codes where id=${id} for update`;
-          requireThat(
-            !(await tx`select 1 from cyberrails_game.redemptions where code_id=${id} limit 1`)
-              .length,
-            409,
-            "Código com resgates. Desative para preservar o histórico.",
-          );
+          const codeRows = await tx`select active from cyberrails_game.codes where id=${id} for update`;
+          const code = codeRows[0];
+          const hasRedemptions = (await tx`select 1 from cyberrails_game.redemptions where code_id=${id} limit 1`).length > 0;
+          if (hasRedemptions) {
+            requireThat(
+              !code?.active,
+              409,
+              "Este código tem resgates. Desative-o para impedir novos usos; ele continuará no histórico.",
+            );
+            throw new Fault(409, "Este código já está desativado. Como tem resgates, ele permanece no histórico e não pode ser excluído.");
+          }
         }
         await tx`delete from ${table} where id=${id}`;
       } else {

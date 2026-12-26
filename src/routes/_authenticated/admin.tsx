@@ -682,17 +682,26 @@ function Codes() {
                 >
                   {c.active ? "Desativar" : "Ativar"}
                 </Button>
-                <Button
-                  size="icon"
-                  variant="destructive"
-                  aria-label={`Excluir código ${c.code}`}
-                  onClick={async () => {
-                    const { error } = await attempt(() => adminDeleteCode(c.id));
-                    if (!fail(error)) await refresh();
-                  }}
-                >
-                  <Trash2 />
-                </Button>
+                {c.uses > 0 ? (
+                  <span
+                    className="self-center text-xs text-muted-foreground"
+                    title="Códigos com resgates permanecem no histórico."
+                  >
+                    Histórico preservado
+                  </span>
+                ) : (
+                  <Button
+                    size="icon"
+                    variant="destructive"
+                    aria-label={`Excluir código ${c.code}`}
+                    onClick={async () => {
+                      const { error } = await attempt(() => adminDeleteCode(c.id));
+                      if (!fail(error)) await refresh();
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                )}
               </div>
             </li>
           );
