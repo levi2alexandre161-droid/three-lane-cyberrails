@@ -66,6 +66,16 @@ jobs:
             fi
             printf 'Nove perfis e nove entradas de ranking conciliados na cópia. Zero divergências de recorde restantes.\n'
           fi
+      - name: Criptografar e guardar a cópia
+        run: |
+          set -euo pipefail
+          tar -cf - -C /tmp cyber-backup.dump cyber-backup.manifest | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out /tmp/cyber-database.tar.cms scripts/backup-recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyber-rails-database-encrypted-${{ github.run_id }}
+          path: /tmp/cyber-database.tar.cms
+          if-no-files-found: error
+          retention-days: 7
       - name: Remover cópias e credenciais do executor
         if: always()
         run: |
