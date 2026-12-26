@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 
@@ -78,7 +78,19 @@ try {
     await client.query("ROLLBACK");
     annotations("Ensaio concluído com rollback. Função e dados preservados.");
   } else {
-    execFileSync("supabase", ["functions", "deploy", "cyberrails-api", "--project-ref", project, "--use-api", "--no-verify-jwt"], {timeout: 100000, stdio: "ignore"});
+    const deploy = spawnSync("supabase", ["functions", "deploy", "cyberrails-api", "--project-ref", project, "--use-api", "--no-verify-jwt"], {
+      timeout: 100000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (deploy.status !== 0) {
+      const output = deploy.stdout + "\n" + deploy.stderr;
+      const status = output.match(/(?:status(?: code)?[:]?[ ]*|\bHTTP\s+)([45][0-9]{2})\b/i)?.[1];
+      if (status) throw new Error("DEPLOY_HTTP_" + status);
+      if (/unauthorized|forbidden|permission|access token/i.test(output)) throw new Error("DEPLOY_ACCESS_DENIED");
+      if (/unknown flag|unknown command/i.test(output)) throw new Error("DEPLOY_UNSUPPORTED_CLI");
+      if (/docker|bundle|compile|entrypoint/i.test(output)) throw new Error("DEPLOY_BUNDLE_FAILED");
+      if (deploy.error?.code === "ETIMEDOUT") throw new Error("DEPLOY_TIMEOUT");
+      throw new Error("DEPLOY_CLI_FAILED");
+    }
     deployed = true;
     const after = await (await management("", "application/json")).json();
     assert(after.version > before.version && after.status === "ACTIVE" && after.verify_jwt === false, "DEPLOY_NOT_ACTIVE");
