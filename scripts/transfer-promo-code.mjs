@@ -103,4 +103,5 @@ export async function transferPromoCode({ client, source, updateTimes, patchActi
     throw error;
   }
   console.log("::notice::Um código transferido com recompensa, prazo e limite preservados.");
+  return true;
 }

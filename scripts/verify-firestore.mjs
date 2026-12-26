@@ -49,7 +49,7 @@ try {
         signal: AbortSignal.timeout(60000),
       });
       if (response.ok) return await response.json();
-      if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 3)
+      if (method === "PATCH" || ![429, 500, 502, 503, 504].includes(response.status) || attempt === 3)
         throw new Error("FIRESTORE_HTTP_" + response.status);
       await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
     }
@@ -102,8 +102,9 @@ try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   }
   console.log("::notice::Snapshot Firestore " + snapshot);
+  let committed = false;
   if (codesOnly) {
-    await transferPromoCode({
+    committed = await transferPromoCode({
       client, source: seen, updateTimes, apply: operation === "codes_transfer",
       patchActive: (path, active, version) => request(encode(root + "/" + path),
         { fields: { active: { booleanValue: active } } },
@@ -112,7 +113,7 @@ try {
   } else {
     await audit(client, seen);
   }
-  await client.query("COMMIT");
+  if (!committed) await client.query("COMMIT");
 
   console.log("Documentos verificados: " + count);
   console.log("Snapshot: " + snapshot);
