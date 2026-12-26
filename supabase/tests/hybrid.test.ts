@@ -219,6 +219,10 @@ Deno.test(
         accent_color: "#123456",
       });
       const [map] = await call("", "maps.list");
+      const builtInMaps = await call("", "maps.list");
+      assert.deepEqual(builtInMaps.slice(-3).map((item: {name: string}) => item.name),
+        ["Metrô Subterrâneo", "Cidade Futurista", "Deserto com Tempestade"]);
+      await call("a", "inventory.equip", { kind: "map", id: builtInMaps[1].id });
       await call("a", "inventory.equip", { kind: "map", id: map.id });
       for (const kind of ["trail", "cape", "badge"]) await call("a", "inventory.equip", { kind, id: null });
       const [gear] = await sql`select * from cyberrails_game.profiles where uid='a'`;

@@ -3,6 +3,7 @@ import { community, guestReads } from "./community.ts";
 import { Fault, owner, store, unpack, fields as encodeFields, type Identity } from "./storage.ts";
 import { skinPrices, trailPrices, holidayPrices } from "./rewards.ts";
 import { verifyFirebaseUser } from "../_shared/firebase-auth.ts";
+import { isFeatureMap } from "./maps.ts";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -173,7 +174,7 @@ export function handler(
           if (kind==="map") {
             if (id===null) return false;
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${id} AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
-            if (!maps.length) return false;
+            if (!maps.length && !isFeatureMap(id)) return false;
           }
           const original = {...p.original_fields,[field]:id===null?{nullValue:null}:{stringValue:id}};
           await tx`UPDATE cyberrails_game.profiles SET ${tx({[field]:id,original_fields:tx.json(original)})} WHERE uid=${user.uid}`;

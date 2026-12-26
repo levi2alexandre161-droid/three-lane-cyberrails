@@ -18,6 +18,7 @@ const SIDE_PROPS = 22;
 export function World({ sim, map, quality, factor, eventClock }: { factor: number; sim: { current: SimState }; map: MapRow; quality: Preferences["quality"]; eventClock: EventClock }) {
   const isNatal = /natal|xmas|christmas|noel/i.test(map.name);
   const isDesert = !isNatal && /deserto|egito|piramide|pirâmide|areia/i.test(map.name);
+  const isFuture = /cidade futurista/i.test(map.name);
 
   const track = useMemo(() => {
     const color = isNatal ? "#dbeafe" : isDesert ? "#d97706" : map.ground_color;
@@ -27,8 +28,8 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
   }, [map.ground_color, isNatal, isDesert]);
 
   const [bMap, bEmissive] = useMemo(
-    () => buildingTextures(isNatal ? "#f59e0b" : isDesert ? "#fbbf24" : map.accent_color),
-    [map.accent_color, isNatal, isDesert],
+    () => buildingTextures(isNatal ? "#f59e0b" : isDesert ? "#fbbf24" : isFuture ? "#00d5ff" : map.accent_color),
+    [map.accent_color, isNatal, isDesert, isFuture],
   );
   useEffect(() => () => track.dispose(), [track]);
   useEffect(
@@ -44,6 +45,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
   const gantries = useRef<Group>(null);
   const propsGroup = useRef<Group>(null);
   const sleighRef = useRef<Group>(null);
+  const futureSigns = useRef<Group>(null);
 
   const layout = useMemo(() => {
     let seed = 42;
@@ -157,6 +159,11 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         sleighRef.current.position.z = ((d * 1.15) % TRACK_LEN) - TRACK_LEN + 30;
       }
     }
+    if (isFuture && futureSigns.current) {
+      futureSigns.current.children.forEach((sign, i) => {
+        sign.position.z = ((i % 4 * 46 + d) % 184) - 184 + 18;
+      });
+    }
   });
 
   const accent = useMemo(() => new Color(map.accent_color), [map.accent_color]);
@@ -243,6 +250,17 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
           <Surface color="#f8fafc" roughness={0.6} />
         </instancedMesh>
       )}
+
+      {/* Painéis holográficos dão identidade própria à Cidade Futurista. */}
+      {isFuture && !low && <group ref={futureSigns}>
+        {[-1, 1].map((side) => [0, 1, 2, 3].map((i) => (
+          <group key={`${side}-${i}`} position={[side * 8.4, 5.1, -18 - i * 46]} rotation-y={side * Math.PI / 2}>
+            <mesh><boxGeometry args={[3.6, 2.2, 0.08]} /><meshBasicMaterial color="#173457" transparent opacity={0.72} /></mesh>
+            <mesh position={[0, 0, 0.06]}><boxGeometry args={[3.25, 0.12, 0.02]} /><meshBasicMaterial color="#32c7ff" /></mesh>
+            <mesh position={[0, -0.55, 0.06]}><boxGeometry args={[2.4, 0.12, 0.02]} /><meshBasicMaterial color="#e25bff" /></mesh>
+          </group>
+        )))}
+      </group>}
 
       {/* Objetos temáticos na borda da pista */}
       {(isNatal || isDesert) && (

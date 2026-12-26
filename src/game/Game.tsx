@@ -99,6 +99,8 @@ export function Game() {
   const { data: equippedTitle } = usePlayerInsignia(online ? user?.id : undefined);
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
+  const kuramaRequested = useRef(false);
+  const [kuramaEventId, setKuramaEventId] = useState<string>();
   const [nerdolaTraining, setNerdolaTraining] = useState(false);
   const [creatorCodeOpen, setCreatorCodeOpen] = useState(false);
   const [creatorCodeInput, setCreatorCodeInput] = useState("");
@@ -165,12 +167,14 @@ export function Game() {
     }, () => {});
   }, [online, queryClient]);
   const [duelMap, setDuelMap] = useState<MapRow | null>(null);
+  const [guestMapId, setGuestMapId] = useState<string | null>(null);
 
   const unlockedMaps = maps.filter((m) => m.is_free || me?.ownedMaps.includes(m.id));
   const available = unlockedMaps.some((m) => m.id === DEFAULT_MAP.id)
     ? unlockedMaps
     : [DEFAULT_MAP, ...unlockedMaps];
   const selectedMap =
+    (!user ? available.find((m) => m.id === guestMapId) : undefined) ??
     available.find((m) => m.id === me?.profile.equipped_map) ??
     available.find((m) => m.is_free) ??
     available[0] ??
@@ -284,7 +288,7 @@ export function Game() {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
-    practice.current = nerdolaTraining || testGear !== null;
+    practice.current = nerdolaTraining || testGear !== null || kuramaRequested.current;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     const onlineRun = !practice.current && !!user && online && navigator.onLine;
@@ -314,6 +318,8 @@ export function Game() {
       star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
+    setKuramaEventId(kuramaRequested.current ? crypto.randomUUID() : undefined);
+    kuramaRequested.current = false;
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
     if (nerdolaTraining && sim.current.solo) {
       sim.current.solo.nerdolaTraining = true;
@@ -550,7 +556,7 @@ export function Game() {
   };
 
   const selectMap = async (id: string) => {
-    if (!user) return;
+    if (!user) { setGuestMapId(id); return; }
        const targetId = id === DEFAULT_MAP.id ? "" : id;
     const { error } = await attempt(() => equipMap(user.id, targetId));
     if (error) {
@@ -575,6 +581,7 @@ export function Game() {
         settings={settings}
         fps={fps}
         eventBanner={eventBanner}
+        kuramaEventId={duel.code ? "" : kuramaEventId ?? ""}
         title={equippedTitle ?? null}
         sim={sim}
         phase={phaseRef}
@@ -797,7 +804,7 @@ export function Game() {
             <FullscreenButton />
           </nav>
           <footer className="rail-dock">
-              {online && available.length > 1 && me && (
+              {online && available.length > 1 && (
                 <label className="menu-map">
                   <span className="map-caption">Cenário da corrida</span>
                   <select
@@ -836,6 +843,9 @@ export function Game() {
               <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
                 onClick={() => void start()} disabled={preparing || (online && suspended === true)}>
                 <Play /> {preparing ? "Preparando..." : "Jogar"}
+              </Button>
+              <Button variant="secondary" className="w-full" disabled={preparing || nerdolaTraining || !!duel.code} onClick={() => { kuramaRequested.current = true; void start(); }}>
+                Evento Kurama · corrida de teste
               </Button>
               {preparing ? null : online && suspended ? <p role="status" className="rounded-lg bg-slate-950/90 p-2 text-center text-sm">Seu acesso online está suspenso.</p> : !online ? (
                 <div className="mt-3 grid grid-cols-2 gap-2">

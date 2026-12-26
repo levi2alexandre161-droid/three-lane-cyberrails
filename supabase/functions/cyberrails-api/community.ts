@@ -14,6 +14,7 @@ import {
   Fault,
 } from "./storage.ts";
 import { createCode, creator, skins } from "./rewards.ts";
+import { FEATURE_MAPS } from "./maps.ts";
 
 type Input = Record<string, unknown>;
 const basic = ["admin", "creator", "verified", "divulgador", "floco", "estrela", "dono"];
@@ -222,7 +223,9 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
       const maps =
         await tx`select id,name,sky_color,fog_color,ground_color,accent_color,train_color,speed_mul,is_free,published,created_at
         from cyberrails_game.maps where (${action === "admin.maps"} or published) order by created_at`;
-      return maps.map((m) => ({ ...m, speed_mul: Number(m.speed_mul) }));
+      const rows = maps.map((m) => ({ ...m, speed_mul: Number(m.speed_mul) }));
+      return action === "admin.maps" ? rows : [...rows,
+        ...FEATURE_MAPS.filter((m) => !maps.some((row) => row.id === m.id))];
     }
     case "announcements.list":
     case "admin.announcements":
