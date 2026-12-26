@@ -12,6 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getSkin } from "@/game/skins";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
+import {InsigniaIcon} from "@/components/Insignia";
+import {stars,capes as newCapes} from "@/game/cosmetics";
+import {hybridRequest} from "@/lib/hybrid-backend";
 import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
 import { ChristmasCountdown } from "@/game/ChristmasCountdown";
@@ -71,8 +74,8 @@ const TRAILS = [
   ...PREMIUM_TRAILS.map((t) => ({ ...t, bg: `linear-gradient(135deg, #101024, ${t.color}99)` })),
 ];
 
-type Group = "Skins" | "Natal" | "Capas" | "Trilhas" | "Insígnias";
-type Kind = "skin" | "cape" | "badge" | "trail" | "exchange";
+type Group = "Skins" | "Natal" | "Estrelas" | "Capas" | "Trilhas" | "Insígnias";
+type Kind = "skin" | "star" | "cape" | "badge" | "trail" | "exchange";
 type Item = {
   id: string;
   name: string;
@@ -86,11 +89,11 @@ type Item = {
   owned?: boolean;
   equipped?: boolean;
 };
-const groups: Group[] = ["Skins", "Natal", "Capas", "Trilhas", "Insígnias"];
+const groups: Group[] = ["Skins", "Natal", "Capas", "Estrelas", "Trilhas", "Insígnias"];
 const rarityColors: Record<string, string> = {
-  Mítica: "text-fuchsia-300", Épica: "text-violet-300", Rara: "text-sky-300", Comum: "text-slate-300",
+  Mítica:"text-[#ed488f]",Épica:"text-[#a875ff]",Rara:"text-[#419bff]",Comum:"text-[#aab2bd]",Lendária:"text-[#ffb83d]",Divina:"text-[#f8df82]",
 };
-const priceLabel = (item: Item) => item.exclusive ? "Por código" : item.price
+const priceLabel = (item: Item) => item.kind==="star" ? "Concessão manual" : item.exclusive ? "Por código" : item.price
   ? `${item.price.toLocaleString("pt-BR")} ${item.tokens ? "❄" : "🪙"}` : "Grátis";
 
 function Shop() {
@@ -162,12 +165,13 @@ function Shop() {
         price: offer.tokens, detail: "Troca disponível durante o Evento de Natal.",
       })),
     ],
-    Capas: capes,
+    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({id,name,kind:"cape",rarity:"Épica",detail:"Tecido animado pela velocidade da corrida.",icon:"",exclusive:true,price:0,owned:profile?.owned_capes?.includes(id)===true,equipped:profile?.equipped_cape===id}))],
+    Estrelas:Object.entries(stars).map(([id,name]):Item=>({id,name,kind:"star",rarity:"Rara",detail:"Estrelas em órbita • efeito visual independente do ranking.",icon:"",exclusive:true,price:0,owned:profile?.owned_stars?.includes(id)===true,equipped:profile?.equipped_star===id})),
     Trilhas: trails,
     Insígnias: [
       ...(uid === CREATOR_UID ? [ownerInsignia] : []),
       ...CHRISTMAS_BADGES,
-      ...badges.filter(item => grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
+      ...badges.filter(item => !item.archived && grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
     ].map(item => ({
       id: item.id, name: item.name, kind: "badge", icon: item.icon, rarity: "Rara",
       price: "tokens" in item ? Number(item.tokens) : 0, tokens: "tokens" in item,
@@ -181,6 +185,7 @@ function Shop() {
     || (group !== "Insígnias" ? visibleItems.find(item => item.equipped) ?? visibleItems[0] : null);
   const gearFor = (item: Item): PreviewGear => {
     if (item.kind === "skin" || (item.kind === "exchange" && item.id === "frost")) return { skinId: item.id };
+    if(item.kind==="star")return {skinId:equippedSkin,star:item.id,cape:profile?.equipped_cape??null};
     if (item.kind === "cape") return { skinId: equippedSkin, cape: item.id };
     if (item.kind === "trail" || (item.kind === "exchange" && item.id === "blizzard")) {
       return { skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: item.id };
@@ -197,6 +202,7 @@ function Shop() {
     setBusy(true);
     const { error } = await attempt(async () => {
       if (item.kind === "exchange") return purchaseExtra(uid, { exchange: item.id as ChristmasOffer });
+      if(item.kind==="star")return hybridRequest<void>("inventory.equip",{kind:"star",id:item.equipped?null:item.id});
       if (!item.owned && item.tokens && item.kind !== "trail") return buyHolidayItem(uid, item.kind, item.id);
       if (item.kind === "skin") return item.owned ? equipSkin(uid, item.id) : buySkin(uid, item.id);
       if (item.kind === "trail") return item.owned
@@ -214,7 +220,7 @@ function Shop() {
     setBusy(false);
   };
   const itemAction = chosen && (
-    chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> Exclusiva por Código</p>
+    chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> {chosen.kind==="star"?"Concessão manual":"Exclusiva por Código"}</p>
       : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
         : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
           || (chosen.equipped && chosen.kind === "skin")} onClick={() => void act(chosen)}>
@@ -225,6 +231,7 @@ function Shop() {
   );
   const cards = visibleItems.map(item => {
     const key = previewKey(gearFor(item));
+    const badge=item.kind==="badge"?badges.find(b=>b.id===item.id):null;
     const url = thumbnailCache.get(key);
     const selected = item.id === chosen?.id && item.kind === chosen.kind;
     return <button key={item.kind + item.id} type="button"
@@ -234,10 +241,10 @@ function Shop() {
       ? "clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
       : `clear-panel flex size-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border ${selected ? "border-cyan-300 ring-1 ring-cyan-300/60" : "border-cyan-400/25"}`}
     onClick={() => setPick(item)}>
-    {group === "Insígnias" ? <span className="text-xl text-cyan-200" aria-hidden="true">{item.icon}</span>
+    {group === "Insígnias" ? <span className="text-xl text-cyan-200" aria-hidden="true">{badge?.symbol?<InsigniaIcon item={badge}/>:item.icon}</span>
       : url ? <img src={url} alt="" width={128} height={128} draggable={false} className="size-full object-contain" />
         : <span className="px-1 text-xs text-muted-foreground">{thumbnailUnavailable || captures[key] === false ? "Prévia indisponível" : "Carregando prévia…"}</span>}
-    {group === "Insígnias" && <><span className="text-sm font-bold leading-tight">{item.name}</span>
+    {group === "Insígnias" && <>{!badge?.symbol&&<span className="text-sm font-bold leading-tight">{item.name}</span>}
       <span className={`text-xs ${rarityColors[item.rarity]}`}>{item.rarity}</span>
       <span className="mt-auto text-xs text-gold">{item.equipped ? "Equipado" : item.owned ? "Adquirido" : priceLabel(item)}</span></>}
   </button>;

@@ -52,12 +52,12 @@ function Stepper({
   onDeath,
   onSunk,
   skinId,
-  cape,
+  star, cape, cosmeticFactor,
   trail,
   rank,
   factor,
   title,
-}: Shared & { factor: number; skinId: string; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
+}: Shared & { cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
@@ -124,6 +124,7 @@ function Stepper({
       if (phase.current === "menu") s.distance += 9 * dt; // idle scenery scroll behind the menu
     }
     const m = motion.current;
+    m.paused = phase.current==="paused" || phase.current==="over";
     m.speed = s.speed;
     m.roll = Math.max(0, Math.min(1, 1 - s.slideT / SLIDE_TIME));
     m.mode =
@@ -215,7 +216,7 @@ function Stepper({
   return (
     <>
       <group ref={player}>
-        <Character skinId={skinId} motion={motion} rank={rank} capeId={cape} effects={factor} />
+        <Character skinId={skinId} motion={motion} rank={rank} capeId={cape} starId={star??null} effects={factor} cosmeticFactor={cosmeticFactor} />
         {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
@@ -287,7 +288,7 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
+    Display & { title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
 ) {
   const { quality, visuals } = props.settings;
   const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
@@ -306,7 +307,7 @@ export default function GameCanvas(
         }}
       >
         <Renderer settings={props.settings} fps={props.fps} />
-        <Stepper {...props} factor={factor} />
+        <Stepper {...props} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />

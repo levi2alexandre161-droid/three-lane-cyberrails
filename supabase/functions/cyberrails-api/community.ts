@@ -50,8 +50,9 @@ async function publicBadges(tx: Tx, ids: unknown) {
       return null;
     if (basic.includes(id)) return { id };
     if (!row.definition) return null;
-    const { name, icon, glow, color } = unpack(row.definition);
-    return { id, name, icon, glow, color };
+    const { name, icon, glow, color, symbol, model, archived } = unpack(row.definition);
+    if (archived) return null;
+    return { id, name, icon, glow, color, symbol, model };
   });
 }
 
@@ -245,21 +246,50 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
       );
     case "badges.grants":
       return (await get("player_badges", text(i.uid)))?.badges ?? [];
-    case "badges.grant":
-      await grant(text(i.uid), text(i.id), flag(i.grant));
+    case "owner.star.grant": {
+      const target=text(i.uid), id=text(i.id);
+      requireThat(["prisma","solar","void"].includes(id));
+      const p=await profile(target);
+      const owned_stars=[...new Set([...(unpack(p.original_fields).owned_stars??[]),id])];
+      await tx`update cyberrails_game.profiles set original_fields=original_fields || ${tx.json(fields({owned_stars}))} where uid=${target}`;
       return ok;
+    }
+    case "badges.grant":
+    case "owner.badge.archive":
     case "owner.badge.save":
     case "owner.badge.delete": {
-      const id = text(i.id);
-      requireThat(!basic.includes(id));
-      if (action.endsWith("delete")) await remove("badge_definitions", id);
-      else
-        await put("badge_definitions", id, {
-          name: text(i.name, 40),
-          icon: text(i.icon, 16),
-          color: color(i.color),
-          glow: flag(i.glow),
-        });
+      const id=text(i.id);
+      await lock("definition:"+id);
+      const previous=await get("badge_definitions",id);
+      let target:string|null=null;
+      let operation="archive";
+      if(action==="badges.grant"){
+        target=text(i.uid);
+        const enabled=flag(i.grant);
+        requireThat(!enabled||basic.includes(id)||(previous&&!previous.archived));
+        await profile(target);
+        await grant(target,id,enabled);
+        operation=enabled?"grant":"revoke";
+      } else {
+        requireThat(!basic.includes(id));
+        if(action==="owner.badge.save"){
+          const symbol=i.symbol??null,model=i.model??null;
+          requireThat((symbol===null&&model===null)||
+            (typeof symbol==="string"&&["escudo","estrela","raio","coroa","fogo","diamante"].includes(symbol)&&
+             typeof model==="string"&&["selo","faixa","contorno"].includes(model)));
+          const name=text(i.name,symbol?32:40);
+          requireThat(!/[\u0000-\u001f\u007f]/.test(name));
+          await put("badge_definitions",id,{name,icon:text(i.icon,16),color:color(i.color),glow:flag(i.glow),symbol,model});
+          operation=previous?"edit":"create";
+        }else{
+          requireThat(previous,404);
+          const archived=action==="owner.badge.delete"||flag(i.archived);
+          await put("badge_definitions",id,{archived});
+          if(!archived)operation="restore";
+        }
+      }
+      // Separate private documents. Only the global settings key is served to players.
+      await put("creator_settings","tag-audit:"+crypto.randomUUID(),{actor:uid,target,operation,id,at:now});
       return ok;
     }
     case "promoter.mine":

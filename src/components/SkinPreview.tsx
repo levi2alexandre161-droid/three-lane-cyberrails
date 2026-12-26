@@ -4,7 +4,7 @@ import type { Group } from "three";
 import { Character, type Motion } from "@/game/scene/Character";
 import { MoneyTrail } from "@/game/scene/MoneyTrail";
 
-export type PreviewGear = { skinId: string; trail?: string | null; cape?: string | null; coins?: 3 | 5 };
+export type PreviewGear = { skinId: string; trail?: string | null; star?:string|null; cape?: string | null; coins?: 3 | 5 };
 
 export const previewCamera = { fov: 35, position: [0, 0.35, 5.2] as [number, number, number] };
 
@@ -15,12 +15,12 @@ export class PreviewBoundary extends Component<{ children: ReactNode; fallback: 
   override render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-function Turntable({ skinId, trail, cape, coins, still, compact }: PreviewGear & { still: boolean; compact: boolean }) {
+function Turntable({ skinId, trail, cape, star, coins, still, compact }: PreviewGear & { still: boolean; compact: boolean }) {
   const g = useRef<Group>(null);
   const origin = useRef<Group>(null);
   // Previewing a trail shows the character running, since trails only appear in motion.
   const running = trail && (!still || compact);
-  const motion = useRef<Motion>({ mode: running ? "run" : "idle", speed: running ? 14 : 0 });
+  const motion = useRef<Motion>({ paused:still,mode: running ? "run" : "idle", speed: running ? 14 : 0 });
   const trailMotion = useRef<Motion>({ mode: "run", speed: 14 });
   const angle = trail ? 0.65 : cape ? 0.12 : Math.PI * 0.88;
   useFrame((_, dt) => {
@@ -28,7 +28,7 @@ function Turntable({ skinId, trail, cape, coins, still, compact }: PreviewGear &
   });
   return (
     <group ref={g} rotation-y={angle} position={[trail ? -0.4 : 0, -1.05, trail ? -0.7 : 0]} scale={trail ? 0.87 : 1}>
-      <Character skinId={skinId} motion={motion} capeId={cape ?? null} />
+      <Character skinId={skinId} motion={motion} starId={star??null} capeId={cape ?? null} />
       {trail && <MoneyTrail player={origin} motion={trailMotion} kind={trail} factor={compact ? 0.5 : 1} />}
       {coins && Array.from({ length: coins }, (_, i) => (
         <mesh key={i} position={[0.66, 0.12 + i * 0.095, 0.1]} rotation={[i === coins - 1 ? 0.2 : 0, i * 0.16, 0.08]}>
@@ -44,8 +44,8 @@ function Turntable({ skinId, trail, cape, coins, still, compact }: PreviewGear &
   );
 }
 
-export function previewKey({ skinId, trail, cape, coins }: PreviewGear) {
-  return JSON.stringify([skinId, cape ?? "", trail ?? "", coins ?? 0]);
+export function previewKey({ skinId, trail, cape, star, coins }: PreviewGear) {
+  return JSON.stringify([skinId, cape ?? "", star??"", trail ?? "", coins ?? 0]);
 }
 
 export function PreviewScene({ gear, still = false, compact = false }: { gear: PreviewGear; still?: boolean; compact?: boolean }) {

@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Group } from "three";
 import { Outfit } from "./Outfit";
 import { ChristmasOutfit, HolidayCape } from "./ChristmasOutfit";
+import {CyberRailsCosmetics,CosmeticLimbPaint} from "./CyberRailsCosmetics";
+import {cosmeticId,capes,type CapeId} from "../cosmetics";
 import { ViralOutfit } from "./ViralOutfit";
 import { getSkin } from "../skins";
 import {
@@ -42,6 +44,7 @@ const SPIKES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (i / 9) * Math.PI * 2 + 0.
 export interface Motion {
   mode: "idle" | "run" | "air" | "slide" | "dead";
   speed: number;
+  paused?:boolean;
   roll?: number;
 }
 
@@ -50,15 +53,17 @@ export function Character({
   skinId,
   motion,
   rank,
+  starId,
   capeId = null,
-  effects = 1,
+  effects = 1, cosmeticFactor=effects,
 }: {
   skinId: string;
   motion: { current: Motion };
   /** Ranking position; the top 10 get a glowing tag above the head. */
   rank?: number | null;
+  starId?:string|null;
   capeId?: string | null;
-  effects?: number;
+  effects?: number; cosmeticFactor?:number;
 }) {
   const skin = getSkin(skinId);
   const root = useRef<Group>(null);
@@ -79,8 +84,10 @@ export function Character({
   const seasonal = skin.style === "seasonal";
   const spikeHair = seasonal ? hairColor(skin.id) : dona ? DONA_HAIR : BROWN_HAIR;
   const christmas = skin.style === "christmas";
+  const cosmic=cosmeticId(skin.id);
+  const cloth=capeId && Object.hasOwn(capes,capeId)?capeId as CapeId:null;
   const viral = skin.style === "viral";
-  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas || viral;
+  const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas || !!cosmic || viral;
   const mage = skin.style === "mage";
   const tex = useMemo(
     () =>
@@ -126,11 +133,11 @@ export function Character({
                       logoRed: null,
                       tattoo: null,
                     }
-                  : seasonal || christmas || viral
+                  : seasonal || christmas || !!cosmic || viral
                     ? {
                         face: blockyFaceTexture(skin.head, christmas
                           ? skin.id === "frosty" ? skin.head : skin.id === "astro-rei" ? "#e9d3a9" : "#20202d"
-                          : spikeHair),
+                          : cosmic ? skin.id==="celestial" || skin.id==="glacial" ? "#e6f5ff" : "#16121e" : spikeHair),
                         logo: null,
                         logoRed: null,
                         tattoo: null,
@@ -139,6 +146,7 @@ export function Character({
     [
       seasonal,
       christmas,
+      cosmic,
       viral,
       skin.id,
       spikeHair,
@@ -273,7 +281,8 @@ export function Character({
       <group ref={root}>
         {christmas && <ChristmasOutfit id={skin.id} coverBack={!!capeId} />}
         {viral && <ViralOutfit skin={skin} part="body" />}
-        {capeId && <HolidayCape id={capeId} motion={motion} effects={effects} />}
+        {(cosmic||cloth||starId) && <CyberRailsCosmetics skin={cosmic} motion={motion} quality={cosmeticFactor===0?"low":cosmeticFactor<1?"medium":"high"} cape={cloth} star={starId??null}/>}
+        {capeId && !cloth && <HolidayCape id={capeId} motion={motion} effects={effects} />}
         {/* torso */}
         <mesh position={[0, 1.15, 0]} castShadow>
           {skin.style === "robot" ? (
@@ -308,6 +317,7 @@ export function Character({
             ref={side === -1 ? armL : armR}
             position={[side * (blocky ? 0.425 : 0.36), 1.38, 0]}
           >
+            {cosmic && <CosmeticLimbPaint skin={cosmic} part="arm"/>}
             {viral && <ViralOutfit skin={skin} part="arm" side={side} />}
             {street ? (
               <>
@@ -469,6 +479,7 @@ export function Character({
         {/* legs */}
         {([-1, 1] as const).map((side) => (
           <group key={side} ref={side === -1 ? legL : legR} position={[side * 0.15, 0.86, 0]}>
+            {cosmic && <CosmeticLimbPaint skin={cosmic} part="leg"/>}
             {viral && <ViralOutfit skin={skin} part="leg" side={side} />}
             {street || gamer ? (
               <>
@@ -618,7 +629,7 @@ export function Character({
                   <boxGeometry args={[0.012, 0.62, 0.07]} />
                   {body}
                 </mesh>
-                {side === -1 && tex && (
+                {side === -1 && tex?.logoRed && (
                   <mesh position={[0, -0.47, -0.142]} rotation-y={Math.PI}>
                     <planeGeometry args={[0.15, 0.15]} />
                     <meshStandardMaterial map={tex.logoRed} transparent roughness={0.7} />

@@ -4,7 +4,8 @@ import { CREATOR_UID } from "@/game/creator";
 import { CHRISTMAS_BADGES } from "@/game/christmas";
 import { db } from "./firebase";
 
-export interface Insignia {
+export interface Insignia extends Partial<import("@/components/TagDesigner").TagDraft> {
+  archived?:boolean;
   id: string;
   name: string;
   icon: string;
@@ -184,8 +185,8 @@ export async function publicInsignia(uid: string): Promise<Insignia | undefined>
   });
 }
 
-export async function saveInsignia({ id, name, icon, color, glow }: Insignia) {
-  if (hybridEnabled) await hybridRequest("owner.badge.save", { id, name, icon, color, glow });
+export async function saveInsignia({ id, name, icon, color, glow, symbol, model }: Insignia) {
+  if (hybridEnabled) await hybridRequest("owner.badge.save", { id, name, icon, color, glow, symbol, model });
   else await setDoc(doc(definitions(), id), {
     name: name.trim(),
     icon: icon.trim(),
@@ -198,6 +199,10 @@ export async function saveInsignia({ id, name, icon, color, glow }: Insignia) {
   publicCache.clear();
 }
 
+export async function archiveInsignia(id:string,archived:boolean){
+ await hybridRequest("owner.badge.archive",{id,archived});
+ clearInsigniaCache();
+}
 export async function deleteInsignia(id: string) {
   if (hybridEnabled) await hybridRequest("owner.badge.delete", { id });
   else await deleteDoc(doc(definitions(), id));

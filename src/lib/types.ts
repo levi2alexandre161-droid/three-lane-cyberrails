@@ -28,6 +28,8 @@ export interface Profile {
   owned_trails: string[];
   christmas_tokens: number;
   owned_capes?: string[];
+  owned_stars?:string[];
+  equipped_star?:string|null;
   equipped_cape?: string | null;
   owned_holiday_badges?: string[];
   equipped_badge?: string | null;

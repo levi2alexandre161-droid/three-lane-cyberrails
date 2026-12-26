@@ -50,7 +50,7 @@ export const skins = new Set([
   "cyber-noel",
   "astro-rei",
   "chainsaw-man",
-  "ben-10",
+  "ben-10", "espectral","nove-caudas","soberano-eclipse","glacial","infernal","celestial",
 ]);
 
 export async function createCode(
@@ -109,7 +109,7 @@ export async function createCode(
   } else {
     if (i.reward_cape) {
       const v = text(i.reward_cape);
-      requireThat(Object.hasOwn(holidayPrices.cape, v));
+      requireThat(Object.hasOwn(holidayPrices.cape, v)||["aurora","brasa","abismo"].includes(v));
       reward_capes.push(v);
     }
     if (i.reward_trail) {

@@ -178,7 +178,7 @@ export function Game() {
   const profile = me?.profile;
   useEffect(() => {
     if (online && user && profile && (!profile.equipped_map || selectedMap.id === profile.equipped_map)) {
-      rememberProfile(user.id, { skin: availableSkin(profile.equipped_skin), trail: profile.equipped_trail, map: selectedMap, cape: profile.equipped_cape ?? null });
+      rememberProfile(user.id, { skin: availableSkin(profile.equipped_skin), trail: profile.equipped_trail, map: selectedMap, star:profile.equipped_star??null, cape: profile.equipped_cape ?? null });
     }
   }, [online, user, profile, selectedMap]);
 
@@ -311,6 +311,7 @@ export function Game() {
       skin: availableSkin(testGear?.skin || (wasPractice ? accountCache?.skin ?? profile?.equipped_skin : skinId)),
       trail: testGear?.trail ?? (wasPractice ? (accountCache ? accountCache.trail : profile?.equipped_trail) : trail) ?? null,
       map,
+      star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
@@ -583,6 +584,7 @@ export function Game() {
         onDeath={onDeath}
         onSunk={phase === "sinking" ? () => setPhase("over") : undefined}
         skinId={skinId}
+        star={gear ? gear.star??null : profile?.equipped_star??null}
         cape={cape}
         trail={trail}
         rank={me?.rank ?? null}

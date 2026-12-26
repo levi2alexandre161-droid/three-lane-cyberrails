@@ -1,6 +1,6 @@
 import postgres from "npm:postgres@3.4.7";
 import { community, guestReads } from "./community.ts";
-import { Fault, owner, store, type Identity } from "./storage.ts";
+import { Fault, owner, store, unpack, fields as encodeFields, type Identity } from "./storage.ts";
 import { skinPrices, trailPrices, holidayPrices } from "./rewards.ts";
 import { verifyFirebaseUser } from "../_shared/firebase-auth.ts";
 
@@ -150,16 +150,22 @@ export function handler(
       }
       if (body.action === "inventory.equip") {
         const {kind,id} = body.input ?? {};
-        if (!["skin","cape","badge","trail","map"].includes(kind) || (id !== null && (typeof id !== "string" || !id || id.length > 128)) || Object.keys(body.input ?? {}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"INVALID_ITEM"});
+        if (!["star","skin","cape","badge","trail","map"].includes(kind) || (id !== null && (typeof id !== "string" || !id || id.length > 128)) || Object.keys(body.input ?? {}).some(k=>!["kind","id"].includes(k))) return reply(400,{error:"INVALID_ITEM"});
         const result = await sql.begin(async tx => {
           const p = await lockProfile(tx, user.uid);
           if (!p) return false;
+          if(kind==="star"){
+            if(id!==null&&(!["prisma","solar","void"].includes(id)||!unpack(p.original_fields).owned_stars?.includes(id)))return false;
+            await tx`update cyberrails_game.profiles set original_fields=original_fields || ${tx.json(encodeFields({equipped_star:id}))} where uid=${user.uid}`;
+            return true;
+          }
           const fields = {skin:"equipped_skin",cape:"equipped_cape",badge:"equipped_badge",trail:"equipped_trail",map:"equipped_map"} as const;
           const field = fields[kind as keyof typeof fields];
           if (kind==="skin" && (id===null || (id!=="corredor" && !p.owned_skins.includes(id)))) return false;
           if (kind==="cape" && id!==null && !(p.owned_capes??[]).includes(id)) return false;
           const purchased=kind==="badge" && id!==null && (p.owned_holiday_badges??[]).includes(id);
           if(kind==="badge" && id!==null){
+            if((await store(tx).get("badge_definitions",id))?.archived)return false;
             const grants=await store(tx).get("player_badges",user.uid);
             if(id==="dono" ? !owner(user) : !purchased && !grants?.badges?.includes(id)) return false;
           }
@@ -318,12 +324,12 @@ export function handler(
         const original = {display_name:{stringValue:name},email:user.email===null?{nullValue:null}:{stringValue:user.email},coins:{integerValue:"0"},best_time_ms:{integerValue:"0"},runs_count:{integerValue:"0"},equipped_skin:{stringValue:"corredor"},equipped_map:{nullValue:null},equipped_trail:{nullValue:null},owned_skins:{arrayValue:{values:[{stringValue:"corredor"}]}},owned_maps:{arrayValue:{}},last_run:{nullValue:null},last_code:{nullValue:null},created_at:{timestampValue:created}};
         await sql`INSERT INTO cyberrails_game.profiles(uid,display_name,email,coins,best_time_ms,runs_count,equipped_skin,owned_skins,owned_maps,owned_trails,christmas_tokens,created_at,original_fields) SELECT ${user.uid},${name},${user.email},0,0,0,'corredor',ARRAY['corredor']::text[],ARRAY[]::text[],ARRAY[]::text[],0,${created},${sql.json(original)} WHERE NOT EXISTS (SELECT 1 FROM cyberrails_game.game_suspensions WHERE id=${user.uid}) ON CONFLICT(uid) DO NOTHING`;
       }
-      const rows = await sql`SELECT display_name,email,coins,best_time_ms,runs_count,equipped_skin,equipped_map,equipped_trail,owned_skins,owned_maps,owned_trails,christmas_tokens,owned_capes,equipped_cape,owned_holiday_badges,equipped_badge,created_at FROM cyberrails_game.profiles WHERE uid = ${user.uid} AND NOT EXISTS (SELECT 1 FROM cyberrails_game.game_suspensions WHERE id = ${user.uid})`;
+      const rows = await sql`SELECT display_name,email,coins,best_time_ms,runs_count,equipped_skin,equipped_map,equipped_trail,owned_skins,owned_maps,owned_trails,christmas_tokens,owned_capes,equipped_cape,owned_holiday_badges,equipped_badge,created_at,original_fields->'owned_stars' as owned_stars,original_fields->'equipped_star' as equipped_star FROM cyberrails_game.profiles WHERE uid = ${user.uid} AND NOT EXISTS (SELECT 1 FROM cyberrails_game.game_suspensions WHERE id = ${user.uid})`;
       if (!rows.length) return reply(404, { error: "PROFILE_UNAVAILABLE" });
       const p = rows[0];
       const values = [p.coins,p.best_time_ms,p.runs_count,p.christmas_tokens].map(Number);
       if (!values.every(Number.isSafeInteger)) return reply(500, { error: "INVALID_PROFILE_NUMERIC" });
-      const profile = { uid: user.uid, ...p, coins: values[0], best_time_ms: values[1], runs_count: values[2], christmas_tokens: values[3], owned_capes: p.owned_capes ?? [], owned_holiday_badges: p.owned_holiday_badges ?? [] };
+      const profile = { uid: user.uid, ...p, owned_stars:unpack(p).owned_stars??[],equipped_star:unpack(p).equipped_star??null, coins: values[0], best_time_ms: values[1], runs_count: values[2], christmas_tokens: values[3], owned_capes: p.owned_capes ?? [], owned_holiday_badges: p.owned_holiday_badges ?? [] };
       return reply(200, { ...profile, profile, ...(body.action === "profile.ensure" ? { created_or_existing: true } : {}) });
   } catch (error) {
     if (error instanceof Fault) return reply(error.status,{error:error.message});

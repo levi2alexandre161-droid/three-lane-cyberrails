@@ -1,4 +1,6 @@
+import {PROFILES} from "./cosmetics";
 export type SkinStyle =
+  | "cosmic"
   | "runner"
   | "robot"
   | "ninja"
@@ -31,6 +33,7 @@ export interface SkinDef {
 
 // The characters. Names and prices live in the database (table skins).
 export const SKINS: Record<string, SkinDef> = {
+  ...Object.fromEntries(Object.entries(PROFILES).map(([id,p])=>[id,{id,style:"cosmic",body:p.base,limbs:id==="nove-caudas"?"#243957":p.base,head:id==="nove-caudas"?"#be7756":p.base,accent:p.color,shoes:p.color,tagline:p.name+" · "+p.rarity} satisfies SkinDef])),
   "tung-tung-sahur": { id: "tung-tung-sahur", style: "viral", tagline: "Madeira esculpida, olhos expressivos e taco na mão direita.", body: "#a86536", limbs: "#94542d", head: "#bd804d", accent: "#674025", shoes: "#704326" },
   "skibidi-toilet": { id: "skibidi-toilet", style: "viral", tagline: "Mecha de porcelana brilhante com juntas metálicas.", body: "#fffefa", limbs: "#cbd5df", head: "#dfa772", accent: "#778ca3", shoes: "#f8fafc" },
   "baiacu-reef": { id: "baiacu-reef", style: "viral", tagline: "Mergulhador de nadadeiras com uma água-viva no tanque.", body: "#f9c33c", limbs: "#2657a6", head: "#44b6e6", accent: "#fc9229", shoes: "#f98719" },

@@ -1,3 +1,4 @@
+import { PROFILES } from "./cosmetics";
 import { CHRISTMAS_SKINS } from "./christmas";
 
 // Names and prices of the characters. Mirrored in firestore.rules (skinPrices), which is what
@@ -7,7 +8,7 @@ export interface SkinRow {
   name: string;
   price: number;
   sort: number;
-  rarity?: "Rara" | "Épica" | "Mítica";
+  rarity?: "Comum" | "Divina" | "Lendária" | "Rara" | "Épica" | "Mítica";
   icon?: string;
   /** false: never sold for coins, only given by code or by the admin. */
   purchasable: boolean;
@@ -34,6 +35,7 @@ export const SKIN_CATALOG: SkinRow[] = [
   { id: "baiacu-reef", name: "Baiacu Reef", price: 32000, sort: 25, purchasable: true, rarity: "Rara", icon: "🐡" },
   { id: "chainsaw-man", name: "Chainsaw Man", price: 0, sort: 26, purchasable: false, rarity: "Mítica", icon: "⚙" },
   { id: "ben-10", name: "Ben 10", price: 0, sort: 27, purchasable: false, rarity: "Mítica", icon: "⌚" },
+  ...Object.entries(PROFILES).map(([id,p],i)=>({id,name:p.name,sort:28+i,price:0,purchasable:false,rarity:p.rarity})),
 ];
 
 export const skinRow = (id: string): SkinRow | undefined => SKIN_CATALOG.find((s) => s.id === id);

@@ -25,7 +25,9 @@ import { PREMIUM_TRAILS } from "@/game/season";
 import { ManagePromoters, PromoterPanel } from "@/components/PromoterPanel";
 import { usePromoter } from "@/lib/promoters";
 import { InsigniaIcon } from "@/components/Insignia";
-import { deleteInsignia, grantInsignia, insigniaCatalog, insigniaGrants, saveInsignia, legacyInsignias, type Insignia } from "@/lib/insignias";
+import {TagDesigner} from "@/components/TagDesigner";
+import {stars,capes} from "@/game/cosmetics";
+import { archiveInsignia,deleteInsignia, grantInsignia, insigniaCatalog, insigniaGrants, saveInsignia, legacyInsignias, type Insignia } from "@/lib/insignias";
 import { gameSuspended, setGameSuspension } from "@/lib/api";
 import {
   adminCreateAnnouncement,
@@ -159,7 +161,8 @@ function ManageInsignias() {
     try {
       const { error } = await attempt(work);
       if (fail(error)) return;
-      toast.success("Insígnias atualizadas.");
+      toast.success("Atualizado.");
+      await queryClient.invalidateQueries({queryKey:["me"]});
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["insignia-catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["insignia-grants"] }),
@@ -179,11 +182,13 @@ function ManageInsignias() {
       });
     }}>
       <h2 className="font-display font-bold">{draft.id ? "Editar insígnia" : "Criar insígnia"}</h2>
-      <Input aria-label="Nome da insígnia" placeholder="Nome" required maxLength={40} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
+      {hybridEnabled&&<TagDesigner draft={draft} onChange={patch=>{const next={...draft,...patch};if(!patch){delete next.symbol;delete next.model}setDraft(next)}}/>}
+      <Input aria-label="Nome da insígnia" placeholder="Nome" required maxLength={draft.symbol?32:40} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
       <div className="flex flex-wrap items-center gap-2">
-        <Input aria-label="Ícone" className="w-20" required maxLength={8} value={draft.icon} onChange={e => setDraft({ ...draft, icon: e.target.value })} />
+        <Input hidden={!!draft.symbol} aria-label="Ícone" className="w-20" required maxLength={8} value={draft.icon} onChange={e => setDraft({ ...draft, icon: e.target.value })} />
         <Input aria-label="Cor" className="w-14" type="color" value={draft.color} onChange={e => setDraft({ ...draft, color: e.target.value })} />
         <label className="flex items-center gap-1"><input type="checkbox" checked={draft.glow} onChange={e => setDraft({ ...draft, glow: e.target.checked })} /> Brilho</label>
+        {hybridEnabled&&<Input aria-label="Cor hexadecimal" className="w-28" required pattern="#[0-9a-fA-F]{6}" value={draft.color} onChange={e=>setDraft({...draft,color:e.target.value})}/>}
         <InsigniaIcon item={draft} />
       </div>
       <Button variant="hero" type="submit" disabled={pending}>Salvar insígnia</Button>
@@ -199,17 +204,19 @@ function ManageInsignias() {
         <option value="">Selecione o jogador</option>
         {players.data?.map(player => <option key={player.id} value={player.id}>{player.display_name} · {player.id}</option>)}
       </select>}
+      {hybridEnabled && target && <div className="flex gap-2 flex-wrap">Entregar estrelas
+      {Object.entries(stars).map(([id,label])=><Button key={id} size="sm" disabled={pending} onClick={()=>void act(()=>hybridRequest<void>("owner.star.grant",{uid:target,id}))}>{label}</Button>)}</div>}
       {catalog.data?.map(item => {
         const custom = !legacyInsignias.some(badge => badge.id === item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id);
         const has = grants.data?.includes(item.id) === true;
         return <div key={item.id} className="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm">
-          <span className="mr-auto"><InsigniaIcon item={item} /> {item.name}</span>
-          {target && target !== CREATOR_UID && <Button size="sm" disabled={pending || grants.isPending} onClick={() => void act(() => grantInsignia(target, item.id, !has))}>{has ? "Retirar" : "Entregar"}</Button>}
+          <span className="mr-auto"><InsigniaIcon item={item} /> {!item.symbol&&item.name} {item.archived&&"· Arquivada"}</span>
+          {target && target !== CREATOR_UID && (!item.archived||has) && <Button size="sm" disabled={pending || grants.isPending} onClick={() => void act(() => grantInsignia(target, item.id, !has))}>{has ? "Retirar" : "Entregar"}</Button>}
           {custom && <>
             <Button size="sm" variant="outline" onClick={() => setDraft(item)}>Editar</Button>
-            <Button size="sm" variant="destructive" disabled={pending} onClick={() => {
+            {hybridEnabled ? <Button size="sm" disabled={pending} onClick={()=>void act(()=>archiveInsignia(item.id,!item.archived))}>{item.archived?"Restaurar":"Arquivar"}</Button> : <Button size="sm" variant="destructive" disabled={pending} onClick={() => {
               if (window.confirm("Excluir esta insígnia de todas as contas?")) void act(() => deleteInsignia(item.id));
-            }}>Excluir</Button>
+            }}>Excluir</Button>}
           </>}
         </div>;
       })}
@@ -608,6 +615,7 @@ function Codes() {
         <Field label="Capa">
           <select className={selectClass} value={cape} onChange={e => setCape(e.target.value)}>
             <option value="">Nenhuma</option>
+            {hybridEnabled&&Object.entries(capes).map(([id,label])=><option key={id} value={id}>{label}</option>)}
             {CHRISTMAS_CAPES.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </Field>
