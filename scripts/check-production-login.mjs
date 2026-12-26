@@ -58,13 +58,18 @@ try {
     const profile = await call("profile.ensure");
     if (!profile.ok) throw Error("HTTP_" + profile.status);
     if ((await profile.json()).profile?.coins !== 0) throw Error("NONEMPTY_TEST_PROFILE");
+    stage = "COSMETIC_PERMISSIONS";
+    for (const action of ["owner.badge.save", "owner.badge.archive", "badges.grant", "owner.star.grant"]) {
+      if ((await call(action)).status !== 403) throw Error("INVALID_PERMISSION");
+    }
+    if ((await call("inventory.equip", {kind:"star",id:"solar"})).status !== 409) throw Error("INVALID_INVENTORY");
     stage = "PROMO_TEST_CODE";
     await db.query(`
       insert into cyberrails_game.codes
         (id,reward_coins,reward_tokens,active,uses,max_uses,created_by,created_at,expires_at,
           reward_skins,reward_capes,reward_trails,original_fields)
       values ($1,17,2,true,0,1,$2,now()::text,(now() + interval '3 minutes')::text,
-          '{}'::text[],'{}'::text[],'{}'::text[],'{}'::jsonb)
+          ARRAY['soberano-eclipse'],ARRAY['aurora'],'{}'::text[],'{}'::jsonb)
     `, [code, uid]);
     stage = "PROMO_TEST_REDEEM";
     const redeemed = await call("code.redeem", { code });
@@ -74,9 +79,15 @@ try {
       receipt.token_balance !== 2) throw Error("WRONG_REWARD");
     const duplicate = await call("code.redeem", { code });
     if (duplicate.status !== 409) throw Error("WRONG_DUPLICATE_STATUS");
+    stage = "COSMETIC_EQUIP";
+    for (const [kind,id] of [["skin","soberano-eclipse"],["cape","aurora"]]) {
+      if (!(await call("inventory.equip",{kind,id})).ok) throw Error("EQUIP_FAILED");
+    }
     const after = await call("profile.get");
     if (!after.ok) throw Error("HTTP_" + after.status);
     const {profile: final} = await after.json();
+    if (final?.equipped_skin !== "soberano-eclipse" || final.equipped_cape !== "aurora" ||
+        final.owned_stars?.length !== 0) throw Error("INVALID_INVENTORY");
     if (final?.coins !== 17 || final?.christmas_tokens !== 2) throw Error("WRONG_FINAL_BALANCE");
   }
 

@@ -5,7 +5,15 @@ import pg from "pg";
 const project = "almobnenbknzdioyhkpm";
 const token = process.env.SUPABASE_ACCESS_TOKEN;
 const endpoint = `https://api.supabase.com/v1/projects/${project}/functions/cyberrails-api`;
+const v6 = {
+  "firebase-auth.ts": "5f2083cd94fee8553db26a3ae522e322674d7a91e64d315c7743365a27e1cad6",
+  "community.ts": "2b8b016490d971757956b61601bd7e7c352437deeb17d16fc3f37d32dd6086fb",
+  "storage.ts": "79b53e21abd991d8d896dcc18ca89e2c6c6b6137a946459b226bc6e858dc00c8",
+  "index.ts": "faab4c66a6760b2b7dcad74a87fea771bb16ca1350e1d09ad51c2339e0c24cb8",
+  "rewards.ts": "a575ac3d843d854210bca232c4ee5d414cc257babb280910cad01fd34276db54"
+};
 const versions = {
+  cosmetics_hotfix: { version: 6, hash: v6["index.ts"] },
   migration: { version: 3, hash: "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb" },
   save_hotfix: { version: 4, hash: "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" },
   codes_hotfix: { version: 5, hash: "029b1ae51e8ca3ad6fb529df916ca0153f1070ee4a868a69b013ab12ffec5164" },
@@ -61,6 +69,16 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
+  if (mode === "cosmetics_hotfix") {
+    for (const [name, hash] of Object.entries(v6)) {
+      const matches = [...form].filter(([key, item]) => (item.name || key).split("/").at(-1) === name);
+      assert(matches.length === 1, "UNEXPECTED_V6_PACKAGE");
+      const part = matches[0][1];
+      const content = typeof part === "string" ? part : await part.text();
+      assert(createHash("sha256").update(content).digest("hex") === hash, "V6_SOURCE_CHANGED");
+    }
+    annotations("Todos os cinco arquivos da versão 6 conferidos.");
+  }
   if (!hotfix) {
     const url = new URL(process.env.SUPABASE_DATABASE_URL);
     assert(decodeURIComponent(url.username) === "postgres." + project &&
