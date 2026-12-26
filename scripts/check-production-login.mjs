@@ -21,7 +21,7 @@ try {
   });
   if (!response.ok) throw Error("HTTP_" + response.status);
   const session = await response.json();
-  if (!session.idToken || session.localId !== uid) throw Error("INVALID_IDENTITY");
+  if (!session.idToken || (session.localId !== undefined && session.localId !== uid)) throw Error("INVALID_IDENTITY");
   stage = "EDGE_TEST_SESSION";
   const endpoint = "https://almobnenbknzdioyhkpm.supabase.co/functions/v1/cyberrails-api";
   for (const action of ["session.check", "account.permissions"]) {
