@@ -287,25 +287,26 @@ export function Game() {
     practice.current = nerdolaTraining || testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
-    if (!practice.current && christmas && user && online && navigator.onLine) {
+    const onlineRun = !practice.current && !!user && online && navigator.onLine;
+    if (onlineRun && user) {
       preparingRef.current = true;
       setPreparing(true);
       unlock();
-      let deadline: number | undefined;
       try {
-        receipt = await Promise.race([
-          startRun(user.id, map.id).catch(() => null),
-          new Promise<null>(resolve => { deadline = window.setTimeout(() => resolve(null), 5000); }),
-        ]);
+        receipt = await startRun(user.id, christmas ? map.id : undefined);
+      } catch (error) {
+        practice.current = wasPractice;
+        toast.error(error instanceof BackendError
+          ? error.message
+          : "Não foi possível registrar a corrida online. Tente novamente.");
+        return;
       } finally {
-        window.clearTimeout(deadline);
         preparingRef.current = false;
         setPreparing(false);
       }
-      if (!receipt) toast.info("Registro online indisponível. Esta corrida será salva no aparelho.");
     }
-    solo.current = { local: !navigator.onLine || !online, key: statsKey, submitted: 0 };
-    if (christmas && user && !receipt) solo.current.local = true;
+    solo.current = { local: !receipt && (!online || !navigator.onLine), key: statsKey, submitted: 0 };
+    runId.current = Promise.resolve(receipt);
     setRunGear({
       skin: availableSkin(testGear?.skin || (wasPractice ? accountCache?.skin ?? profile?.equipped_skin : skinId)),
       trail: testGear?.trail ?? (wasPractice ? (accountCache ? accountCache.trail : profile?.equipped_trail) : trail) ?? null,
@@ -329,8 +330,6 @@ export function Game() {
     const animate = phaseRef.current === "menu" &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
-    runId.current = practice.current ? Promise.resolve(null) : christmas ? Promise.resolve(receipt)
-      : user && !solo.current.local ? startRun(user.id).catch(() => null) : Promise.resolve(null);
   }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, nerdolaTraining]);
 
   const hud = useRef({

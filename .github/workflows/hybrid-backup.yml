@@ -1,6 +1,11 @@
-name: Cyber Rails - backup privado e teste de restauração
+name: Cyber Rails - teste de backup e restauração
 on:
   workflow_dispatch:
+    inputs:
+      rehearse_records:
+        description: Ensaiar os nove casos revisados na cópia isolada
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -32,6 +37,8 @@ jobs:
           pg_restore --list /tmp/cyber-backup.dump > /tmp/cyber-backup.manifest
           test -s /tmp/cyber-backup.manifest
       - name: Restaurar em banco isolado
+        env:
+          REHEARSE_RECORDS: ${{ inputs.rehearse_records }}
         run: |
           set -eu
           export PATH="$(pg_config --bindir):$PATH"
@@ -41,12 +48,28 @@ jobs:
           createdb -h /tmp -p 55433 cyberrestore
           pg_restore --exit-on-error --no-owner --no-acl -h /tmp -p 55433 -d cyberrestore /tmp/cyber-backup.dump
           psql -h /tmp -p 55433 -d cyberrestore -v ON_ERROR_STOP=1 -Atc "select count(*) from cyberrails_import.documents" | grep -E '^[1-9][0-9]*$'
-      - name: Guardar backup privado
-        uses: actions/upload-artifact@v4
-        with:
-          name: cyber-rails-backup-${{ github.run_id }}
-          path: |
-            /tmp/cyber-backup.dump
-            /tmp/cyber-backup.manifest
-          retention-days: 7
-          if-no-files-found: error
+          if [ "$REHEARSE_RECORDS" = true ]; then
+            {
+              printf 'BEGIN;\nPREPARE reconcile(int, int) AS WITH candidates AS (\n'
+              cat scripts/record-reconciliation.sql
+              printf ')\n'
+              cat scripts/apply-record-reconciliation.sql
+              printf ';\nEXECUTE reconcile(9, 6);\nSELECT count(*) FROM (\n'
+              cat scripts/record-reconciliation.sql
+              printf ') AS remaining;\nROLLBACK;\n'
+            } > /tmp/cyber-rehearse.sql
+            result=$(psql -h /tmp -p 55433 -d cyberrestore -v ON_ERROR_STOP=1 -qAt -f /tmp/cyber-rehearse.sql)
+            expected=$(printf '9|9|9\n0')
+            if [ "$result" != "$expected" ]; then
+              printf 'A cópia atual diverge dos nove casos revisados. Contagens: %s\n' "$result"
+              exit 1
+            fi
+            printf 'Nove perfis e nove entradas de ranking conciliados na cópia. Zero divergências de recorde restantes.\n'
+          fi
+      - name: Remover cópias e credenciais do executor
+        if: always()
+        run: |
+          unlink /tmp/cyber-backup.dump || true
+          unlink /tmp/cyber-backup.manifest || true
+          unlink /tmp/cyber-backup-url || true
+          unlink /tmp/cyber-backup-ca.pem || true

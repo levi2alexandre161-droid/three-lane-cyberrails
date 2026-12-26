@@ -1,4 +1,4 @@
-name: Cyber Rails - preservar função publicada
+name: Cyber Rails - verificar pacote da função publicada
 on:
   workflow_dispatch:
 permissions:
@@ -32,12 +32,6 @@ jobs:
             const after = await (await read('', 'application/json')).json();
             if (before.id !== after.id || before.version !== after.version) throw Error('FUNCTION_CHANGED');
             fs.writeFileSync('/tmp/cyber-edge/metadata.json', JSON.stringify({id:before.id, slug:before.slug, version:before.version, verify_jwt:before.verify_jwt, content_type:body.headers.get('content-type')}, null, 2));
-            console.log(`Função ativa v${before.version} preservada.`);
+            console.log(`Pacote da função ativa v${before.version} verificado.`);
           })().catch(e => { console.error('Falha ao preservar função:', e.message); process.exitCode = 1; });
           JS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cyber-rails-edge-${{ github.run_id }}
-          path: /tmp/cyber-edge/
-          retention-days: 7
-          if-no-files-found: error
