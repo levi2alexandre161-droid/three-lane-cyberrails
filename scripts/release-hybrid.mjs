@@ -45,9 +45,13 @@ try {
   assert(before.slug === "cyberrails-api" && before.version === 3 && before.status === "ACTIVE" &&
     before.verify_jwt === false, "EXPECTED_V3");
   const form = await (await management("/body", "multipart/form-data")).formData();
-  const entries = [...form.values()];
-  assert(entries.length === 1 && typeof entries[0] !== "string", "UNEXPECTED_V3_PACKAGE");
-  const actualV3Hash = createHash("sha256").update(Buffer.from(await entries[0].arrayBuffer())).digest("hex");
+  const entries = [...form].filter(([key, part]) =>
+    (part.name || key).replaceAll("\\", "/").split("/").at(-1) === "index.ts"
+  );
+  assert(entries.length === 1, "UNEXPECTED_V3_PACKAGE");
+  const part = entries[0][1];
+  const source = typeof part === "string" ? part : await part.text();
+  const actualV3Hash = createHash("sha256").update(source).digest("hex");
   assert(actualV3Hash === expectedV3Hash, "V3_PACKAGE_CHANGED");
 
   const url = new URL(process.env.SUPABASE_DATABASE_URL);
