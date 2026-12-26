@@ -33,6 +33,9 @@ async function verifyEdge() {
   const source = await (await read("/body", "multipart/form-data")).formData();
   const files = new Map();
   for (const [key, part] of source) {
+    // Supabase includes a multipart metadata field alongside the source files.
+    // The active version, slug and JWT setting are checked via management above.
+    if (key === "metadata" && (typeof part === "string" || !part.name || part.name === "metadata")) continue;
     const path = (part.name || key).replaceAll("\\", "/").split("/").at(-1);
     if (files.has(path)) throw Error("AMBIGUOUS_SOURCE");
     files.set(path, typeof part === "string" ? part : await part.text());
