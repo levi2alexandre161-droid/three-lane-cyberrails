@@ -43,6 +43,8 @@ jobs:
             await client.connect();
             await client.query('BEGIN');
             await client.query('SELECT pg_advisory_xact_lock(720261224)');
+            if ((await client.query('SELECT 1 FROM cyberrails_import.documents LIMIT 1')).rowCount)
+              throw new Error('BASELINE_ALREADY_EXISTS');
             const snapshot = new Date().toISOString();
             async function request(path, body, params) {
               const endpoint = new URL(base + path);
@@ -68,7 +70,7 @@ jobs:
                       if(!doc.name.startsWith(root+'/')) throw new Error('INVALID_PATH');
                       const path=doc.name.slice(root.length+1);
                       if(doc.updateTime){
-                        await client.query('INSERT INTO cyberrails_import.documents(source_path,collection_path,document_id,payload,source_update_time) VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT(source_path) DO UPDATE SET payload=EXCLUDED.payload,source_update_time=EXCLUDED.source_update_time,imported_at=now() WHERE cyberrails_import.documents.source_update_time IS NULL OR cyberrails_import.documents.source_update_time::timestamptz <= EXCLUDED.source_update_time::timestamptz',[path,path.slice(0,path.lastIndexOf('/')),path.split('/').at(-1),JSON.stringify(doc.fields||{}),doc.updateTime]);
+                        await client.query('INSERT INTO cyberrails_import.documents(source_path,collection_path,document_id,payload,source_update_time) VALUES ($1,$2,$3,$4::jsonb,$5)',[path,path.slice(0,path.lastIndexOf('/')),path.split('/').at(-1),JSON.stringify(doc.fields||{}),doc.updateTime]);
                         count++;
                       }
                       await walk(doc.name);
@@ -89,7 +91,7 @@ jobs:
             console.log('Total staging: '+result.rows[0].total);
           }catch(e){
             if(client&&!committed) await client.query('ROLLBACK').catch(()=>{});
-            console.error('Falha: '+(/^FIRESTORE_HTTP_\d+$|^WRONG_SOURCE$|^WRONG_TARGET$|^EMPTY_SOURCE$|^INVALID_PATH$/.test(e.message)?e.message:e.code||'IMPORT_ERROR'));
+            console.error('Falha: '+(/^FIRESTORE_HTTP_\d+$|^BASELINE_ALREADY_EXISTS$|^WRONG_SOURCE$|^WRONG_TARGET$|^EMPTY_SOURCE$|^INVALID_PATH$/.test(e.message)?e.message:e.code||'IMPORT_ERROR'));
             console.log('Commit confirmado: '+committed);
             process.exitCode=1;
           }finally{
