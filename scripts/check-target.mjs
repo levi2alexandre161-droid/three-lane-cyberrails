@@ -39,6 +39,7 @@ async function verifyEdge() {
   }
   const after = await (await read("", "application/json")).json();
   if (after.version !== meta.version || after.id !== meta.id) throw Error("EDGE_CHANGED");
+  const differences = [];
   let ok = meta.status === "ACTIVE" && meta.verify_jwt === false;
   for (const path of [
     "cyberrails-api/index.ts",
@@ -71,10 +72,13 @@ async function verifyEdge() {
             .join(", ")
             .slice(0, 1200),
       );
-    if (!same) ok = false;
+    if (!same) { ok = false; differences.push(name); }
     files.delete(name);
   }
-  if (!ok || files.size) throw Error("EDGE_REVIEW_REQUIRED");
+  if (!ok || files.size) {
+    console.error("::error::Source differences: " + JSON.stringify({ differences, extra: [...files.keys()].map(k => k.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0,80)) }));
+    throw Error("EDGE_REVIEW_REQUIRED");
+  }
 }
 
 async function verifyDb() {
