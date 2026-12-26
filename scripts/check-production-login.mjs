@@ -54,13 +54,17 @@ try {
       connectionTimeoutMillis: 15000, statement_timeout: 15000,
     });
     await db.connect();
+    stage = "PROMO_TEST_PROFILE";
     const profile = await call("profile.ensure");
     if (!profile.ok) throw Error("HTTP_" + profile.status);
     if ((await profile.json()).profile?.coins !== 0) throw Error("NONEMPTY_TEST_PROFILE");
+    stage = "PROMO_TEST_CODE";
     await db.query(`
       insert into cyberrails_game.codes
-        (id,reward_coins,reward_tokens,active,uses,max_uses,created_by,created_at,expires_at,original_fields)
-      values ($1,17,2,true,0,1,$2,now()::text,(now() + interval '3 minutes')::text,'{}'::jsonb)
+        (id,reward_coins,reward_tokens,active,uses,max_uses,created_by,created_at,expires_at,
+          reward_skins,reward_capes,reward_trails,original_fields)
+      values ($1,17,2,true,0,1,$2,now()::text,(now() + interval '3 minutes')::text,
+          '{}'::text[],'{}'::text[],'{}'::text[],'{}'::jsonb)
     `, [code, uid]);
     stage = "PROMO_TEST_REDEEM";
     const redeemed = await call("code.redeem", { code });
@@ -78,7 +82,8 @@ try {
 
 } catch (e) {
   failed = true;
-  const detail = /^HTTP_[0-9]{3}$/.test(e.message) ? e.message : "CHECK_FAILED";
+  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE)$/.test(e.message)
+    ? e.message : /^[0-9A-Z]{5}$/.test(e.code ?? "") ? "SQLSTATE_" + e.code : "CHECK_FAILED";
   console.error("::error::" + stage + " " + detail);
 } finally {
   if (db) {
