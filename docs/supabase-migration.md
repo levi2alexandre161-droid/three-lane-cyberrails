@@ -22,5 +22,27 @@ Store original Firestore REST typed fields in payload, including integerValue st
 - Firebase token integration requires verified issuer and subject. Resolve authenticated role claims for existing and future users without assuming deployed Firebase Cloud Functions.
 - Do not merge until build, security and migration reconciliation tests pass.
 
-## Current state
-Private staging table created and verified empty, with RLS enabled and no anon/authenticated read privileges. Export/import tooling and final application schema remain pending.
+## Verificação de 26/12/2026
+
+Branch `migration/supabase-hybrid`, com a remoção da tela de manutenção da main em `7a4d142`. A versão publicada informada é a v3. A confirmação independente da versão e a comparação do fonte continuam pendentes.
+
+| Auditoria | Resultado |
+| --- | --- |
+| [Comparação por caminho e conteúdo](https://github.com/levi2alexandre161-droid/three-lane-cyberrails/actions/runs/51892951224) | Firestore às 03:55:19 UTC e base de importação com 3.814 documentos. Todos presentes no destino com os mesmos campos originais. O destino tinha mais 20 partidas e uma linha de ranking. |
+| [Tabelas e saldos](https://github.com/levi2alexandre161-droid/three-lane-cyberrails/actions/runs/51893515009) | 29 tabelas com RLS, sem concessões de INSERT, UPDATE ou DELETE para anon/authenticated. 147 perfis, 3.228 partidas, 88 linhas no ranking, 8 códigos, 75 recibos. |
+| [Testes e contrato](https://github.com/levi2alexandre161-droid/three-lane-cyberrails/actions/runs/51893220224) | Compilação, TypeScript, testes, emuladores e banco descartável aprovados nessa execução. A função ativa respondeu 401 às consultas públicas de mapas, anúncios e eventos. |
+
+A comparação usa duas leituras independentes, cada uma consistente internamente. Refazer perto da troca de versão. Não houve escrita nos bancos de produção. O script de importação inicial desta branch recusa uma base já preenchida.
+
+### Pendências de dados
+
+- As colunas SQL podem mudar sem atualizar `original_fields`. A igualdade dos documentos não basta. Das 20 partidas adicionais, 14 terminaram. As recompensas registradas explicam as variações de moedas, tokens e contagem de partidas dos perfis originais. O inventário conferido não perdeu itens da importação.
+- Quatro recordes divergem do maior valor entre a base e as novas partidas concluídas elegíveis. Três estão abaixo do original. Os valores normalizados de perfil e ranking coincidem. Antes de qualquer ajuste, conferir unidades, partidas sem ranking, moderação, recibos e a implementação publicada. Não recalcular cegamente máximos históricos após uma moderação.
+- Há 36 resgates cujos códigos já faltavam na origem e três códigos ativos com contadores abaixo do número de recibos. As contagens de usos coincidem com a origem. Preservar recibos, verificar eventuais reedições e manter bloqueado o reaproveitamento de identificadores com histórico. A API candidata considera também os recibos para aplicar o limite de um código.
+- Manter `offline_stats` local e a linha histórica de `offline_ranking` preservada. O jogo não envia recordes locais ao Top Global.
+
+### Superfície de migração
+
+A API fica em `supabase/functions/cyberrails-api`. O navegador usa a URL explícita do Cyber Rails1 e o ID token do Firebase. O servidor valida assinatura, emissor, público, validade e UID. O acesso público fica limitado a mapas publicados, anúncios ativos, evento/aviso, ranking e insígnias públicas. O transporte consulta atualizações sociais e de avisos periodicamente quando a página está visível e online. As salas e os movimentos do X1 continuam no RTDB.
+
+Para reversão explícita permanecem imports de Firestore em `src/lib/{firebase,api,data,insignias,promoters}.ts`, `src/game/Game.tsx`, `src/game/online/friends.ts`, `src/routes/_authenticated/admin.tsx` e `firebase/functions/index.js`. O modo híbrido bloqueia `db()` no cliente. Os outros usos estão nos testes, emuladores e ferramentas de origem. Ver [critérios de publicação](hybrid-release-gates.md).

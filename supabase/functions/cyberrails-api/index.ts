@@ -93,7 +93,12 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
           if (c.expires_at && !(Date.parse(c.expires_at)>Date.now())) return {error:"Código expirado"};
           const existing = await tx`SELECT uid FROM cyberrails_game.redemptions WHERE code_id=${code} AND uid=${user.uid}`;
           if (existing.length) return {error:"Código já resgatado"};
-          if (c.max_uses!==null && Number(c.uses)>=Number(c.max_uses)) return {error:"Limite de usos atingido"};
+          if (c.max_uses !== null) {
+            // Imported counters can lag behind receipts. Do not exceed either limit or rewrite history.
+            const [history] = await tx`SELECT count(*) AS total FROM cyberrails_game.redemptions WHERE code_id=${code}`;
+            if (Math.max(Number(c.uses), Number(history.total)) >= Number(c.max_uses))
+              return {error:"Limite de usos atingido"};
+          }
           const coins=Number(c.reward_coins),tokens=Number(c.reward_tokens),balance=Number(p.coins)+coins,gifts=Number(p.christmas_tokens)+tokens,uses=Number(c.uses)+1;
           if (![coins,tokens,balance,gifts,uses].every(n=>Number.isSafeInteger(n)&&n>=0)) return {error:"Recompensa inválida"};
           const skin=c.reward_skin,map=c.reward_map,skins=c.reward_skins??[],capes=c.reward_capes??[],trails=c.reward_trails??[];
@@ -284,7 +289,7 @@ export function handler(sql: postgres.Sql | undefined, verify = verifyFirebaseUs
  };
 }
 
-if (import.meta.main) {
+if (import.meta.main || Deno.env.has("DENO_DEPLOYMENT_ID")) {
   const url=Deno.env.get("SUPABASE_DB_URL");
   Deno.serve(handler(url ? postgres(url, {max:2,connect_timeout:10,idle_timeout:5,prepare:false}) : undefined));
 }

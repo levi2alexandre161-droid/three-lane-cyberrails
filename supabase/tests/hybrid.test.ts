@@ -165,6 +165,10 @@ Deno.test(
       });
       await call("a", "code.redeem", { code: "TEST" });
       await call("a", "code.redeem", { code: "TEST" }, 409);
+      await own("admin.code.create", { code: "OLD", reward_coins: 100, max_uses: 1 });
+      await sql`insert into cyberrails_game.redemptions(code_id,uid,original_fields) values('OLD','a','{}')`;
+      await call("b", "code.redeem", { code: "OLD" }, 409);
+      assert.equal((await call("b","profile.get")).coins, 0);
       await own("admin.announcement.create", { title: "Teste", body: "Mensagem" });
       await own("admin.event", { kind: "shield" });
       await call("a", "promoter.live", { message: "Live" });
@@ -216,6 +220,9 @@ Deno.test(
         runs.push(run.id);
         await call(uid, "run.finish", { runId: run.id, ms: uid === "a" ? 3000 : 1000 });
       }
+      assert.equal((await call("a", "profile.get")).best_time_ms, 40003);
+      assert.equal(Number((await sql.unsafe(report))[0].best_unexplained), 0);
+      assert.equal(Number((await sql`select best_time_ms from cyberrails_game.ranking where uid='a'`)[0].best_time_ms), 40003);
       const room = {
         host: "a",
         guest: "b",

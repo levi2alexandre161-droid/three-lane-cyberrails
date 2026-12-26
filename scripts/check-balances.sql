@@ -12,6 +12,8 @@ with original as (
 ), earned as (
   select user_id, count(finished_at) as finished, sum(reward) filter(where finished_at is not null) as rewards,
     sum((original_fields->'tokens'->>'integerValue')::numeric) as tokens,
+    (array_agg(duration_ms order by finished_at::timestamptz desc,id)
+      filter(where finished_at is not null))[1] as last_duration,
     max(duration_ms) filter(where finished_at is not null and coalesce(original_fields->'no_rank'->>'booleanValue','false')='false') as best
   from recent group by user_id
 ), receipts as (
@@ -37,6 +39,14 @@ select
   count(*) filter(where p.christmas_tokens is distinct from o.tokens+coalesce(e.tokens,0)) as tokens_unexplained_by_runs,
   count(*) filter(where p.runs_count is distinct from o.runs+coalesce(e.finished,0)) as runs_unexplained,
   count(*) filter(where p.best_time_ms is distinct from greatest(o.best,e.best)) as best_unexplained,
+  count(*) filter(where p.best_time_ms<>greatest(o.best,e.best) and p.best_time_ms=e.last_duration) as matches_last_instead,
+  count(*) filter(where p.best_time_ms<>greatest(o.best,e.best) and p.best_time_ms=e.best) as matches_recent_max_instead,
+  count(*) filter(where p.best_time_ms<>greatest(o.best,e.best) and p.best_time_ms=0) as unexpected_zero,
+  count(*) filter(where p.best_time_ms<>greatest(o.best,e.best) and p.best_time_ms>0 and
+    (p.best_time_ms=floor(greatest(o.best,e.best)/1000) or p.best_time_ms=greatest(o.best,e.best)*1000)) as possible_unit_change,
+  count(*) filter(where p.best_time_ms<>greatest(o.best,e.best) and p.best_time_ms>greatest(o.best,e.best)) as unexpected_higher,
+  count(*) filter(where p.best_time_ms<o.best and exists(select 1 from cyberrails_game.runs h
+    where h.user_id=p.uid and h.duration_ms=o.best and h.finished_at is not null)) as lower_with_historical_run,
   count(*) filter(where p.owned_skins is null or p.owned_maps is null or p.owned_trails is null) as null_inventory,
   count(*) filter(where exists(
     select 1 from unnest(array['owned_skins','owned_maps','owned_trails','owned_capes','owned_holiday_badges']) as k
