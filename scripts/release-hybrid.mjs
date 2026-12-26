@@ -40,9 +40,12 @@ let deployed = false;
 try {
   assert(token, "MISSING_TOKEN");
   const applyRelease = process.env.CYBER_APPLY_RELEASE === "true";
+  const hotfix = process.env.CYBER_RUN_SAVE_HOTFIX === "true";
+  const expectedVersion = hotfix ? 4 : 3;
+  const expectedHash = hotfix ? "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" : expectedV3Hash;
   const before = await (await management("", "application/json")).json();
-  assert(before.slug === "cyberrails-api" && before.version === 3 && before.status === "ACTIVE" &&
-    before.verify_jwt === false, "EXPECTED_V3");
+  assert(before.slug === "cyberrails-api" && before.version === expectedVersion && before.status === "ACTIVE" &&
+    before.verify_jwt === false, "UNEXPECTED_ACTIVE_VERSION");
   const form = await (await management("/body", "multipart/form-data")).formData();
   const entries = [...form].filter(([key, part]) =>
     (part.name || key).replaceAll("\\", "/").split("/").at(-1) === "index.ts"
@@ -51,29 +54,32 @@ try {
   const part = entries[0][1];
   const source = typeof part === "string" ? part : await part.text();
   const actualV3Hash = createHash("sha256").update(source).digest("hex");
-  assert(actualV3Hash === expectedV3Hash, "V3_PACKAGE_CHANGED");
+  assert(actualV3Hash === expectedHash, "ACTIVE_PACKAGE_CHANGED");
 
-  const url = new URL(process.env.SUPABASE_DATABASE_URL);
-  assert(decodeURIComponent(url.username) === "postgres." + project &&
-    url.hostname === "aws-1-us-east-2.pooler.supabase.com" && url.port === "5432", "WRONG_DATABASE");
-  url.search = "";
-  client = new pg.Client({ connectionString: url.toString(), ssl: {
-    ca: process.env.SUPABASE_CA_CERT.trim(), rejectUnauthorized: true,
-  }, connectionTimeoutMillis: 15000, statement_timeout: 20000 });
-  await client.connect();
-  await client.query("BEGIN");
-  await client.query("SET LOCAL lock_timeout = '4s'");
-  await client.query("SET LOCAL idle_in_transaction_session_timeout = '150s'");
-  await client.query(`LOCK TABLE cyberrails_game.profiles, cyberrails_game.runs, cyberrails_game.ranking,
-    cyberrails_game.ranking_cache, cyberrails_game.game_suspensions,
-    cyberrails_import.documents IN SHARE ROW EXCLUSIVE MODE`);
-  const review = await client.query(apply, [10, 7]);
-  const row = review.rows[0];
-  assert(row.candidates === 10 && row.profiles === 10 && row.ranking === 10, "COUNTS_CHANGED");
-  const remaining = await client.query("select count(*)::int as n from (" + detect + ") r");
-  assert(remaining.rows[0].n === 0, "RECORDS_STILL_DIVERGE");
-  annotations("Dez recordes validados na transação de produção.");
+  if (!hotfix) {
+    const url = new URL(process.env.SUPABASE_DATABASE_URL);
+    assert(decodeURIComponent(url.username) === "postgres." + project &&
+      url.hostname === "aws-1-us-east-2.pooler.supabase.com" && url.port === "5432", "WRONG_DATABASE");
+    url.search = "";
+    client = new pg.Client({ connectionString: url.toString(), ssl: {
+      ca: process.env.SUPABASE_CA_CERT.trim(), rejectUnauthorized: true,
+    }, connectionTimeoutMillis: 15000, statement_timeout: 20000 });
+    await client.connect();
+    await client.query("BEGIN");
+    await client.query("SET LOCAL lock_timeout = '4s'");
+    await client.query("SET LOCAL idle_in_transaction_session_timeout = '150s'");
+    await client.query(`LOCK TABLE cyberrails_game.profiles, cyberrails_game.runs, cyberrails_game.ranking,
+      cyberrails_game.ranking_cache, cyberrails_game.game_suspensions,
+      cyberrails_import.documents IN SHARE ROW EXCLUSIVE MODE`);
+    const review = await client.query(apply, [10, 7]);
+    const row = review.rows[0];
+    assert(row.candidates === 10 && row.profiles === 10 && row.ranking === 10, "COUNTS_CHANGED");
+    const remaining = await client.query("select count(*)::int as n from (" + detect + ") r");
+    assert(remaining.rows[0].n === 0, "RECORDS_STILL_DIVERGE");
+    annotations("Dez recordes validados na transação de produção.");
+  }
   if (!applyRelease) {
+    assert(!hotfix, "HOTFIX_NEEDS_RELEASE_MODE");
     await client.query("ROLLBACK");
     annotations("Ensaio concluído com rollback. Função e dados preservados.");
   } else {
@@ -102,8 +108,9 @@ try {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
-    await client.query("COMMIT");
-    annotations("Função v" + after.version + " ativa. Dez recordes conciliados e rotas públicas verificadas.");
+    if (client) await client.query("COMMIT");
+    annotations("Função v" + after.version + (hotfix ? " ativa. Correção de salvamento publicada e rotas públicas verificadas." :
+      " ativa. Dez recordes conciliados e rotas públicas verificadas."));
   }
 } catch (error) {
   if (client) await client.query("ROLLBACK").catch(() => {});

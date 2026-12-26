@@ -202,10 +202,10 @@ export function handler(
         return result ? reply(200,{ok:true}) : reply(409,{error:"GIFT_UNAVAILABLE"});
       }
       if (body.action === "run.finish") {
-        const { runId, ms, stars = 0, tokens = 0, noRank=false, collected=0 } = body.input ?? {};
+        const { runId, ms, survivalMs = ms, stars = 0, tokens = 0, noRank=false, collected=0 } = body.input ?? {};
         if(typeof noRank!=="boolean" || !Number.isSafeInteger(collected) || collected<0) return reply(400,{error:"INVALID_RUN"});
         if((noRank || collected>0) && !owner(user)) return reply(403,{error:"ACCESS_DENIED"});
-        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","stars","tokens","noRank","collected"].includes(k))) return reply(400,{error:"INVALID_RUN"});
+        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(survivalMs) || survivalMs < ms || !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","survivalMs","stars","tokens","noRank","collected"].includes(k))) return reply(400,{error:"INVALID_RUN"});
         const result = await sql.begin(async tx => {
           const p = await lockProfile(tx, user.uid);
           if (!p) return null;
@@ -215,22 +215,24 @@ export function handler(
           if (run.finished_at) {
             const receipt=run.original_fields?.hybrid_receipt;
             if(!receipt || receipt.ms!==ms || receipt.stars!==stars || receipt.tokens!==tokens ||
-               receipt.noRank!==noRank || receipt.collected!==collected) return null;
+               (receipt.survivalMs ?? receipt.ms)!==survivalMs || receipt.noRank!==noRank || receipt.collected!==collected) return null;
             return receipt.result;
           }
           const elapsed = Number(run.elapsed);
-          if (!Number.isFinite(elapsed) || ms > elapsed + 10000 || (stars > 0 && (ms < 2500 || stars*1000 > ms*6 || stars*1000 > elapsed*6))) return null;
+          if (!Number.isFinite(elapsed) || survivalMs > elapsed + 10000) return null;
+          // The ranking clock can stop while survival and pickups continue.
+          const verifiedMs = Math.max(0, Math.min(survivalMs, elapsed));
+          const creditedStars = verifiedMs < 2500 ? 0 : Math.min(stars, Math.floor(verifiedMs * 6 / 1000));
           const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
-          let earned = tokens;
+          let earned = paid;
           if (run.original_fields.christmas_map) {
             const active = await tx`SELECT id FROM cyberrails_game.active_christmas_runs WHERE id=${user.uid} AND original_fields->'run'->>'stringValue'=${runId}`;
-            if (!active.length) earned = paid;
-            if (earned < paid || earned*20000 > ms || earned*20000 > elapsed) return null;
+            if (active.length) earned = Math.max(paid, Math.min(tokens, Math.floor(verifiedMs / 20000)));
           } else if (earned !== paid) return null;
           const giftTotal = Number(p.christmas_tokens)+earned-paid;
           if (!Number.isSafeInteger(giftTotal)) return null;
           const seconds = Math.floor(ms/1000);
-          const reward = Math.floor(seconds*Math.min(10,1+Math.floor(seconds/10)*0.5))+(stars+collected)*10;
+          const reward = Math.floor(seconds*Math.min(10,1+Math.floor(seconds/10)*0.5))+(creditedStars+collected)*10;
           const coins = Number(p.coins)+reward;
           const best = noRank ? Number(p.best_time_ms) : Math.max(Number(p.best_time_ms),ms);
           const count = Number(p.runs_count)+1;
@@ -240,8 +242,8 @@ export function handler(
           const outcome={reward,coins,best_time_ms:best,duration_ms:ms,new_record:!noRank && ms>Number(p.best_time_ms)};
           const runFields = {...run.original_fields,
             user_id:{stringValue:user.uid},started_at:{timestampValue:new Date(run.started_at).toISOString()},
-            hybrid_receipt:{ms,stars,tokens,noRank,collected,result:outcome},
-            ...(collected?{creator_coins:integer(collected)}:{}),...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(stars ? {stars:integer(stars)} : {})};
+            hybrid_receipt:{ms,survivalMs,stars,tokens,noRank,collected,result:outcome},
+            ...(collected?{creator_coins:integer(collected)}:{}),...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(creditedStars ? {stars:integer(creditedStars)} : {})};
           const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId},christmas_tokens:integer(giftTotal)};
           await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
           await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},christmas_tokens=${giftTotal},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;

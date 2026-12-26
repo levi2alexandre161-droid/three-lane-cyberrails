@@ -2,6 +2,9 @@ name: Cyber Rails - conciliar recordes e publicar API
 on:
   workflow_call:
     inputs:
+      save_hotfix:
+        type: boolean
+        default: false
       apply_release:
         type: boolean
         default: false
@@ -25,6 +28,7 @@ jobs:
       - run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund pg@8.16.3
       - name: Verificar versão e executar transação protegida
         env:
+          CYBER_RUN_SAVE_HOTFIX: ${{ inputs.save_hotfix }}
           CYBER_APPLY_RELEASE: ${{ inputs.apply_release }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}

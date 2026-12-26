@@ -302,6 +302,24 @@ Deno.test(
       assert.equal(migratedRun.original_fields.user_id.stringValue, "b");
       assert.equal(migratedRun.original_fields.duration_ms.integerValue, "1000");
 
+      const beforeWinter = await call("a", "profile.get");
+      const laterWinter = await call("a", "run.start", { christmasMap: map.id });
+      await sql`update cyberrails_game.runs set started_at=now()-interval '62 seconds' where id=${laterWinter.id}`;
+      await sql`update cyberrails_game.profiles set original_fields=original_fields-'last_gift' where uid='a'`;
+      await call("a", "run.gift", { runId: laterWinter.id, count: 1 });
+      const retryInput = { runId: laterWinter.id, ms: 10000, tokens: 3 };
+      const legacyResult = await call("a", "run.finish", retryInput);
+      assert.equal(legacyResult.new_record, false);
+      assert.equal(legacyResult.reward, 15);
+      assert.equal(legacyResult.coins, beforeWinter.coins + 15);
+      assert.deepEqual(await call("a", "run.finish", retryInput), legacyResult);
+      assert.equal((await call("a", "profile.get")).christmas_tokens, beforeWinter.christmas_tokens + 1);
+
+      const newClientWinter = await call("a", "run.start", { christmasMap: map.id });
+      await sql`update cyberrails_game.runs set started_at=now()-interval '62 seconds' where id=${newClientWinter.id}`;
+      await call("a", "run.finish", { runId: newClientWinter.id, ms: 10000, survivalMs: 60001, tokens: 99 }, 200);
+      assert.equal((await call("a", "profile.get")).christmas_tokens, beforeWinter.christmas_tokens + 4);
+
       const pending = await call("b", "run.start");
       const before = await call("b", "profile.get");
       await own("admin.suspend", { uid: "b", suspended: true });

@@ -5,7 +5,7 @@ on:
       operation:
         description: Operação
         type: choice
-        options: [audit, rehearse, release, login]
+        options: [audit, rehearse, release, login, save_hotfix]
         default: audit
 permissions:
   contents: read
@@ -30,10 +30,11 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/check-target.mjs
   release:
-    if: inputs.operation == 'rehearse' || inputs.operation == 'release'
+    if: inputs.operation == 'rehearse' || inputs.operation == 'release' || inputs.operation == 'save_hotfix'
     uses: ./.github/workflows/hybrid-release.yml
     with:
-      apply_release: ${{ inputs.operation == 'release' }}
+      apply_release: ${{ inputs.operation == 'release' || inputs.operation == 'save_hotfix' }}
+      save_hotfix: ${{ inputs.operation == 'save_hotfix' }}
     secrets: inherit
   login:
     if: inputs.operation == 'login'

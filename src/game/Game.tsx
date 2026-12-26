@@ -448,7 +448,7 @@ export function Game() {
       void runId.current.then(async (id) => {
         if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
         if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user), base.collected));
+        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user), base.collected, Math.max(ms, Math.floor(s.time * 1000))));
         if (error || !data) {
           return setResult({ ...base, saved: "failed" });
         }
