@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 
@@ -78,19 +77,22 @@ try {
     await client.query("ROLLBACK");
     annotations("Ensaio concluído com rollback. Função e dados preservados.");
   } else {
-    const deploy = spawnSync("supabase", ["functions", "deploy", "cyberrails-api", "--project-ref", project, "--use-api", "--no-verify-jwt"], {
-      timeout: 100000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (deploy.status !== 0) {
-      const output = deploy.stdout + "\n" + deploy.stderr;
-      const status = output.match(/(?:status(?: code)?[:]?[ ]*|\bHTTP\s+)([45][0-9]{2})\b/i)?.[1];
-      if (status) throw new Error("DEPLOY_HTTP_" + status);
-      if (/unauthorized|forbidden|permission|access token/i.test(output)) throw new Error("DEPLOY_ACCESS_DENIED");
-      if (/unknown flag|unknown command/i.test(output)) throw new Error("DEPLOY_UNSUPPORTED_CLI");
-      if (/docker|bundle|compile|entrypoint/i.test(output)) throw new Error("DEPLOY_BUNDLE_FAILED");
-      if (deploy.error?.code === "ETIMEDOUT") throw new Error("DEPLOY_TIMEOUT");
-      throw new Error("DEPLOY_CLI_FAILED");
+    const payload = new FormData();
+    payload.set("metadata", new Blob([JSON.stringify({
+      name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
+    })], { type: "application/json" }));
+    for (const path of [
+      "cyberrails-api/index.ts", "cyberrails-api/community.ts", "cyberrails-api/rewards.ts",
+      "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
+    ]) {
+      const file = new URL("../supabase/functions/" + path, import.meta.url);
+      payload.append("file", new Blob([readFileSync(file)], { type: "application/typescript" }), path);
     }
+    const response = await fetch(`https://api.supabase.com/v1/projects/${project}/functions/deploy?slug=cyberrails-api`, {
+      method: "POST", headers: { Authorization: "Bearer " + token }, body: payload,
+      signal: AbortSignal.timeout(100000), redirect: "error",
+    });
+    assert(response.ok, "DEPLOY_HTTP_" + response.status);
     deployed = true;
     const after = await (await management("", "application/json")).json();
     assert(after.version > before.version && after.status === "ACTIVE" && after.verify_jwt === false, "DEPLOY_NOT_ACTIVE");
