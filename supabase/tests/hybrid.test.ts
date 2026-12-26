@@ -18,6 +18,7 @@ Deno.test(
       await admin`create database ${admin(db)}`;
       await sql`create schema cyberrails_game`;
       for (const name of [
+        "offline_ranking",
         "game_suspensions",
         "user_roles",
         "player_badges",
@@ -47,13 +48,23 @@ Deno.test(
       equipped_skin text,equipped_map text,equipped_trail text,equipped_cape text,equipped_badge text,christmas_tokens bigint,created_at text,original_fields jsonb)`;
       await sql`create table cyberrails_game.ranking(uid text primary key,display_name text,best_time_ms numeric,equipped_skin text,original_fields jsonb)`;
       await sql`create table cyberrails_game.runs(id text primary key,user_id text,started_at text,finished_at text,duration_ms numeric,reward bigint,original_fields jsonb)`;
-      await sql`create table cyberrails_game.codes(id text primary key,active boolean,uses int,max_uses int,expires_at text,created_at text,created_by text,
+      await sql`create table cyberrails_game.codes(id text primary key,active boolean,uses bigint,max_uses bigint,expires_at text,created_at text,created_by text,
       reward_coins bigint,reward_tokens bigint,reward_skin text,reward_map text,reward_skins text[],reward_capes text[],reward_trails text[],original_fields jsonb)`;
       await sql`create table cyberrails_game.redemptions(code_id text,uid text,redeemed_at text,original_fields jsonb,primary key(code_id,uid))`;
       await sql`create table cyberrails_game.maps(id text primary key,name text,sky_color text,fog_color text,ground_color text,accent_color text,train_color text,
         speed_mul numeric,is_free boolean,published boolean,created_at text,original_fields jsonb)`;
       await sql`create table cyberrails_game.announcements(id text primary key,title text,body text,active boolean,created_at text,original_fields jsonb)`;
 
+      await sql`create schema cyberrails_import`;
+      await sql`create table cyberrails_import.documents(source_path text primary key,collection_path text,document_id text,payload jsonb)`;
+      const invalid = await handler(sql)(
+        new Request("http://localhost", {
+          method: "POST",
+          headers: { Authorization: "Bearer malformed" },
+          body: JSON.stringify({ action: "session.check" }),
+        }),
+      );
+      assert.equal(invalid.status, 401);
       const api = handler(sql, async (req) => {
         const uid = req.headers.get("authorization")?.slice(7);
         if (!uid) throw new Error();
@@ -79,11 +90,23 @@ Deno.test(
       const own = (action: string, input = {}) => call(ownerId, action, input);
       await call("", "profile.get", {}, 401);
       await call("a", "admin.count", {}, 403);
+      await sql`insert into cyberrails_game.redemptions(code_id,uid,original_fields) values('HISTORIC','a','{}')`;
+      await call(
+        ownerId,
+        "admin.code.create",
+        { code: "HISTORIC", reward_coins: 1, max_uses: 1 },
+        409,
+      );
       await call("a", "owner.balance", { kind: "coins" }, 403);
       await call("a", "profile.ensure", { uid: "b" }, 400);
       await call("a", "unknown", {}, 404);
       for (const uid of ["a", "b", ownerId]) await call(uid, "profile.ensure");
       assert.equal(await own("admin.count"), 3);
+      await sql`insert into cyberrails_import.documents select 'profiles/'||uid,'profiles',uid,original_fields from cyberrails_game.profiles`;
+      const report = await Deno.readTextFile(
+        new URL("../../scripts/check-balances.sql", import.meta.url),
+      );
+      assert.equal(Number((await sql.unsafe(report))[0].runs_unexplained), 0);
       assert.equal((await own("account.permissions")).admin, true);
       await own("admin.coins", { uid: "a", amount: 50000 });
       await call("a", "profile.ensure");

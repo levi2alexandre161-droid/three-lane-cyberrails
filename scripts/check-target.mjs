@@ -125,6 +125,14 @@ async function verifyDb() {
       "select count(*)::int as n from cyberrails_import.documents",
     );
     notice("Staging: " + staging.rows[0].n);
+    const report = await client.query(readFileSync("scripts/check-balances.sql", "utf8"));
+    notice("Contagens de conciliação: " + JSON.stringify(report.rows[0]));
+    const constraints =
+      await client.query(`select c.relname as table_name, string_agg(pg_get_constraintdef(k.oid),',') as detail
+        from pg_constraint k join pg_class c on c.oid=k.conrelid
+        join pg_namespace n on n.oid=c.relnamespace where n.nspname='cyberrails_game'
+        and k.contype in ('p','u','f') group by c.relname`);
+    notice("Chaves: " + constraints.rows.map((r) => r.table_name + " " + r.detail).join(" / "));
     await client.query("ROLLBACK");
     if (!rows.length || risks.length) throw Error("CHECK_PERMISSIONS");
   } finally {

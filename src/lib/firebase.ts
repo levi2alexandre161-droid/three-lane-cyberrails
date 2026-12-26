@@ -1,5 +1,6 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
+import { hybridEnabled } from "./backend-mode";
 import { getFirestore } from "firebase/firestore";
 import { getDatabase } from "firebase/database";
 
@@ -18,5 +19,9 @@ const firebaseConfig = {
 // Created on first use, in the browser only: nothing here may run at module scope on the server.
 const app = () => (getApps().length ? getApp() : initializeApp(firebaseConfig));
 export const auth = () => getAuth(app());
-export const db = () => getFirestore(app());
+// Explicit rollback only. A failed Edge request must never turn into a second write.
+export const db = () => {
+  if (hybridEnabled) throw new Error("Firestore desativado no modo Supabase.");
+  return getFirestore(app());
+};
 export const realtime = () => getDatabase(app());

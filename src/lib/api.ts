@@ -151,7 +151,7 @@ const pending = new Map<string, Promise<void>>();
 
 /** Creates the profile on first sign-in and gives the owner's account the admin role. */
 export function ensureAccount(user: User): Promise<void> {
-  if (hybridEnabled) return hybridRequest<void>("profile.ensure", {}, user.uid).then(() => {});
+  if (hybridEnabled) return hybridRequest("profile.ensure", {}, user.uid).then(() => {});
   const running = pending.get(user.uid);
   if (running) return running;
   const job = (async () => {
@@ -317,7 +317,7 @@ async function equipHybridItem(uid:string,kind:string,id:string|null):Promise<vo
 }
 
 export function buySkin(uid: string, skin: string): Promise<number> {
-  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest<{coins:number}>("shop.purchase",{kind:"skin",id:skin}).then(r=>r.coins); }
+  if (hybridEnabled) return hybridRequest<{coins:number}>("shop.purchase", {kind:"skin", id:skin}, uid).then(r=>r.coins);
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const row = skinRow(skin);
@@ -349,7 +349,7 @@ export function equipSkin(uid: string, skin: string): Promise<void> {
 }
 
 export function purchaseExtra(uid: string, item: { trail: string } | { exchange: ChristmasOffer }) {
-  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase","trail" in item?{kind:"trail",id:item.trail}:{kind:"exchange",id:item.exchange}).then(()=>{}); }
+  if (hybridEnabled) return hybridRequest("shop.purchase", "trail" in item ? {kind:"trail", id:item.trail} : {kind:"exchange", id:item.exchange}, uid).then(()=>{});
   return runTransaction(db(), async (tx) => {
     const p = await myProfile(tx, uid);
     const next: Partial<Profile> = {};
@@ -385,7 +385,7 @@ const holidayItems = {
 } as const;
 
 export function buyHolidayItem(uid: string, kind: keyof typeof holidayItems, id: string) {
-  if (hybridEnabled) { if (auth().currentUser?.uid !== uid) return Promise.reject(new GameError("Conta inválida")); return hybridRequest("shop.purchase",{kind:"holiday."+kind,id}).then(()=>{}); }
+  if (hybridEnabled) return hybridRequest("shop.purchase", {kind:"holiday."+kind, id}, uid).then(()=>{});
   return runTransaction(db(), async (tx) => {
     if (!christmasOpen(Date.now())) throw new GameError("Compras do evento indisponíveis.");
     const { items, field } = holidayItems[kind];

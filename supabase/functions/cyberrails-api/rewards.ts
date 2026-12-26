@@ -63,6 +63,12 @@ export async function createCode(
     now = new Date();
   const id = text(i.code, 40).toUpperCase();
   requireThat(id.length >= 3 && !/[/.]/.test(id));
+  // Firestore retains subcollection receipts even after deleting a code.
+  requireThat(
+    !(await tx`select 1 from cyberrails_game.redemptions where code_id=${id} limit 1`).length,
+    409,
+    "Código já utilizado.",
+  );
   const reward_skins: string[] = [],
     reward_capes: string[] = [],
     reward_trails: string[] = [];
