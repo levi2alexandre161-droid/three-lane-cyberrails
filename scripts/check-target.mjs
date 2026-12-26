@@ -127,6 +127,16 @@ async function verifyDb() {
     notice("Staging: " + staging.rows[0].n);
     const report = await client.query(readFileSync("scripts/check-balances.sql", "utf8"));
     notice("Contagens de conciliação: " + JSON.stringify(report.rows[0]));
+    const recordSql = readFileSync("scripts/record-reconciliation.sql", "utf8");
+    const cases = await client.query(`select count(*)::int as candidates,
+       count(*) filter (where current_best < proposed)::int as increases,
+       count(*) filter (where current_best=0 and imported_best=0 and recent_best>0)::int as first_record,
+       count(*) filter (where current_best<imported_best and imported_rank=imported_best and imported_run)::int as historical_proof,
+       count(*) filter (where original_matches and matches_v3_min and v3_finished>0)::int as v3_signature,
+       count(*) filter (where coalesce(current_rank,0)=current_best)::int as rank_matches,
+       count(*) filter (where suspended)::int as suspended
+       from (${recordSql}) as records`);
+    notice("Diagnóstico de recordes: " + JSON.stringify(cases.rows[0]));
     const constraints =
       await client.query(`select c.relname as table_name, string_agg(pg_get_constraintdef(k.oid),',') as detail
         from pg_constraint k join pg_class c on c.oid=k.conrelid
