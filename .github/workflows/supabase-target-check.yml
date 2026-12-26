@@ -5,7 +5,7 @@ on:
       operation:
         description: Operação
         type: choice
-        options: [audit, rehearse, release]
+        options: [audit, rehearse, release, login]
         default: audit
 permissions:
   contents: read
@@ -35,3 +35,19 @@ jobs:
     with:
       apply_release: ${{ inputs.operation == 'release' }}
     secrets: inherit
+  login:
+    if: inputs.operation == 'login'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund firebase-admin@13.6.0
+      - name: Verificar autenticação de produção com conta temporária
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node scripts/check-production-login.mjs
