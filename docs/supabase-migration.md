@@ -52,3 +52,11 @@ Para reversão explícita permanecem imports de Firestore em `src/lib/{firebase,
 A candidata mantém os campos `authenticated` e `suspended` da consulta de sessão, os envelopes legados de perfil e ranking e os aliases `codeId` e `id` no resgate. O cliente da branch continua recebendo o perfil direto, o Top 100 compartilhado por cinco minutos e a posição pessoal. No resgate, `coins` e `tokens` indicam o valor do prêmio conforme o jogo original. Os novos `balance` e `token_balance` indicam o saldo após a operação.
 
 Uma partida aberta pela v3 pode ser concluída uma única vez e registrar os campos que faltavam. Uma partida já concluída sem recibo da nova API é rejeitada em um reenvio para evitar pagamento duplicado. Os dados históricos permanecem disponíveis para conciliação.
+
+### Conciliação dos quatro recordes
+
+A [consulta ao destino](https://github.com/levi2alexandre161-droid/three-lane-cyberrails/actions/runs/51895436911) confirmou a assinatura da v3 nos quatro casos. Três propostas recuperam marcas presentes no perfil e ranking importados, comprovadas por partidas concluídas no histórico. A quarta eleva uma marca inicial de zero ao maior tempo elegível das partidas novas. As quatro propostas são aumentos e nenhuma conta está suspensa.
+
+A consulta em `scripts/record-reconciliation.sql` calcula os candidatos. `scripts/apply-record-reconciliation.sql` aplica o plano no banco isolado se os quatro casos ainda corresponderem às evidências. O teste de integração confirma que os valores coincidem em perfil, ranking e `original_fields`, que moedas, tokens, inventário e partidas permanecem iguais e que uma segunda execução gera zero alterações. Uma suspensão posterior impede a operação inteira.
+
+A consulta em produção foi somente leitura. A v3 ainda pode baixar as marcas de novo. Durante a troca, após bloquear essa rota de escrita e preservar um backup, executar a conciliação dentro de uma única transação. Bloquear gravações concorrentes nas tabelas consultadas e atualizadas e recalcular o plano dentro da transação. Confirmar exatamente quatro perfis e quatro linhas de ranking atualizados e zero divergências restantes na consulta. Se qualquer contagem divergir, fazer rollback e revisar o estado atual. Invalidar apenas o cache `hybrid_global`. Preservar recibos, inventário, histórico de partidas e a cópia imutável de origem.

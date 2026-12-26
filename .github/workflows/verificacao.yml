@@ -77,7 +77,7 @@ jobs:
           initdb -D "$TEST_PG_SOCKET/data" --auth-host=reject --auth-local=trust --locale=C --encoding=UTF8
           pg_ctl -D "$TEST_PG_SOCKET/data" -l "$TEST_PG_SOCKET/log" -o "-p 55432 -k $TEST_PG_SOCKET -h ''" start
           trap 'pg_ctl -D "$TEST_PG_SOCKET/data" stop' EXIT
-          deno test --no-config --no-lock --node-modules-dir=none -A supabase/tests/hybrid.test.ts
+          deno test --no-config --no-lock --node-modules-dir=none -A supabase/tests/hybrid.test.ts supabase/tests/record-reconciliation.test.ts
 
   public-contract:
     if: ${{ !inputs.emulators_only }}
