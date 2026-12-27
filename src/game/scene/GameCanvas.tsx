@@ -16,6 +16,7 @@ import {
   type SimState,
 } from "../sim/sim";
 import { Character, type Motion } from "./Character";
+import { HoverboardModel, RocketModel } from "./SoloGear";
 import { Entities, starShape } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
@@ -67,6 +68,8 @@ function Stepper({
 }: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
+  const rocketGear = useRef<Group>(null);
+  const boardGear = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
   const ring = useRef<MeshBasicMaterial>(null);
   const stars = useRef<Group>(null);
@@ -173,6 +176,10 @@ function Stepper({
         shield.current.rotation.y = s.time * 3 * factor;
       }
     }
+    const showGear = !s.dead && (phase.current === "running" || phase.current === "paused");
+    const flying = (s.solo?.rocketUntil ?? 0) > s.time;
+    if (rocketGear.current) rocketGear.current.visible = showGear && flying;
+    if (boardGear.current) boardGear.current.visible = showGear && !flying && (s.solo?.boardUntil ?? 0) > s.time;
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
       stars.current.position.y = s.slideT > 0 && grounded(s) ? 1.45 : starHeight;
@@ -238,6 +245,10 @@ function Stepper({
   return (
     <>
       <group ref={player}>
+        <group ref={boardGear} visible={false}><HoverboardModel /></group>
+        <group ref={rocketGear} visible={false} position={[0, 0.96, 0.59]}>
+          <RocketModel flying />
+        </group>
         <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} />
         {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>

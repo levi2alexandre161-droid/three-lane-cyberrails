@@ -42,9 +42,13 @@ const COIN_SPACING = 1.6;
 const MAX_APPROACH = 14;
 export const BARRIER_POOL = 14;
 
-export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token";
+export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token" | "rocket";
 export type DeathCause = "coin" | "train" | "obstacle";
 export type Action = "left" | "right" | "jump" | "slide";
+export const TRAINING_LABELS = { nerdola: "Nerdola", rows: "Três fileiras", "rows-bar": "Três fileiras com barreira", mixed: "Mista" } as const;
+export type TrainingMode = keyof typeof TRAINING_LABELS;
+const BOARD_DURATION = 12;
+const ROCKET_DURATION = 6;
 
 export interface Entity {
   id: number;
@@ -66,6 +70,7 @@ export interface Entity {
   ramp?: number | undefined; // horizontal length ahead of the train nose
   trainHeight?: number | undefined;
   signalGate?: boolean | undefined;
+  jumpableBar?: boolean | undefined;
 }
 
 export function trainHeight(entity: Entity) {
@@ -90,6 +95,14 @@ interface SoloState {
   classicLeft: number;
   nextNerdolaAt?: number;
   nerdolaTraining?: boolean;
+  training?: TrainingMode;
+  trainingWave?: number;
+  boardUsed: boolean;
+  boardUntil: number;
+  rocketUntil: number;
+  nextRocketAt: number;
+  shieldContact?: number | undefined;
+  boardContact?: number | undefined;
   infill?: { at: number; lane: number };
   lateralVelocity?: number;
   lastRecovery?: number;
@@ -180,6 +193,10 @@ export function createSoloSim(seed: number, speedMul = 1, events = true, christm
       collected: 0,
       tokens: 0,
       shieldUntil: 0,
+      boardUsed: false,
+      boardUntil: 0,
+      rocketUntil: 0,
+      nextRocketAt: 35,
       christmas,
       bursts: 0,
       extraSeed: seed ^ 0x124abf,
@@ -208,8 +225,25 @@ export function shieldTime(s: SimState) {
   return Math.max(0, Math.max(solo.shieldUntil, end) - s.time);
 }
 
+export function activateBoard(s: SimState) {
+  const solo = s.solo;
+  if (!solo || s.dead || solo.boardUsed || solo.rocketUntil > s.time) return false;
+  solo.boardUsed = true;
+  solo.boardUntil = s.time + BOARD_DURATION;
+  return true;
+}
+
+function consumeShield(s: SimState, solo: SoloState) {
+  solo.shieldUntil = 0;
+  if (solo.events?.kind === "shield") {
+    solo.events.kind = null;
+    solo.events.end = s.time;
+  }
+}
+
 export function applyAction(s: SimState, a: Action): void {
   if (s.dead) return;
+  if ((s.solo?.rocketUntil ?? 0) > s.time && (a === "jump" || a === "slide")) return;
   const solo = s.solo?.lateralVelocity === undefined ? undefined : s.solo;
   const oldLane = s.lane;
   const oldVy = s.vy;
@@ -277,6 +311,7 @@ function add(
   entity.variant = variant;
   entity.trainHeight = undefined;
   entity.signalGate = undefined;
+  entity.jumpableBar = undefined;
   entity.y = entity.platform = entity.ramp = undefined;
   entity.contacted = entity.broken = entity.star = entity.wall = false;
   entity.carrier = undefined;
@@ -324,10 +359,14 @@ function spawnClassic(s: SimState) {
 }
 
 function spawnSolo(s: SimState, solo: SoloState) {
-  if (solo.nerdolaTraining) {
+  const training = solo.training ?? (solo.nerdolaTraining ? "nerdola" : undefined);
+  if (training) {
     const first = s.entities.length;
     const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
-    spawnLowPlatforms(s, speed);
+    const wave = training === "mixed" ? (["rows", "rows-bar", "nerdola"] as const)[(solo.trainingWave ?? 0) % 3] : training;
+    solo.trainingWave = (solo.trainingWave ?? 0) + 1;
+    if (wave === "nerdola") spawnLowPlatforms(s, speed);
+    else spawnThreeRows(s, speed, wave === "rows-bar");
     const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + SPAWN_Z));
     s.nextSpawnAt = s.distance + depth + Math.max(8, speed * 0.9);
     return;
@@ -375,6 +414,16 @@ function spawnSolo(s: SimState, solo: SoloState) {
     if (roofRoll(solo) < 0.825) addRoofCoins(s, solo, train);
   }
   if (s.time >= 5 && s.entities[first]!.id > 1) addExtras(s, solo, first, speed);
+  if (s.time >= solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
+    const z = SPAWN_Z + 4;
+    for (let offset = 0; offset < LANES.length; offset++) {
+      const lane = (s.lane + offset) % LANES.length;
+      if (s.entities.some(e => e.lane === lane && !e.broken && Math.abs(z - e.z) < e.len / 2 + (e.ramp ?? 0) + 5)) continue;
+      add(s, "rocket", lane, z, 0.9, 0, undefined, 0);
+      solo.nextRocketAt = s.time + 65;
+      break;
+    }
+  }
 
   let depth = 0;
   let tailClearance = 0;
@@ -383,7 +432,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   let exit = eta;
   for (let i = first; i < s.entities.length; i++) {
     const e = s.entities[i]!;
-    if (e.kind === "token") continue;
+    if (e.kind === "token" || e.kind === "rocket") continue;
     blocked |= 1 << e.lane;
     const back = -e.z + e.len / 2;
     const leaves = arrival(s, back + PLAYER_HALF_D, e.vz);
@@ -523,7 +572,9 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     return ramp;
   }
 
-  if (solo.follow.length) {
+  if (!solo.follow.length && lines === 3 && pick >= 0.15) {
+    spawnThreeRows(s, crossingSpeed, true);
+  } else if (solo.follow.length) {
     trains([solo.follow.shift()!]);
   } else if (lines === 2 && pick < 0.25) { // M1
     trains([1]);
@@ -587,6 +638,22 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
       if (r < 0.3) coins(i);
       else if (r < 0.62) barrier(i, r >= 0.48);
     });
+  }
+}
+
+function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
+  const spacing = 1.35;
+  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.85, 8);
+  for (let lane = 0; lane < LANES.length; lane++) {
+    const ground = s.nextId;
+    for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * spacing, COIN_R * 2, 0, ground, 0);
+    if (!withBars) continue;
+    add(s, "bar", lane, barZ, 0.4, 0, undefined, 0).jumpableBar = true;
+    const raised = s.nextId;
+    for (let i = -1; i <= 1; i++) {
+      const coin = add(s, "coin", lane, barZ + i * spacing, COIN_R * 2, 0, raised, 0);
+      coin.y = BAR_BOTTOM + 1 + COIN_R + 0.12;
+    }
   }
 }
 
@@ -785,7 +852,7 @@ function distant(e: Entity) {
 
 function overlaps(s: SimState, e: Entity): boolean {
   const ex = LANES[e.lane] ?? 0;
-  const halfW = e.kind === "coin" || e.kind === "token" ? COIN_R : OBSTACLE_HALF_W;
+  const halfW = e.kind === "coin" || e.kind === "token" || e.kind === "rocket" ? COIN_R : OBSTACLE_HALF_W;
   if (Math.abs(s.x - ex) > halfW + PLAYER_HALF_W) return false;
   return Math.abs(e.z) <= e.len / 2 + PLAYER_HALF_D;
 }
@@ -797,7 +864,7 @@ function hits(s: SimState, e: Entity): boolean {
   if (e.kind === "train") return bottom < trainHeight(e);
   const floor = e.y ?? 0;
   if (e.kind === "barrier") return top > floor && bottom < floor + BARRIER_H;
-  if (e.kind === "bar") return top > floor + BAR_BOTTOM;
+  if (e.kind === "bar") return top > floor + BAR_BOTTOM && (!e.jumpableBar || bottom < floor + BAR_BOTTOM + 1);
   const y = e.y ?? COIN_Y;
   return bottom < y + COIN_R && top > y - COIN_R;
 }
@@ -808,7 +875,7 @@ function obstructed(s: SimState, coin: Entity) {
   const y = coin.y ?? COIN_Y;
   for (const e of s.entities) {
     if (e.lane !== coin.lane || e.broken) continue;
-    if (e.kind === "coin" || e.kind === "token") continue;
+    if (e.kind === "coin" || e.kind === "token" || e.kind === "rocket") continue;
     const front = e.z + e.len / 2;
     const ramp = e.ramp ?? 0;
     if (coin.z < e.z - e.len / 2 - COIN_R || coin.z > front + ramp + COIN_R) continue;
@@ -816,7 +883,7 @@ function obstructed(s: SimState, coin: Entity) {
     if (e.kind === "train") {
       const height = ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : trainHeight(e);
       if (y - COIN_R <= height) return true;
-    } else if (e.kind === "bar" ? y + COIN_R >= floor + BAR_BOTTOM : y - COIN_R <= floor + BARRIER_H && y + COIN_R >= floor) {
+    } else if (e.kind === "bar" ? y + COIN_R >= floor + BAR_BOTTOM && (!e.jumpableBar || y - COIN_R <= floor + BAR_BOTTOM + 1) : y - COIN_R <= floor + BARRIER_H && y + COIN_R >= floor) {
       return true;
     }
   }
@@ -910,7 +977,13 @@ function advance(s: SimState, dt: number): void {
       }
     }
   } else s.x += Math.abs(dx) <= maxStep ? dx : Math.sign(dx) * maxStep;
-  if (s.y > 0 || s.vy > 0) {
+  const flying = !!solo && solo.rocketUntil > s.time;
+  if (flying) {
+    s.y = Math.min(5.4, s.y + dt * 12);
+    s.vy = 0;
+    s.onTrain = false;
+    s.slideT = 0;
+  } else if (s.y > 0 || s.vy > 0) {
     s.vy -= (solo ? SOLO_GRAVITY : GRAVITY) * dt;
     s.y += s.vy * dt;
     if (s.y <= 0) {
@@ -941,7 +1014,7 @@ function advance(s: SimState, dt: number): void {
   }
   compact(s, s.speed * dt);
   if (!solo) sweepLegacyRows(s);
-  resolveFloor(s, oldX, oldY, s.speed * dt);
+  if (!flying) resolveFloor(s, oldX, oldY, s.speed * dt);
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
 
   if (s.solo?.infill && s.distance >= s.solo.infill.at) {
@@ -958,8 +1031,23 @@ function advance(s: SimState, dt: number): void {
   if (solo) {
     if (solo.christmas) solo.tokens = Math.floor((s.time + 1e-9) / 20);
     const fever = solo.events?.kind === "stars";
-    const protectedRun = shieldTime(s) > 0;
+    const protectedRun = flying || shieldTime(s) > 0;
+    if (solo.shieldContact !== undefined && !s.entities.some(e => e.id === solo.shieldContact && overlaps(s, e)))
+      solo.shieldContact = undefined;
+    if (solo.boardContact !== undefined && !s.entities.some(e => e.id === solo.boardContact && overlaps(s, e)))
+      solo.boardContact = undefined;
     for (const e of s.entities) {
+      if (e.kind === "rocket") {
+        if (!e.broken && !distant(e) && hits(s, e)) {
+          e.broken = true;
+          solo.rocketUntil = s.time + ROCKET_DURATION;
+          s.onTrain = false;
+          solo.roof = false;
+          solo.slope = 0;
+          s.slideT = 0;
+        }
+        continue;
+      }
       if (e.signalGate) {
         const travel = Math.max(0, Math.min(1, (-e.z - 24) / 28));
         e.y = (0.5 + 0.5 * Math.sin(s.time * 3 + (e.id % 11))) * travel * 1.45;
@@ -978,34 +1066,60 @@ function advance(s: SimState, dt: number): void {
         const check = !e.star || (movingLanes & (1 << e.lane));
         e.star = true;
         if (check && obstructed(s, e)) e.broken = true;
-        else if (!protectedRun && !distant(e) && hits(s, e)) {
+        else if (!distant(e) && hits(s, e)) {
           e.broken = true;
           solo.stars++;
         }
         continue;
       }
-      if (distant(e)) continue;
-      if (!protectedRun && (solo.collect || e.wall) && e.kind === "coin" && hits(s, e)) {
+      if (!protectedRun && e.kind === "coin" && !e.broken && (solo.collect || e.wall) && !distant(e) && hits(s, e)) {
+        e.broken = true;
+        if (solo.collect) solo.collected++;
+        else solo.points++;
+      }
+    }
+  }
+  for (const e of s.entities) {
+    if (e.broken || e.star || e.kind === "token" || e.kind === "rocket" || distant(e) || !hits(s, e)) continue;
+    if (solo) {
+      if (e.id === solo.shieldContact || e.id === solo.boardContact) continue;
+      if (solo.rocketUntil > s.time) {
+        if (e.kind === "coin") e.broken = true;
+        continue;
+      }
+      const shield = shieldTime(s) > 0;
+      const board = solo.boardUntil > s.time;
+      if (e.kind === "coin" && (shield || board)) {
+        e.broken = true;
+        if (shield) consumeShield(s, solo);
+        else if (solo.collect) solo.collected++;
+        else solo.points++;
+        continue;
+      }
+      if ((shield || board) && !e.contacted) {
+        if (shield) {
+          consumeShield(s, solo);
+          solo.shieldContact = e.id;
+        } else {
+          solo.boardUntil = 0;
+          solo.boardContact = e.id;
+        }
+        const center = LANES[e.lane]!;
+        const side = oldX - center;
+        const halfWidth = OBSTACLE_HALF_W + PLAYER_HALF_W;
+        if (side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side)) {
+          s.x = center + Math.sign(side) * Math.max(Math.abs(side), halfWidth + 0.001);
+          if (solo.lateralVelocity !== undefined) solo.lateralVelocity = 0;
+          s.lane = Math.max(0, Math.min(LANES.length - 1, e.lane + Math.sign(side)));
+        }
+        continue;
+      }
+      if (e.kind === "coin" && (solo.collect || e.wall)) {
         e.broken = true;
         if (solo.collect) solo.collected++;
         else solo.points++;
         continue;
       }
-    }
-  }
-  for (const e of s.entities) {
-    if (e.broken || e.star || e.kind === "token" || distant(e) || !hits(s, e)) continue;
-    if (shieldTime(s) > 0) {
-      const center = LANES[e.lane]!;
-      const side = oldX - center;
-      const halfWidth = (e.kind === "coin" ? COIN_R : OBSTACLE_HALF_W) + PLAYER_HALF_W;
-      if (side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side)) {
-        // Reject lateral penetration and let normal lane movement carry the runner back.
-        s.x = center + Math.sign(side) * Math.max(Math.abs(side), halfWidth + 0.001);
-        if (solo?.lateralVelocity !== undefined) solo.lateralVelocity = 0;
-        s.lane = Math.max(0, Math.min(LANES.length - 1, e.lane + Math.sign(side)));
-      }
-      continue;
     }
     if (solo?.immortal) {
       e.broken = true;

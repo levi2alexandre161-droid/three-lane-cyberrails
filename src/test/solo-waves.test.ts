@@ -4,6 +4,8 @@ import {
   createSim,
   createSoloSim,
   LANES,
+  BAR_BOTTOM,
+  COIN_R,
   TRAIN_H,
   step,
   type SimState,
@@ -22,6 +24,66 @@ function train(s: SimState, lane: number, front: number, vz = 0) {
 function ticks(s: SimState, n: number) {
   for (let i = 0; i < n; i++) step(s, 1 / 60);
 }
+
+describe("novos treinos de três fileiras", () => {
+  it("alterna fileiras simples, fileiras com barreira e Nerdola no treino Mista", () => {
+    const s = createSoloSim(8, 1, false);
+    s.solo!.training = "mixed";
+    for (let wave = 0; wave < 4; wave++) {
+      s.entities.length = 0;
+      s.nextSpawnAt = s.distance;
+      ticks(s, 1);
+      if (wave === 2) {
+        expect(s.entities.filter(e => e.platform === "white-low")).toHaveLength(2);
+        continue;
+      }
+      for (let lane = 0; lane < LANES.length; lane++) {
+        const items = s.entities.filter(e => e.lane === lane);
+        const ground = items.filter(e => e.kind === "coin" && e.y === undefined);
+        expect(ground).toHaveLength(3);
+        const high = items.filter(e => e.kind === "coin" && e.y !== undefined);
+        if (wave !== 1) {
+          expect(items).toHaveLength(3);
+          continue;
+        }
+        const gate = items.find(e => e.kind === "bar")!;
+        expect(gate.jumpableBar).toBe(true);
+        expect(gate.z).toBeLessThan(ground[2]!.z);
+        expect(high).toHaveLength(3);
+        expect(high[1]!.z).toBe(gate.z);
+        expect(high.every(coin => coin.y! - COIN_R > BAR_BOTTOM + 1)).toBe(true);
+      }
+    }
+  });
+
+  it.each([0.7, 1, 1.6])("permite pular as moedas e deslizar sob a barreira a %sx", speedMul => {
+    const s = createSoloSim(22, speedMul, false);
+    s.solo!.training = "rows-bar";
+    s.nextSpawnAt = 0;
+    ticks(s, 1);
+    s.nextSpawnAt = Infinity;
+    const coin = s.entities.find(e => e.lane === 1 && e.kind === "coin")!;
+    const gate = s.entities.find(e => e.lane === 1 && e.kind === "bar")!;
+    let jumped = false;
+    let slid = false;
+    for (let i = 0; i < 1100 && gate.z < 1 && !s.dead; i++) {
+      if (!jumped && coin.z >= -s.speed * 0.16) {
+        applyAction(s, "jump");
+        jumped = true;
+      }
+      if (!slid && gate.z >= -s.speed * 0.16) {
+        applyAction(s, "slide");
+        slid = true;
+      }
+      ticks(s, 1);
+    }
+    expect(jumped && slid).toBe(true);
+    expect(gate.z).toBeGreaterThanOrEqual(1);
+    expect(s.dead).toBe(false);
+    expect(s.noCoinTime).toBeUndefined();
+    expect(gate.contacted).toBe(false);
+  });
+});
 
 describe("solo train roofs", () => {
   it("keeps a whole line attached to its moving train as the train stops", () => {
@@ -131,6 +193,7 @@ describe("solo formations", () => {
     [23, "C2", "b bc bc", ""],
     [67, "C3", "b - -", "0"],
     [63, "original", "c c c", ""],
+    [66, "três fileiras com barreiras", "bc bc bc", ""],
   ] as const)("seed %i produces %s", (seed, _, pattern, follow) => {
     const s = firstWave(seed);
     const lanes = LANES.map((_, i) => {
@@ -333,11 +396,16 @@ describe("solo formations", () => {
         const row = s.entities.filter((e) => e.id >= next);
         next = s.nextId;
         group++;
-        occupied.set(group, new Set(row.filter((e) => e.kind !== "token").map((e) => e.lane)).size);
+        occupied.set(group, new Set(row.filter((e) => e.kind !== "token" && e.kind !== "rocket").map((e) => e.lane)).size);
         for (const e of row) groups.set(e.id, group);
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin" && !e.carrier);
           if (!coins.length) continue;
+          if (row.some(e => e.jumpableBar)) {
+            expect(coins.filter(e => e.y === undefined)).toHaveLength(3);
+            expect(coins.filter(e => e.y !== undefined)).toHaveLength(3);
+            continue;
+          }
           const lowPlatforms = row.filter(e => e.kind === "train" && e.platform === "white-low");
           if (lowPlatforms.length && lane === 1) {
             expect(lowPlatforms).toHaveLength(2);
@@ -350,6 +418,7 @@ describe("solo formations", () => {
         }
       }
       for (const e of s.entities) {
+        if (e.kind === "rocket") continue;
         if (e.z + e.len / 2 + (e.ramp ?? 0) < -0.3 || e.z - e.len / 2 > 0.3) continue;
         const current = groups.get(e.id)!;
         if (previous && previous !== current) {

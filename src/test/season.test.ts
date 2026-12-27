@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyAction,
+  activateBoard,
   createSoloSim,
   LANES,
   shieldTime,
@@ -176,22 +177,30 @@ describe("solo event mechanics", () => {
     expect(s.distance).toBe(normal.distance);
   });
 
-  it("keeps trains, barriers and coins intact during the golden shield", () => {
+  it("consumes the golden shield on one train while protecting continuous contact", () => {
     const s = active("shield");
-    s.solo!.events!.end = 0.1;
     put(s, "train");
-    put(s, "barrier");
-    put(s, "coin", 0.8);
-    tick(s, 5);
-    expect(s.entities).toHaveLength(3);
-    expect(s.entities.every(e => !e.broken)).toBe(true);
-    expect(s.solo?.bursts).toBe(0);
+    tick(s, 15);
+    expect(shieldTime(s)).toBe(0);
+    expect(s.entities[0]?.broken).toBeFalsy();
     expect(s.dead).toBe(false);
-    tick(s, 4);
-    expect(s.cause).toBe("train");
+    put(s, "coin", 0.8);
+    tick(s, 1);
+    expect(s.noCoinTime).toBeDefined();
   });
 
-  it.each(["train", "barrier", "bar"] as const)("rebounds from the side of a %s without losing the shield", kind => {
+  it("spends the shield on an ordinary coin and leaves the clock running until the next one", () => {
+    const s = active("shield");
+    put(s, "coin", 0.8);
+    tick(s, 1);
+    expect(shieldTime(s)).toBe(0);
+    expect(s.noCoinTime).toBeUndefined();
+    put(s, "coin", 0.8);
+    tick(s, 1);
+    expect(s.noCoinTime).toBeDefined();
+  });
+
+  it.each(["train", "barrier", "bar"] as const)("rebounds from the side of a %s and spends the shield", kind => {
     for (const side of [0, 2]) {
       const s = active("shield");
       put(s, kind, 0, side);
@@ -206,8 +215,42 @@ describe("solo event mechanics", () => {
       expect(s.x).toBe(0);
       expect(s.dead).toBe(false);
       expect(hazard.broken).toBeFalsy();
-      expect(shieldTime(s)).toBeGreaterThan(0);
+      expect(shieldTime(s)).toBe(0);
     }
+  });
+
+  it("uses one board per run, keeps time through coins and breaks on an obstacle", () => {
+    const s = course();
+    expect(activateBoard(s)).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      put(s, "coin", 0.8);
+      tick(s, 1);
+    }
+    expect(s.noCoinTime).toBeUndefined();
+    expect(s.solo?.points).toBeCloseTo(s.time + 3);
+    expect(s.solo?.boardUntil).toBeGreaterThan(s.time);
+    put(s, "train");
+    tick(s, 2);
+    expect(s.solo?.boardUntil).toBe(0);
+    expect(s.dead).toBe(false);
+    expect(activateBoard(s)).toBe(false);
+    put(s, "coin", 0.8);
+    tick(s, 1);
+    expect(s.noCoinTime).toBeDefined();
+  });
+
+  it("launches on rocket pickup, flies over a train and lands under ordinary physics", () => {
+    const s = course();
+    put(s, "rocket", 0.8);
+    put(s, "train");
+    tick(s, 1);
+    expect(s.solo?.rocketUntil).toBeGreaterThan(s.time);
+    tick(s, 35);
+    expect(s.y).toBeGreaterThan(TRAIN_H + 1);
+    expect(s.dead).toBe(false);
+    tick(s, 390);
+    expect(s.y).toBe(0);
+    expect(s.dead).toBe(false);
   });
 });
 

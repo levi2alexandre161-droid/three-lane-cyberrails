@@ -8,6 +8,7 @@ import {
   type Mesh,
 } from "three";
 import type { MapRow } from "@/lib/data";
+import { RocketModel } from "./SoloGear";
 import {
   BAR_BOTTOM,
   BARRIER_H,
@@ -51,6 +52,7 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
   const ramps = useRef<InstancedMesh>(null);
   const blueRamps = useRef<InstancedMesh>(null);
   const gift = useRef<Group>(null);
+  const rocket = useRef<Group>(null);
   const stars = useRef<InstancedMesh>(null);
   const halos = useRef<InstancedMesh>(null);
   const coins = useRef<InstancedMesh>(null);
@@ -167,6 +169,7 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
     for (const mesh of pool.all) mesh.count = 0;
     let approaching = 0;
     if (gift.current) gift.current.visible = false;
+    if (rocket.current) rocket.current.visible = false;
     let blue = 0;
     let ri = 0;
     let ti = 0;
@@ -261,6 +264,12 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
           token.position.set(x, (e.y ?? COIN_Y) + Math.sin(spin) * 0.08, e.z);
           token.rotation.y = spin * 0.7;
         }
+      } else if (e.kind === "rocket") {
+        if (rocket.current) {
+          rocket.current.visible = true;
+          rocket.current.position.set(x, 0.88 + Math.sin(spin) * 0.09 * factor, e.z);
+          rocket.current.rotation.y = spin * 0.5 * factor;
+        }
       } else if (e.star) {
         if (!stars.current || si >= COINS) continue;
         dummy.position.set(x, e.y ?? COIN_Y, e.z);
@@ -317,6 +326,7 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
 
   return (
     <>
+      <group ref={rocket} visible={false}><RocketModel /></group>
       {obstacleMarkers && <instancedMesh ref={dangerMarks} args={[undefined, undefined, TRAINS * 2 + BARRIERS + BARS * 2]}
         frustumCulled={false} count={0}>
         <boxGeometry />

@@ -1,6 +1,6 @@
 // Independent of the obstacle generator and of the ambient (weather/drone) clock.
 export const SOLO_EVENTS = {
-  shield: "Escudo Dourado · Invencibilidade",
+  shield: "Escudo Dourado · Protege um contato",
   storm: "Tempestade de Neve · Pontos 2×",
   stars: "Febre de Estrelas · 10 moedas por ★",
 } as const;

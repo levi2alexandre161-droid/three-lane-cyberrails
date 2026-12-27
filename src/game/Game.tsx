@@ -61,6 +61,7 @@ import { usePromoter } from "@/lib/promoters";
 import { runLocalEvent, takePromotionPractice, type LocalEvent } from "./promotionPractice";
 import {
   applyAction,
+  activateBoard,
   createSim,
   createSoloSim,
   shieldTime,
@@ -68,6 +69,8 @@ import {
   type Action,
   type DeathCause,
   type SimState,
+  TRAINING_LABELS,
+  type TrainingMode,
 } from "./sim/sim";
 
 interface Result {
@@ -114,7 +117,7 @@ export function Game() {
   const { data: equippedTitle } = usePlayerInsignia(online ? user?.id : undefined);
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
-  const [nerdolaTraining, setNerdolaTraining] = useState(false);
+  const [training, setTraining] = useState<TrainingMode | "off">("off");
   const [creatorCodeOpen, setCreatorCodeOpen] = useState(false);
   const [creatorCodeInput, setCreatorCodeInput] = useState("");
   const [creatorCodeBusy, setCreatorCodeBusy] = useState(false);
@@ -335,7 +338,7 @@ export function Game() {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
-    practice.current = nerdolaTraining || testGear !== null;
+    practice.current = training !== "off" || testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     const onlineRun = !practice.current && !!user && online && navigator.onLine;
@@ -365,14 +368,14 @@ export function Game() {
       star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
-    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
+    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, training === "off", christmas && !practice.current);
     if (sim.current.solo) sim.current.solo.lateralVelocity = 0;
-    if (nerdolaTraining && sim.current.solo) {
-      sim.current.solo.nerdolaTraining = true;
+    if (training !== "off" && sim.current.solo) {
+      sim.current.solo.training = training;
       sim.current.nextSpawnAt = 0;
     }
-    if (!nerdolaTraining && testGear?.event) runLocalEvent(sim.current, testGear.event);
-    const creator = !nerdolaTraining && isCreator(user) ? creatorOptions() : null;
+    if (training === "off" && testGear?.event) runLocalEvent(sim.current, testGear.event);
+    const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
     setCreatorRun(creator);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
@@ -383,8 +386,9 @@ export function Game() {
     const animate = phaseRef.current === "menu" &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
-  }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, nerdolaTraining]);
+  }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, training]);
 
+  const boardControl = useRef<HTMLButtonElement>(null);
   const hud = useRef({
     clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
     event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false, combo: false,
@@ -411,12 +415,20 @@ export function Game() {
       if (s.solo && eventHud.current && tokenHud.current) {
         const { events, tokens, points, stars } = s.solo;
         const shield = Math.ceil(shieldTime(s));
-        const kind = events?.kind ?? null;
-        const remaining = events && kind ? Math.ceil(events.end - s.time) : 0;
+        const rocket = Math.max(0, Math.ceil(s.solo.rocketUntil - s.time));
+        const board = Math.max(0, Math.ceil(s.solo.boardUntil - s.time));
+        const boardButton = boardControl.current;
+        if (boardButton) {
+          const label = board > 0 ? `Prancha · ${board}s` : s.solo.boardUsed ? "Prancha usada" : "Ativar prancha (B)";
+          if (boardButton.textContent !== label) boardButton.textContent = label;
+          boardButton.disabled = s.solo.boardUsed || rocket > 0;
+        }
+        const kind = rocket > 0 ? "rocket" : events?.kind ?? null;
+        const remaining = kind === "rocket" ? rocket : events && kind ? Math.ceil(events.end - s.time) : 0;
         if (mounted || prev.event !== kind || prev.remaining !== remaining) {
           prev.event = kind;
           prev.remaining = remaining;
-          eventHud.current.textContent = kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
+          eventHud.current.textContent = kind === "rocket" ? `Foguete · ${remaining} s` : kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
         }
         const score = Math.floor(points);
         const tokenNotice = tokens > 0 && s.time - tokens * 20 < 2.5;
@@ -592,6 +604,11 @@ export function Game() {
         return;
       }
       const a = KEYS[e.code];
+      if (e.code === "KeyB" && phaseRef.current === "running" && !duel.code) {
+        e.preventDefault();
+        if (!e.repeat) activateBoard(sim.current);
+        return;
+      }
       if (!a) return;
       if (phaseRef.current === "running") {
         e.preventDefault();
@@ -733,6 +750,11 @@ export function Game() {
           <FullscreenButton />
         </div>
       )}
+      {phase === "running" && !duel.code && !creatorRun?.cleanHud && (
+        <Button type="button" ref={boardControl} variant="secondary"
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-10"
+          onClick={() => activateBoard(sim.current)}>Ativar prancha (B)</Button>
+      )}
       {phase === "running" && creatorRun?.cleanHud && !duel.code && (
         <Button variant="ghost" size="icon" className="absolute right-2 top-2 z-10 opacity-40" aria-label="Pausar" onClick={() => setPhase("paused")}><Pause /></Button>
       )}
@@ -833,8 +855,9 @@ export function Game() {
                 Corra. Desvie. <span className="text-brand">Não pegue moedas.</span>
               </h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                Uma moeda encerra a corrida. Quanto mais tempo você sobreviver sem tocar em nenhuma,
-                maior a recompensa.
+                No Solo, a primeira moeda comum para o cronômetro No Coin. Use a prancha no botão
+                da corrida ou na tecla B para manter o tempo ao coletar. O foguete da pista leva
+                você por cima dos obstáculos. O Escudo Dourado bloqueia um contato.
               </p>
 
               <p className="mt-4 text-center text-xs text-muted-foreground">
@@ -911,9 +934,14 @@ export function Game() {
                 </section>
               )}
               </>}
-              <Button variant="secondary" aria-pressed={nerdolaTraining} disabled={preparing} onClick={() => setNerdolaTraining(v => !v)}>
-                Modo treino: {nerdolaTraining ? "Ativado — Nerdola" : "Desativado"}
-              </Button>
+              <label className="grid gap-1 text-sm">
+                Modo treino
+                <select className="rounded-lg border border-border bg-background/95 p-2" value={training}
+                  disabled={preparing} onChange={event => setTraining(event.currentTarget.value as TrainingMode | "off")}>
+                  <option value="off">Desativado</option>
+                  {Object.entries(TRAINING_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
               <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
                 onClick={() => void start()} disabled={preparing || (online && suspended === true)}>
                 <Play /> {preparing ? "Preparando..." : "Jogar"}
