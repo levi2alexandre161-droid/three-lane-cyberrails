@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Motion } from "./Character";
 
-import { PROFILES, type CosmeticId, type Quality, type StarId, type CapeId } from "../cosmetics";
+import { IMPERIAL_DRAGON_CAPE, PROFILES, type CosmeticId, type Quality, type StarId, type CapeId } from "../cosmetics";
 import { Suspense, createContext, useContext } from "react";
 const Clock = createContext({ time: 0, step: 0, low: false });
 function useTick(fn: (state: { clock: { elapsedTime: number } }, dt: number) => void) {
@@ -120,41 +120,159 @@ function Tail({ index, count, color }: { index: number; count: number; color: st
   );
 }
 
+const imperialFlameVertex = /* glsl */ `
+  varying vec2 clothUv;
+  void main() {
+    clothUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const imperialFlameFragment = /* glsl */ `
+  uniform float time;
+  uniform float strength;
+  varying vec2 clothUv;
+  void main() {
+    float side = step(0.5, clothUv.x);
+    float edge = min(clothUv.x, 1.0 - clothUv.x);
+    float flow = clothUv.y * 35.0 - time * 5.0 + side * 3.0;
+    float flicker = sin(flow + sin(flow * 0.47) * 1.15);
+    float reach = 0.018 + (0.025 + 0.035 * strength) * pow(max(flicker, 0.0), 2.0);
+    float glow = 1.0 - smoothstep(0.003, reach, edge);
+    vec3 ember = mix(vec3(1.0, 0.07, 0.015), vec3(1.0, 0.57, 0.06), side);
+    gl_FragColor = vec4(ember, glow * (0.3 + 0.42 * strength) * (0.7 + 0.3 * flicker));
+  }
+`;
+
+const imperialEmberVertex = /* glsl */ `
+  uniform float time;
+  uniform float lift;
+  uniform float pointScale;
+  varying float side;
+  varying float brightness;
+  void main() {
+    side = step(0.5, position.x);
+    float life = fract(position.y + time * (0.62 + position.z * 0.48));
+    float drift = sin(life * 6.0 + position.z * 30.0);
+    vec3 p = vec3(
+      (side * 2.0 - 1.0) * (0.33 + position.z * 0.067 + life * 0.11 + drift * 0.025),
+      -0.53 + position.z * 0.46 + life * 0.62,
+      0.14 + lift * (1.0 - position.z * 0.5) + life * 0.19
+    );
+    vec4 view = modelViewMatrix * vec4(p, 1.0);
+    brightness = sin(life * 3.14159) * (0.65 + 0.35 * sin(time * 13.0 + position.z * 41.0));
+    gl_Position = projectionMatrix * view;
+    gl_PointSize = clamp(pointScale * (0.65 + position.z * 0.6) / max(1.0, -view.z), 1.0, 12.0);
+  }
+`;
+
+const imperialEmberFragment = /* glsl */ `
+  varying float side;
+  varying float brightness;
+  void main() {
+    vec2 p = abs(gl_PointCoord - 0.5);
+    float halo = 1.0 - smoothstep(0.08, 0.5, length(p));
+    float spark = (1.0 - smoothstep(0.02, 0.12, min(p.x, p.y))) * halo;
+    vec3 ember = mix(vec3(1.0, 0.11, 0.04), vec3(1.0, 0.66, 0.19), side);
+    gl_FragColor = vec4(mix(ember, vec3(1.0, 0.92, 0.72), spark), brightness * halo);
+  }
+`;
+
+function ImperialCapeEffects({ geometry, inertia, quality }: {
+  geometry: THREE.PlaneGeometry;
+  inertia: { current: number };
+  quality: Quality;
+}) {
+  const flameMaterial = useRef<THREE.ShaderMaterial>(null);
+  const emberMaterial = useRef<THREE.ShaderMaterial>(null);
+  const flame = useMemo(() => ({
+    time: { value: 0 },
+    strength: { value: quality === "high" ? 1 : quality === "medium" ? 0.55 : 0.14 },
+  }), [quality]);
+  const embers = useMemo(() => ({
+    time: { value: 0 },
+    lift: { value: 0 },
+    pointScale: { value: 18 },
+  }), []);
+  const seeds = useMemo(() => {
+    const count = quality === "high" ? 32 : quality === "medium" ? 16 : 0;
+    const values = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      values.set([i % 2, (i * 0.618034) % 1, (i * 0.414214 + 0.2) % 1], i * 3);
+    }
+    return values;
+  }, [quality]);
+  useTick(({ clock }) => {
+    if (flameMaterial.current) flameMaterial.current.uniforms.time!.value = clock.elapsedTime;
+    if (emberMaterial.current) {
+      emberMaterial.current.uniforms.time!.value = clock.elapsedTime;
+      emberMaterial.current.uniforms.lift!.value = inertia.current;
+    }
+  });
+  return <>
+    <mesh geometry={geometry} frustumCulled={false}>
+      <shaderMaterial ref={flameMaterial} uniforms={flame} vertexShader={imperialFlameVertex} fragmentShader={imperialFlameFragment}
+        transparent blending={THREE.AdditiveBlending} depthWrite={false} polygonOffset polygonOffsetFactor={-1}
+        polygonOffsetUnits={-1} />
+    </mesh>
+    {seeds.length > 0 && <points frustumCulled={false}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[seeds, 3]} />
+      </bufferGeometry>
+      <shaderMaterial ref={emberMaterial} uniforms={embers} vertexShader={imperialEmberVertex} fragmentShader={imperialEmberFragment}
+        transparent blending={THREE.AdditiveBlending} depthWrite={false} />
+    </points>}
+  </>;
+}
+
+function shapeCape(geometry: THREE.PlaneGeometry, rest: Float32Array, id: CapeId, lift: number, time: number) {
+  const vertices = geometry.attributes["position"]!;
+  const imperial = id === IMPERIAL_DRAGON_CAPE;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = rest[i * 3]!;
+    const y = rest[i * 3 + 1]!;
+    const fall = (0.53 - y) / 1.06;
+    const wave = Math.sin(time * 7 - fall * 7 + x * 8);
+    // Keep the printed center steady; the outer edges and hem carry the stronger folds.
+    const foldFactor = imperial ? 0.2 + 0.8 * Math.pow(Math.abs(x) / 0.37, 2) : 1;
+    const fold = Math.cos(x * 26) * 0.018;
+    const back = fall * (0.14 + lift + (fold + wave * lift * 0.16) * foldFactor);
+    const hem = Math.pow(fall, 7) * (0.02 + Math.abs(x) * 0.14);
+    const split = id === "estrela-imperial" ? Math.pow(fall, 10) * Math.max(0, 0.18 - Math.abs(x) * 0.98) : 0;
+    vertices.setXYZ(i, x * (0.8 + fall * 0.36), y + fall * fall * lift * 0.35 + hem + split, Math.max(0, back));
+  }
+  vertices.needsUpdate = true;
+  geometry.computeVertexNormals();
+}
+
 function Cape({ id, motion, quality }: { id: CapeId; motion: { current: Motion }; quality: Quality }) {
-  const geometry = useMemo(() => new THREE.PlaneGeometry(0.74, 1.06, quality === "low" ? 5 : 12, quality === "low" ? 8 : 17), [quality]);
+  const imperial = id === IMPERIAL_DRAGON_CAPE;
+  const { geometry, rest } = useMemo(() => {
+    const geometry = new THREE.PlaneGeometry(0.74, 1.06, quality === "low" ? 5 : 12, quality === "low" ? 8 : 17);
+    const rest = Float32Array.from(geometry.attributes["position"]!.array);
+    if (id === IMPERIAL_DRAGON_CAPE) shapeCape(geometry, rest, id, 0.08, 0);
+    return { geometry, rest };
+  }, [id, quality]);
   const cloth = useTexture(`/cape-textures/${id}.webp`);
   useEffect(() => {
     cloth.colorSpace = THREE.SRGBColorSpace;
     cloth.anisotropy = 4;
     cloth.needsUpdate = true;
   }, [cloth]);
-  const rest = useMemo(() => Float32Array.from(geometry.attributes["position"]!.array), [geometry]);
-  const inertia = useRef(0);
+  const inertia = useRef(imperial ? 0.08 : 0);
   useEffect(() => () => geometry.dispose(), [geometry]);
   useTick(({ clock }, dt) => {
-    const vertices = geometry.attributes["position"]!;
     const { mode, speed } = motion.current;
     const lift = mode === "slide" ? 0.52 : mode === "air" ? 0.48 : mode === "run" ? Math.min(0.40, speed * 0.021) : 0.08;
     inertia.current += (lift - inertia.current) * (1 - Math.exp(-9 * dt));
-    for (let i = 0; i < vertices.count; i++) {
-      const x = rest[i * 3]!;
-      const y = rest[i * 3 + 1]!;
-      const fall = (0.53 - y) / 1.06;
-      const wave = Math.sin(clock.elapsedTime * 7 - fall * 7 + x * 8);
-      const fold = Math.cos(x * 26) * 0.018;
-      const back = fall * (0.14 + inertia.current + fold + wave * inertia.current * 0.16);
-      const hem = Math.pow(fall, 7) * (0.02 + Math.abs(x) * 0.14);
-      const split = id === "estrela-imperial" ? Math.pow(fall, 10) * Math.max(0, 0.18 - Math.abs(x) * 0.98) : 0;
-      vertices.setXYZ(i, x * (0.8 + fall * 0.36), y + fall * fall * inertia.current * 0.35 + hem + split, Math.max(0, back));
-    }
-    vertices.needsUpdate = true;
-    geometry.computeVertexNormals();
+    shapeCape(geometry, rest, id, inertia.current, clock.elapsedTime);
   });
-  return <group position={[0, 0.88, 0.32]}>
+  return <group position={[0, 0.88, imperial ? 0.46 : 0.32]}>
     <mesh geometry={geometry} frustumCulled={false}>
       <meshStandardMaterial map={cloth} side={THREE.DoubleSide} roughness={0.77} />
     </mesh>
-    {[-1, 1].map(side => <mesh key={side} position={[side * 0.285, 0.52, 0.01]} rotation-z={side * 0.2}>
+    {imperial && <ImperialCapeEffects geometry={geometry} inertia={inertia} quality={quality} />}
+    {!imperial && [-1, 1].map(side => <mesh key={side} position={[side * 0.285, 0.52, 0.01]} rotation-z={side * 0.2}>
       <boxGeometry args={[0.075, 0.075, 0.044]} />
       <meshStandardMaterial color="#eac16c" metalness={0.7} roughness={0.27} />
     </mesh>)}

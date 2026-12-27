@@ -1,5 +1,5 @@
 import { CAPE_DESIGNS, type CapeId } from "../../supabase/functions/_shared/capes";
-export { currentCape, ownsCape, type CapeId } from "../../supabase/functions/_shared/capes";
+export { IMPERIAL_DRAGON_CAPE, currentCape, ownsCape, type CapeId } from "../../supabase/functions/_shared/capes";
 
 export type CosmeticId =
   "espectral" | "nove-caudas" | "soberano-eclipse" | "glacial" | "infernal" | "celestial";

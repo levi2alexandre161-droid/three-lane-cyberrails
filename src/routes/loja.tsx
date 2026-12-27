@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { getSkin } from "@/game/skins";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
 import {InsigniaIcon} from "@/components/Insignia";
-import {stars,capes as newCapes,ownsCape,currentCape} from "@/game/cosmetics";
+import {stars,capes as newCapes,ownsCape,currentCape,IMPERIAL_DRAGON_CAPE} from "@/game/cosmetics";
 import {hybridRequest} from "@/lib/hybrid-backend";
 import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
@@ -165,7 +165,14 @@ function Shop() {
         price: offer.tokens, detail: "Troca disponível durante o Evento de Natal.",
       })),
     ],
-    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({id,name,kind:"cape",rarity:"Épica",detail:"Tecido animado pela velocidade da corrida.",icon:"",exclusive:true,price:0,owned:ownsCape(profile?.owned_capes??[],id),equipped:currentCape(profile?.equipped_cape??"")===id}))],
+    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({
+      id, name, kind:"cape", rarity:"Épica", icon:"", exclusive:true, price:0,
+      detail: id === IMPERIAL_DRAGON_CAPE
+        ? "Dragão dourado e nuvens bordadas em tecido preto, com chamas vermelhas e douradas."
+        : "Tecido animado pela velocidade da corrida.",
+      owned:ownsCape(profile?.owned_capes??[],id),
+      equipped:currentCape(profile?.equipped_cape??"")===id,
+    }))],
     Estrelas:Object.entries(stars).map(([id,name]):Item=>({id,name,kind:"star",rarity:"Rara",detail:"Estrelas em órbita • efeito visual independente do ranking.",icon:"",exclusive:true,price:0,owned:profile?.owned_stars?.includes(id)===true,equipped:profile?.equipped_star===id})),
     Trilhas: trails,
     Insígnias: [

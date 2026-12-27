@@ -1,3 +1,5 @@
+export const IMPERIAL_DRAGON_CAPE = "wl-dragao-imperial";
+
 export const CAPE_DESIGNS = {
   "coroa-dourada": { name: "Coroa Dourada", edge: "#ffbf27", base: "#120c08", motif: "crown" },
   "dragao-rubro": { name: "Dragão Rubro", edge: "#ff292e", base: "#170509", motif: "dragon" },
@@ -21,6 +23,12 @@ export const CAPE_DESIGNS = {
     motif: "moon",
   },
   "espada-imperial": { name: "Espada Imperial", edge: "#ffc64c", base: "#170f09", motif: "sword" },
+  [IMPERIAL_DRAGON_CAPE]: {
+    name: "WL Dragão Imperial",
+    edge: "#ffc350",
+    base: "#090609",
+    motif: "imperial-dragon",
+  },
 } as const;
 export type CapeId = keyof typeof CAPE_DESIGNS;
 
