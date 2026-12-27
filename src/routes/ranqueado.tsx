@@ -6,7 +6,7 @@ import { readPreferences, GameSettings } from "@/game/Settings";
 import { availableSkin } from "@/game/catalog";
 import { RankDisplay, type RankedProfile } from "@/game/RankDisplay";
 import { DEFAULT_MAP, useMe } from "@/lib/data";
-import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
+import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { createSim, type Action } from "@/game/sim/sim";
 import type { GhostState } from "@/game/online/types";
@@ -53,17 +53,20 @@ function RankedPage() {
 }
 
 function RankedSession() {
-  const { user, me } = useMe();
+  const { user, me, ready, loading } = useMe();
   const uid = user?.id;
   const queryClient = useQueryClient();
   const rating = useQuery({
     queryKey: ["ranked", uid],
     queryFn: () => hybridRequest<RankedProfile>("ranked.profile", {}, uid),
     enabled: hybridEnabled && !!uid && !!me,
+    retry: false,
   });
   const [match, setMatch] = useState<Match | null>(null);
   const [queued, setQueued] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [startingMode, setStartingMode] = useState<RankedMode | null>(null);
+  const startInFlight = useRef(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [settings, setSettings] = useState(readPreferences);
@@ -124,17 +127,18 @@ function RankedSession() {
   acceptRef.current = accept;
 
   useEffect(() => {
-    if (!uid || !me || !hybridEnabled) return;
+    if (!uid || !rating.data || !hybridEnabled) return;
     let active = true;
     void hybridRequest<Reply>("ranked.status", {}, uid)
       .then((value) => {
-        if (active && !started.current && !value.match?.result) acceptRef.current(value);
+        if (active && !startInFlight.current && !started.current && !value.match?.result)
+          acceptRef.current(value);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [uid, !!me]);
+  }, [uid, !!rating.data]);
 
   useEffect(() => {
     if (
@@ -200,16 +204,24 @@ function RankedSession() {
   }, []);
 
   async function start(mode: RankedMode) {
-    if (!uid || busy || queued) return;
+    if (!uid || busy || queued || startInFlight.current) return;
+    startInFlight.current = true;
     setBusy(true);
+    setStartingMode(mode);
     cancelQueue.current = false;
     setError("");
     setResult(null);
     try {
-      accept(await hybridRequest<Reply>("ranked.start", { mode }, uid));
+      const reply = await hybridRequest<Reply>("ranked.start", { mode }, uid);
+      if (!reply.match && !(mode === "online" && reply.queued)) {
+        throw new Error("O servidor não abriu a partida. Tente novamente.");
+      }
+      accept(reply);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível entrar.");
     } finally {
+      startInFlight.current = false;
+      setStartingMode(null);
       setBusy(false);
     }
   }
@@ -422,10 +434,36 @@ function RankedSession() {
               {promotion && <p className="mt-1 text-amber-200">Nova patente!</p>}
             </section>
           )}
-          {!uid ? (
+          {!ready ? (
+            <p role="status">Conectando à sua conta…</p>
+          ) : !uid ? (
             <p>Entre na sua conta para disputar.</p>
           ) : !hybridEnabled ? (
             <p>Ranqueado indisponível nesta versão.</p>
+          ) : !me ? (
+            <p role="status">
+              {loading
+                ? "Carregando seu perfil…"
+                : "Seu perfil está indisponível. Volte ao lobby e tente novamente."}
+            </p>
+          ) : rating.isError && !rating.data ? (
+            <div className="space-y-2">
+              <p role="alert" className="text-red-200">
+                {rating.error instanceof BackendError && rating.error.status === 404
+                  ? "O servidor desta versão ainda não tem o modo ranqueado."
+                  : "Não foi possível carregar a classificação."}
+              </p>
+              <button
+                type="button"
+                className="underline"
+                disabled={rating.isFetching}
+                onClick={() => void rating.refetch()}
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : !rating.data ? (
+            <p role="status">Carregando sua classificação…</p>
           ) : queued ? (
             <p role="status">
               Procurando jogador de classificação próxima…{" "}
@@ -454,7 +492,12 @@ function RankedSession() {
           ) : (match?.submitted || pendingResult || resumeDeadline.current) && !result ? (
             <p role="status">Aguardando a validação dos resultados.</p>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2" aria-busy={startingMode !== null}>
+              {startingMode && (
+                <p role="status" className="sm:col-span-2">
+                  Abrindo partida · {labels[startingMode]}…
+                </p>
+              )}
               {(["online", "easy", "medium", "hard"] as const).map((mode) => (
                 <button
                   type="button"
@@ -475,9 +518,9 @@ function RankedSession() {
               ))}
             </div>
           )}
-          {(error || rating.isError) && (
+          {error && (
             <p role="alert" className="text-red-200">
-              {error || "Não foi possível carregar a classificação."}
+              {error}
             </p>
           )}
         </div>

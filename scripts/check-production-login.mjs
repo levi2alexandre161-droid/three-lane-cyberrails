@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { cert, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import pg from "pg";
+import { setTimeout as wait } from "node:timers/promises";
 
 const uid = "cyberrails-release-check-" + randomUUID();
 const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
@@ -13,6 +14,8 @@ if (!apiKey) throw Error("FIREBASE_WEB_CONFIG_MISSING");
 let stage = "FIREBASE_TEST_IDENTITY";
 let failed = false;
 let db;
+let rankedMatchId;
+const checkRanked = process.env.CYBER_CHECK_RANKED === "true";
 const code = "TEST-" + randomUUID().replaceAll("-", "").toUpperCase();
 try {
   const customToken = await auth.createCustomToken(uid);
@@ -40,8 +43,8 @@ try {
     if (body.uid !== uid || body.suspended !== false ||
       (action === "account.permissions" && body.admin !== false)) throw Error("INVALID_SESSION");
   }
-  if (process.env.CYBER_CHECK_PROMO === "true") {
-    stage = "PROMO_TEST_SETUP";
+  if (checkRanked || process.env.CYBER_CHECK_PROMO === "true") {
+    stage = "TEMPORARY_PROFILE_SETUP";
     const url = new URL(process.env.SUPABASE_DATABASE_URL);
     if (decodeURIComponent(url.username) !== "postgres.almobnenbknzdioyhkpm" ||
       url.hostname !== "aws-1-us-east-2.pooler.supabase.com" || url.port !== "5432")
@@ -54,10 +57,47 @@ try {
       connectionTimeoutMillis: 15000, statement_timeout: 15000,
     });
     await db.connect();
-    stage = "PROMO_TEST_PROFILE";
+    stage = "TEMPORARY_PROFILE";
     const profile = await call("profile.ensure");
     if (!profile.ok) throw Error("HTTP_" + profile.status);
     if ((await profile.json()).profile?.coins !== 0) throw Error("NONEMPTY_TEST_PROFILE");
+  }
+  if (checkRanked) {
+    stage = "RANKED_PROFILE";
+    const rating = await call("ranked.profile");
+    if (!rating.ok) throw Error("HTTP_" + rating.status);
+    if ((await rating.json()).points !== 0) throw Error("NONEMPTY_TEST_PROFILE");
+    stage = "RANKED_START";
+    const started = await call("ranked.start", { mode: "easy" });
+    if (!started.ok) throw Error("HTTP_" + started.status);
+    const {match} = await started.json();
+    if (!match || typeof match.id !== "string") throw Error("INVALID_MATCH");
+    rankedMatchId = match.id;
+    if (match.mode !== "easy" || !Number.isSafeInteger(match.seed) || match.submitted) throw Error("INVALID_MATCH");
+
+    stage = "RANKED_FINISH";
+    const { createSim } = await import("../supabase/functions/_shared/runner/sim.ts");
+    const { RANKED_HZ, RANKED_LIMIT, tickRanked } = await import("../supabase/functions/_shared/runner/competitive.ts");
+    const sim = createSim(match.seed);
+    let ticks = 0;
+    while (!sim.dead && ticks < RANKED_LIMIT) {
+      tickRanked(sim);
+      ticks++;
+    }
+    await wait(Math.max(0, match.starts - Date.now() + Math.ceil(ticks * 1000 / RANKED_HZ) + 350));
+    const input = { id: match.id, ticks, moves: "" };
+    const finished = await call("ranked.submit", input);
+    if (!finished.ok) throw Error("HTTP_" + finished.status);
+    const receipt = (await finished.json()).match?.result;
+    if (receipt?.points !== 0 || receipt?.delta !== 0) throw Error("INVALID_RANKED_RESULT");
+    const again = await call("ranked.submit", input);
+    if (!again.ok || JSON.stringify((await again.json()).match?.result) !== JSON.stringify(receipt)) throw Error("INVALID_RANKED_RETRY");
+    const after = await call("ranked.profile");
+    if (!after.ok) throw Error("HTTP_" + after.status);
+    const updated = await after.json();
+    if (updated.points !== 0 || updated.ai.wins + updated.ai.losses + updated.ai.draws !== 1) throw Error("INVALID_RANKED_STATS");
+  }
+  if (process.env.CYBER_CHECK_PROMO === "true") {
     stage = "FEATURE_MAPS_EQUIP";
     const listed = await call("maps.list");
     if (!listed.ok) throw Error("HTTP_" + listed.status);
@@ -109,6 +149,16 @@ try {
   if (db) {
     try {
       await db.query("BEGIN");
+      if (checkRanked) {
+        const activeId = "competitive:active:" + uid;
+        const active = await db.query("select original_fields->'id'->>'stringValue' as id from cyberrails_game.ranking_cache where id=$1", [activeId]);
+        const matchIds = [...new Set([rankedMatchId, active.rows[0]?.id].filter(Boolean))];
+        if (matchIds.length) await db.query(
+          "delete from cyberrails_game.ranking_cache where id=any($1::text[]) and original_fields->'players'->'arrayValue'->'values'=$2::jsonb",
+          [matchIds.map(id => "competitive:match:" + id), JSON.stringify([{stringValue: uid}])],
+        );
+        await db.query("delete from cyberrails_game.ranking_cache where id in ($1,$2)", [activeId, "competitive:queue:" + uid]);
+      }
       await db.query("delete from cyberrails_game.redemptions where code_id=$1 and uid=$2", [code, uid]);
       await db.query("delete from cyberrails_game.codes where id=$1 and created_by=$2", [code, uid]);
       await db.query("delete from cyberrails_game.profiles where uid=$1", [uid]);
@@ -130,6 +180,7 @@ try {
 }
 if (!failed) {
   console.log("::notice::Token real do Firebase aceito. Permissões comuns corretas. Conta temporária removida.");
+  if (checkRanked) console.log("::notice::Partida contra IA iniciada, validada e reenviada em conta temporária. Dados de teste removidos.");
   if (process.env.CYBER_CHECK_PROMO === "true")
     console.log("::notice::Resgate de teste creditou moedas e tokens em produção. Segundo resgate recusado. Dados de teste removidos.");
 }

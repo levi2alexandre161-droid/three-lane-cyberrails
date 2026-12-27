@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -198,6 +199,10 @@ try {
         signal: AbortSignal.timeout(10000), redirect: "error",
       });
       assert(route.status === 401, "RANKED_AUTH_SMOKE");
+      execFileSync(process.execPath, ["--experimental-strip-types", "scripts/check-production-login.mjs"], {
+        stdio: "inherit",
+        env: { ...process.env, CYBER_CHECK_RANKED: "true" },
+      });
     }
     if (client) await client.query("COMMIT");
     annotations("Função v" + after.version + (hotfix ? " ativa. Correção publicada e rotas verificadas." :
