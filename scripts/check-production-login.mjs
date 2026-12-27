@@ -17,6 +17,7 @@ let db;
 let rankedMatchId;
 const checkBotV2 = process.env.CYBER_CHECK_BOT_V2 === "true";
 const checkRanked = process.env.CYBER_CHECK_RANKED === "true";
+const checkAudit = process.env.CYBER_CHECK_AUDIT === "true";
 const code = "TEST-" + randomUUID().replaceAll("-", "").toUpperCase();
 try {
   const customToken = await auth.createCustomToken(uid);
@@ -103,6 +104,30 @@ try {
     const updated = await after.json();
     if (updated.points !== 0 || updated.ai.wins + updated.ai.losses + updated.ai.draws !== 1) throw Error("INVALID_RANKED_STATS");
   }
+  if (checkAudit) {
+    async function checked(action, input = {}, status = 200) {
+      stage = "AUDIT_" + action.replaceAll(".", "_").toUpperCase();
+      const result = await call(action, input);
+      if (result.status !== status) throw Error("HTTP_" + result.status);
+      return await result.json();
+    }
+    const progress = await checked("progression.get");
+    if (progress.level !== 1 || progress.seasonPoints !== 0 ||
+        !progress.rewards?.some(item => item.id === "distance-2000" && item.skin === "sentinela-da-pista"))
+      throw Error("INVALID_PROGRESSION");
+    await checked("progression.claim", { id: "distance-2000" }, 409);
+    const tournament = await checked("ranked.tournament");
+    if (tournament.attempts !== 0 || !Array.isArray(tournament.board)) throw Error("INVALID_TOURNAMENT");
+    const replay = await checked("replay.best");
+    if (typeof replay.moves !== "string" || !(replay.ticks > 0)) throw Error("INVALID_REPLAY");
+    const visibility = await checked("profile.visibility.get");
+    if (visibility.profile !== "private" || visibility.ghost !== "private") throw Error("INVALID_VISIBILITY");
+    await checked("owner.suggestions", {}, 403);
+    const preset = await checked("appearance.save", { slot: 1, name: "Teste de publicação" });
+    if (preset[0]?.id !== 1 || preset[0]?.gear?.skin !== "corredor") throw Error("INVALID_PRESET");
+    await checked("appearance.delete", { slot: 1 });
+    if (!Array.isArray(await checked("run.history"))) throw Error("INVALID_RUN_HISTORY");
+  }
   if (process.env.CYBER_CHECK_PROMO === "true") {
     stage = "FEATURE_MAPS_EQUIP";
     const listed = await call("maps.list");
@@ -148,7 +173,7 @@ try {
 
 } catch (e) {
   failed = true;
-  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE|INVALID_RANKED_(RESULT|RETRY|STATS)|INVALID_MATCH)$/.test(e.message)
+  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE|INVALID_RANKED_(RESULT|RETRY|STATS)|INVALID_MATCH|INVALID_PROGRESSION|INVALID_TOURNAMENT|INVALID_REPLAY|INVALID_VISIBILITY|INVALID_PRESET|INVALID_RUN_HISTORY)$/.test(e.message)
     ? e.message : /^[0-9A-Z]{5}$/.test(e.code ?? "") ? "SQLSTATE_" + e.code : "CHECK_FAILED";
   console.error("::error::" + stage + " " + detail);
 } finally {
@@ -165,6 +190,7 @@ try {
         );
         await db.query("delete from cyberrails_game.ranking_cache where id in ($1,$2)", [activeId, "competitive:queue:" + uid]);
       }
+      if (checkAudit) await db.query("delete from cyberrails_game.ranking_cache where id=$1", ["replay:best:" + uid]);
       await db.query("delete from cyberrails_game.redemptions where code_id=$1 and uid=$2", [code, uid]);
       await db.query("delete from cyberrails_game.codes where id=$1 and created_by=$2", [code, uid]);
       await db.query("delete from cyberrails_game.profiles where uid=$1", [uid]);
@@ -187,6 +213,7 @@ try {
 if (!failed) {
   console.log("::notice::Token real do Firebase aceito. Permissões comuns corretas. Conta temporária removida.");
   if (checkRanked) console.log("::notice::Partida contra IA iniciada, validada e reenviada em conta temporária. Dados de teste removidos.");
+  if (checkAudit) console.log("::notice::Progressão, torneio, replay, privacidade, combinações e histórico conferidos em produção.");
   if (process.env.CYBER_CHECK_PROMO === "true")
     console.log("::notice::Resgate de teste creditou moedas e tokens em produção. Segundo resgate recusado. Dados de teste removidos.");
 }

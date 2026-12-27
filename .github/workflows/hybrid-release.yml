@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/migration/supabase-hybrid' || (github.ref == 'refs/heads/codex/cyber-rails-completo' && (inputs.mode == 'complete_update' || inputs.mode == 'ranked_update'))
+    if: github.ref == 'refs/heads/migration/supabase-hybrid' || (github.ref == 'refs/heads/codex/cyber-rails-completo' && (inputs.mode == 'complete_update' || inputs.mode == 'ranked_update' || inputs.mode == 'audit_update'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -25,10 +25,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - if: inputs.mode != 'complete_update' && inputs.mode != 'ranked_update'
+      - if: inputs.mode != 'complete_update' && inputs.mode != 'ranked_update' && inputs.mode != 'audit_update'
         run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund pg@8.16.3
       - name: Preparar teste de partida com conta temporária
-        if: inputs.mode == 'complete_update' || inputs.mode == 'ranked_update'
+        if: inputs.mode == 'complete_update' || inputs.mode == 'ranked_update' || inputs.mode == 'audit_update'
         run: npm install --prefix scripts --ignore-scripts --no-save --no-audit --no-fund pg@8.16.3 firebase-admin@13.6.0
       - name: Verificar versão e executar transação protegida
         env:

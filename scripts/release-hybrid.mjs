@@ -45,6 +45,7 @@ const v11 = {
   "soloEvents.ts": "06281cc248eb351956d3697f14c6998c02ebb498602672f62732dc789b487cdc",
 };
 const versions = {
+  audit_update: { version: 12, hash: v11["index.ts"] },
   ranked_update: { version: 11, hash: v11["index.ts"] },
   complete_update: { version: 8, hash: v8["index.ts"] },
   maps_hotfix: { version: 7, hash: v7["index.ts"] },
@@ -52,6 +53,11 @@ const versions = {
   migration: { version: 3, hash: "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb" },
   save_hotfix: { version: 4, hash: "baa5a6a4960b701908341d7723d761a28141d36b667d0aad34e689d8a44e5a09" },
   codes_hotfix: { version: 5, hash: "029b1ae51e8ca3ad6fb529df916ca0153f1070ee4a868a69b013ab12ffec5164" },
+};
+const v12 = {
+  ...v11,
+  "ranked.ts": "cd80eed6a967d599ad5195749825f5d41713c7f010d77d582079b99d294f94df",
+  "competitive.ts": "8c066bb6013fbb8e645ddaf561f72bf346479574b856d543e4c6142031f1fdfc",
 };
 const sqlFile = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const detect = sqlFile("record-reconciliation.sql");
@@ -94,7 +100,8 @@ try {
   const expected = versions[mode];
   const completeUpdate = mode === "complete_update";
   const rankedUpdate = mode === "ranked_update";
-  const fullPackage = completeUpdate || rankedUpdate;
+  const auditUpdate = mode === "audit_update";
+  const fullPackage = completeUpdate || rankedUpdate || auditUpdate;
   const before = await (await management("", "application/json")).json();
   // Restoring the verified v8 source creates a new Supabase revision.
   const versionAccepted = fullPackage
@@ -112,7 +119,7 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  const reference = rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
+  const reference = auditUpdate ? v12 : rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
   if (reference) {
     if (fullPackage) {
       const packageNames = [...form].filter(([key, item]) =>
@@ -131,7 +138,7 @@ try {
   }
   if (mode === "maps_hotfix" || fullPackage) {
     const originals = new Map();
-    const previousFiles = rankedUpdate ? edgeFiles : ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
+    const previousFiles = rankedUpdate || auditUpdate ? edgeFiles.filter(path => Object.hasOwn(reference, path.split("/").at(-1))) : ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
       "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
       ...(completeUpdate ? ["cyberrails-api/maps.ts"] : [])];
     for (const path of previousFiles) {
@@ -182,6 +189,10 @@ try {
     await client.query("ROLLBACK");
     annotations("Ensaio concluído com rollback. Função e dados preservados.");
   } else {
+    if (auditUpdate) {
+      const current = await (await management("", "application/json")).json();
+      assert(current.id === before.id && current.version === before.version, "ACTIVE_VERSION_CHANGED_DURING_CHECK");
+    }
     const payload = new FormData();
     payload.set("metadata", new Blob([JSON.stringify({
       name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
@@ -229,7 +240,8 @@ try {
       assert(route.status === 401, "RANKED_AUTH_SMOKE");
       execFileSync(process.execPath, ["--experimental-strip-types", "scripts/check-production-login.mjs"], {
         stdio: "inherit",
-        env: { ...process.env, CYBER_CHECK_RANKED: "true", CYBER_CHECK_BOT_V2: rankedUpdate ? "true" : "false" },
+        env: { ...process.env, CYBER_CHECK_RANKED: "true", CYBER_CHECK_BOT_V2: rankedUpdate || auditUpdate ? "true" : "false",
+          CYBER_CHECK_AUDIT: auditUpdate ? "true" : "false" },
       });
     }
     if (client) await client.query("COMMIT");

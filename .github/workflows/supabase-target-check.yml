@@ -5,7 +5,7 @@ on:
       operation:
         description: Operação
         type: choice
-        options: [audit, rehearse, release, login, save_hotfix, codes_hotfix, cosmetics_hotfix, maps_hotfix, complete_update, ranked_update, codes_check]
+        options: [audit, rehearse, release, login, save_hotfix, codes_hotfix, cosmetics_hotfix, maps_hotfix, complete_update, ranked_update, audit_update, codes_check]
         default: audit
 permissions:
   contents: read
@@ -30,11 +30,11 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/check-target.mjs
   release:
-    if: inputs.operation == 'rehearse' || inputs.operation == 'release' || inputs.operation == 'save_hotfix' || inputs.operation == 'codes_hotfix' || inputs.operation == 'cosmetics_hotfix' || inputs.operation == 'maps_hotfix' || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update'
+    if: inputs.operation == 'rehearse' || inputs.operation == 'release' || inputs.operation == 'save_hotfix' || inputs.operation == 'codes_hotfix' || inputs.operation == 'cosmetics_hotfix' || inputs.operation == 'maps_hotfix' || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update' || inputs.operation == 'audit_update'
     uses: ./.github/workflows/hybrid-release.yml
     with:
-      apply_release: ${{ inputs.operation == 'release' || inputs.operation == 'save_hotfix' || inputs.operation == 'codes_hotfix' || inputs.operation == 'cosmetics_hotfix' || inputs.operation == 'maps_hotfix' || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update' }}
-      mode: ${{ (endsWith(inputs.operation, '_hotfix') || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update') && inputs.operation || 'migration' }}
+      apply_release: ${{ inputs.operation == 'release' || inputs.operation == 'save_hotfix' || inputs.operation == 'codes_hotfix' || inputs.operation == 'cosmetics_hotfix' || inputs.operation == 'maps_hotfix' || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update' || inputs.operation == 'audit_update' }}
+      mode: ${{ (endsWith(inputs.operation, '_hotfix') || inputs.operation == 'complete_update' || inputs.operation == 'ranked_update' || inputs.operation == 'audit_update') && inputs.operation || 'migration' }}
     secrets: inherit
   login:
     if: inputs.operation == 'login' || (inputs.operation == 'codes_check' && github.ref == 'refs/heads/migration/supabase-hybrid')
