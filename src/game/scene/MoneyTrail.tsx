@@ -72,6 +72,8 @@ export function MoneyTrail({
 }) {
   const xmas = kind === "natal";
   const bw = kind === "alvinegra";
+  const rising = kind === "flame" || kind === "dragon";
+  const gravity = rising ? -0.15 : kind === "blizzard" ? 0.7 : kind === "cyber" ? 2.8 : xmas ? 2.2 : bw ? 3.2 : 4.5;
   const premium = PREMIUM_TRAILS.find((t) => t.id === kind);
   const flat = xmas || bw || !!premium;
   const bills = useRef<InstancedMesh>(null);
@@ -144,6 +146,7 @@ export function MoneyTrail({
   }
 
   useFrame((_, deltaRaw) => {
+    if (motion.current.paused) return;
     const dt = Math.min(deltaRaw, 0.05);
     const mode = motion.current.mode;
     const active = mode === "run" || mode === "air" || mode === "slide";
@@ -162,9 +165,9 @@ export function MoneyTrail({
           b.x = px + rand(-0.22, 0.22);
           b.y = py + base + rand(0, 0.5);
           b.z = 0.35;
-          b.vx = rand(-0.9, 0.9);
-          b.vy = rand(0.8, 2);
-          b.vz = rand(3.2, 5.2);
+          b.vx = rand(-0.9, 0.9) * (kind === "blizzard" || kind === "dragon" ? 1.7 : 1);
+          b.vy = rising ? rand(1.3, 2.7) : kind === "blizzard" ? rand(-0.18, 0.56) : rand(0.4, 1.7);
+          b.vz = kind === "cyber" ? rand(5.4, 7.2) : rand(3.2, 5.2);
           b.rx = rand(0, 6.28);
           b.ry = rand(0, 6.28);
           b.rz = rand(0, 6.28);
@@ -191,7 +194,7 @@ export function MoneyTrail({
       st.timer = 0;
     }
 
-    update(bills.current, pool.bills, xmas ? 2.2 : bw ? 3.2 : 4.5, dt);
+    update(bills.current, pool.bills, gravity, dt);
     update(sparks.current, pool.sparks, 1.5, dt);
 
     if (strip.current) {
@@ -209,7 +212,7 @@ export function MoneyTrail({
   return (
     <>
       <mesh ref={strip} rotation-x={-Math.PI / 2} position={[0, 0.04, 2]} visible={false}>
-        <planeGeometry args={[0.55, 3.6]} />
+        <planeGeometry args={[kind === "dragon" ? 0.8 : 0.55, kind === "cyber" ? 4.7 : 3.6]} />
         <meshBasicMaterial
           map={stripTex}
           transparent

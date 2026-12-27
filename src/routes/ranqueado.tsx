@@ -1,0 +1,487 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import GameCanvas, { type Phase } from "@/game/scene/GameCanvas";
+import { readPreferences, GameSettings } from "@/game/Settings";
+import { availableSkin } from "@/game/catalog";
+import { RankDisplay, type RankedProfile } from "@/game/RankDisplay";
+import { DEFAULT_MAP, useMe } from "@/lib/data";
+import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
+import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
+import { createSim, type Action } from "@/game/sim/sim";
+import type { GhostState } from "@/game/online/types";
+import {
+  botTick,
+  encodeMove,
+  rankIndex,
+  RANKED_HZ,
+  RANKED_LIMIT,
+  tickRanked,
+  type Outcome,
+  type RankedMode,
+} from "../../supabase/functions/_shared/runner/competitive";
+
+export const Route = createFileRoute("/ranqueado")({ ssr: false, component: RankedPage });
+
+const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil" };
+const keys: Record<string, Action> = {
+  ArrowLeft: "left",
+  a: "left",
+  ArrowRight: "right",
+  d: "right",
+  ArrowUp: "jump",
+  w: "jump",
+  " ": "jump",
+  ArrowDown: "slide",
+  s: "slide",
+};
+type Result = { points: number; delta: number; outcome: Outcome };
+type Match = {
+  id: string;
+  seed: number;
+  mode: RankedMode;
+  starts: number;
+  serverTime: number;
+  submitted: boolean;
+  result: Result | null;
+};
+type Reply = { queued: boolean; match: Match | null };
+
+function RankedPage() {
+  const { user } = useMe();
+  return <RankedSession key={user?.id ?? "guest"} />;
+}
+
+function RankedSession() {
+  const { user, me } = useMe();
+  const uid = user?.id;
+  const queryClient = useQueryClient();
+  const rating = useQuery({
+    queryKey: ["ranked", uid],
+    queryFn: () => hybridRequest<RankedProfile>("ranked.profile", {}, uid),
+    enabled: hybridEnabled && !!uid && !!me,
+  });
+  const [match, setMatch] = useState<Match | null>(null);
+  const [queued, setQueued] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<Result | null>(null);
+  const [settings, setSettings] = useState(readPreferences);
+  const [countdown, setCountdown] = useState(0);
+  const clock = useRef(0);
+  const sim = useRef(createSim());
+  const phase = useRef<Phase>("menu");
+  const actions = useRef<Action[]>([]);
+  const fps = useRef<HTMLSpanElement>(null);
+  const banner = useRef<HTMLDivElement>(null);
+  const animeAnnouncement = useRef<HTMLDivElement>(null);
+  const animeCommand = useRef<GlobalAnimeEvent | null>(null);
+  const timer = useRef<HTMLSpanElement>(null);
+  const ghost = useRef<GhostState | null>(null);
+  const bot = useRef(createSim());
+  const timing = useRef({
+    ticks: 0,
+    accumulator: 0,
+    moves: "",
+    submitted: false,
+    pending: undefined as Action | undefined,
+  });
+  const started = useRef<string | null>(null);
+  const resumeDeadline = useRef<number | null>(null);
+  const [pendingResult, setPendingResult] = useState(false);
+  const cancelQueue = useRef(false);
+
+  const accept = (reply: Reply) => {
+    setQueued(reply.queued);
+    if (!reply.match) return;
+    if (started.current !== reply.match.id) {
+      started.current = reply.match.id;
+      sim.current = createSim(reply.match.seed);
+      bot.current = createSim(reply.match.seed);
+      ghost.current = null;
+      actions.current = [];
+      timing.current = {
+        ticks: 0,
+        accumulator: 0,
+        moves: "",
+        submitted: false,
+        pending: undefined,
+      };
+      clock.current = performance.now() + Math.max(0, reply.match.starts - reply.match.serverTime);
+      resumeDeadline.current =
+        reply.match.serverTime > reply.match.starts + 8_000 ? reply.match.starts : null;
+      phase.current =
+        reply.match.submitted || reply.match.result || resumeDeadline.current ? "over" : "paused";
+    }
+    setMatch(reply.match);
+    if (reply.match.result) {
+      setPendingResult(false);
+      setResult(reply.match.result);
+      void queryClient.invalidateQueries({ queryKey: ["ranked", uid] });
+    }
+  };
+  const acceptRef = useRef(accept);
+  acceptRef.current = accept;
+
+  useEffect(() => {
+    if (!uid || !me || !hybridEnabled) return;
+    let active = true;
+    void hybridRequest<Reply>("ranked.status", {}, uid)
+      .then((value) => {
+        if (active && !started.current && !value.match?.result) acceptRef.current(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [uid, !!me]);
+
+  useEffect(() => {
+    if (
+      !uid ||
+      result ||
+      (!queued && !pendingResult && !match?.submitted && !resumeDeadline.current)
+    )
+      return;
+    let active = true;
+    let timeout: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const reply = await hybridRequest<Reply>(
+          queued ? "ranked.queue" : "ranked.status",
+          !queued && match ? { id: match.id } : {},
+          uid,
+        );
+        if (active && !cancelQueue.current) acceptRef.current(reply);
+      } catch (e) {
+        if (active) setError(String(e instanceof Error ? e.message : e));
+      }
+      if (active)
+        timeout = setTimeout(() => {
+          void tick();
+        }, 2300);
+    };
+    timeout = setTimeout(() => {
+      void tick();
+    }, 1500);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [uid, queued, pendingResult, match?.id, match?.submitted, result]);
+
+  useEffect(() => {
+    if (!match || phase.current !== "paused") return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((clock.current - performance.now()) / 1000));
+      setCountdown(remaining);
+      if (!remaining && phase.current === "paused") phase.current = "running";
+    };
+    tick();
+    const interval = setInterval(tick, 70);
+    return () => clearInterval(interval);
+  }, [match?.id]);
+
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      const action = keys[event.key];
+      if (
+        action &&
+        phase.current === "running" &&
+        !event.repeat &&
+        (event.key !== " " || !(event.target instanceof HTMLButtonElement))
+      ) {
+        event.preventDefault();
+        actions.current.push(action);
+      }
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
+
+  async function start(mode: RankedMode) {
+    if (!uid || busy || queued) return;
+    setBusy(true);
+    cancelQueue.current = false;
+    setError("");
+    setResult(null);
+    try {
+      accept(await hybridRequest<Reply>("ranked.start", { mode }, uid));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível entrar.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    if (!uid || !match || timing.current.submitted) return;
+    phase.current = "over";
+    timing.current.submitted = true;
+    setBusy(true);
+    setError("");
+    try {
+      const { ticks, moves } = timing.current;
+      const reply = await hybridRequest<Reply>(
+        "ranked.submit",
+        { id: match.id, ticks, moves },
+        uid,
+      );
+      setPendingResult(!reply.match?.result);
+      accept(reply);
+    } catch (e) {
+      timing.current.submitted = false;
+      setError(e instanceof Error ? e.message : "Não foi possível enviar a corrida.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const playing = Boolean(
+    match && !match.submitted && !result && !pendingResult && !resumeDeadline.current,
+  );
+  useEffect(() => {
+    if (!uid || !playing) return;
+    let initialized = false;
+    return watchHybrid<{ anime?: GlobalAnimeEvent | null }>(
+      "live.get",
+      ({ anime }) => {
+        if (initialized && anime) animeCommand.current = anime;
+        initialized = true;
+      },
+      () => {},
+      uid,
+      5000,
+    );
+  }, [uid, playing]);
+  const promotion =
+    result &&
+    result.delta > 0 &&
+    rankIndex(result.points) > rankIndex(result.points - result.delta);
+  return (
+    <main className="relative min-h-dvh bg-slate-950 text-slate-50">
+      {playing && match && (
+        <div className="fixed inset-0">
+          <div
+            ref={animeAnnouncement}
+            hidden
+            role="status"
+            className="pointer-events-none absolute inset-x-4 top-20 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-sm text-amber-100"
+          />
+          <GameCanvas
+            settings={settings}
+            fps={fps}
+            eventBanner={banner}
+            anime={{ command: animeCommand, announcement: animeAnnouncement }}
+            title={null}
+            rank={null}
+            sim={sim}
+            phase={phase}
+            actions={actions}
+            onFrame={(state) => {
+              if (timer.current) {
+                const label = state.time.toFixed(1) + " s";
+                if (timer.current.textContent !== label) timer.current.textContent = label;
+              }
+            }}
+            onDeath={() => {
+              void submit();
+            }}
+            onLaunched={() => {}}
+            onSunk={undefined}
+            skinId={availableSkin(me?.profile.equipped_skin)}
+            map={DEFAULT_MAP}
+            trail={me?.profile.equipped_trail ?? null}
+            cape={me?.profile.equipped_cape ?? null}
+            star={me?.profile.equipped_star ?? null}
+            {...(match.mode === "online"
+              ? {}
+              : { ghost: { state: ghost, skin: "corredor", title: null } })}
+            rankedStep={(delta, pressed) => {
+              const run = timing.current;
+              const action = pressed.at(-1);
+              if (action) run.pending = action;
+              run.accumulator += delta;
+              while (
+                run.accumulator >= 1 / RANKED_HZ &&
+                !sim.current.dead &&
+                run.ticks < RANKED_LIMIT
+              ) {
+                run.accumulator -= 1 / RANKED_HZ;
+                const move = run.moves.length < 12000 ? run.pending : undefined;
+                if (move) run.moves += encodeMove(run.ticks, move);
+                tickRanked(sim.current, move);
+                run.pending = undefined;
+                if (match.mode !== "online" && !bot.current.dead) {
+                  botTick(bot.current, match.mode, run.ticks);
+                  const rival = bot.current;
+                  ghost.current = {
+                    lane: rival.lane,
+                    y: rival.y,
+                    distance: rival.distance,
+                    score: Math.floor(rival.time * 1000),
+                    mode: rival.dead
+                      ? "dead"
+                      : rival.y > 0.02
+                        ? "air"
+                        : rival.slideT
+                          ? "slide"
+                          : "run",
+                    finished: rival.dead,
+                  };
+                }
+                run.ticks++;
+              }
+              if (run.ticks >= RANKED_LIMIT) sim.current.dead = true;
+            }}
+          />
+          <div className="absolute inset-x-4 top-4 flex justify-between gap-4 text-lg font-bold">
+            <span className="rounded-lg bg-slate-950/80 px-4 py-2">
+              {labels[match.mode]} · <span ref={timer}>0.0 s</span>
+            </span>
+            <span ref={fps} />
+          </div>
+          {countdown > 0 && (
+            <p className="pointer-events-none absolute inset-0 grid place-items-center text-7xl font-bold text-cyan-200">
+              {countdown}
+            </p>
+          )}
+          {phase.current === "running" && (
+            <div className="absolute inset-x-4 bottom-5 flex justify-center gap-2">
+              {(
+                [
+                  ["left", "←"],
+                  ["jump", "↑"],
+                  ["slide", "↓"],
+                  ["right", "→"],
+                ] as const
+              ).map(([action, label]) => (
+                <button
+                  key={action}
+                  className="size-14 touch-none rounded-xl border border-cyan-300/60 bg-slate-950/80 text-2xl"
+                  type="button"
+                  aria-label={
+                    { left: "Esquerda", right: "Direita", jump: "Pular", slide: "Deslizar" }[action]
+                  }
+                  onPointerDown={() => actions.current.push(action)}
+                  onClick={(event) => {
+                    if (!event.detail) actions.current.push(action);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {error && (
+            <div className="absolute bottom-24 inset-x-4 rounded-xl bg-slate-950 p-4" role="alert">
+              {error}{" "}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void submit()}
+                className="underline"
+              >
+                Reenviar resultado
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {!playing && (
+        <div className="mx-auto max-w-3xl space-y-5 p-5">
+          <header className="flex items-center justify-between gap-3">
+            <Link className="text-cyan-200" to="/">
+              ← Lobby
+            </Link>
+            <GameSettings value={settings} onChange={setSettings} />
+          </header>
+          <h1 className="text-3xl font-bold">Ranqueado</h1>
+          {rating.data && (
+            <section className="rounded-2xl border border-cyan-400/30 bg-slate-900 p-4">
+              <RankDisplay points={result?.points ?? rating.data.points} />
+              <p className="mt-3 text-sm text-slate-300">
+                Vitórias online {rating.data.online.wins} · Vitórias contra IA {rating.data.ai.wins}
+              </p>
+            </section>
+          )}
+          {result && (
+            <section
+              role="status"
+              className={`rounded-2xl border border-amber-300/60 bg-slate-900 p-4 ${promotion ? "motion-safe:animate-[rank-rise_600ms_ease-out]" : ""}`}
+            >
+              <strong>
+                {result.outcome === "win"
+                  ? "Vitória"
+                  : result.outcome === "loss"
+                    ? "Derrota"
+                    : "Empate"}
+              </strong>{" "}
+              · {result.delta > 0 ? "+" : ""}
+              {result.delta} pontos
+              {promotion && <p className="mt-1 text-amber-200">Nova patente!</p>}
+            </section>
+          )}
+          {!uid ? (
+            <p>Entre na sua conta para disputar.</p>
+          ) : !hybridEnabled ? (
+            <p>Ranqueado indisponível nesta versão.</p>
+          ) : queued ? (
+            <p role="status">
+              Procurando jogador de classificação próxima…{" "}
+              <button
+                className="underline"
+                type="button"
+                onClick={() => {
+                  cancelQueue.current = true;
+                  void hybridRequest("ranked.cancel", {}, uid)
+                    .then(() => {
+                      setQueued(false);
+                      return hybridRequest<Reply>("ranked.status", {}, uid);
+                    })
+                    .then((reply) => {
+                      if (reply.match && !reply.match.result) accept(reply);
+                    })
+                    .catch((e: Error) => {
+                      cancelQueue.current = false;
+                      setError(e.message);
+                    });
+                }}
+              >
+                Cancelar
+              </button>
+            </p>
+          ) : (match?.submitted || pendingResult || resumeDeadline.current) && !result ? (
+            <p role="status">Aguardando a validação dos resultados.</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(["online", "easy", "medium", "hard"] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  disabled={busy || !rating.data}
+                  className="rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-left hover:border-cyan-300 disabled:opacity-50"
+                  onClick={() => void start(mode)}
+                >
+                  <strong>{mode === "online" ? "Contra jogador" : "IA " + labels[mode]}</strong>
+                  <span className="block text-sm text-slate-300">
+                    {mode === "easy"
+                      ? "Treino · 0 pontos"
+                      : mode === "medium"
+                        ? "Treino · +25 na vitória"
+                        : "+200 na vitória · até −80 na derrota"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {(error || rating.isError) && (
+            <p role="alert" className="text-red-200">
+              {error || "Não foi possível carregar a classificação."}
+            </p>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

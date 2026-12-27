@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
+import { edgeFiles } from "./edge-package.mjs";
 
 const project = "almobnenbknzdioyhkpm";
 const token = process.env.SUPABASE_ACCESS_TOKEN;
@@ -20,7 +21,16 @@ const v7 = {
   "index.ts": "85e650337dec0664a4c4f8f413b9d8ecbbd718c9722375d5db0355b9db5f3fe8",
   "rewards.ts": "2a8fd7a724285ece79dc65fc9b25542fe4e4640001acce82491349e8b618ca84",
 };
+const v8 = {
+  "index.ts": "f0db592272ed59242ff51d170fea15c98ebad46e44eeed02529e2fa3148743e5",
+  "community.ts": "cbc786705f248c97a66b08e55ce2dacfe5ad900d1e04bf5ea14792f1dc2f27ad",
+  "maps.ts": "ac57070f687e91e7c94a70568b9cd958714402f73e21737372469e1e84621390",
+  "storage.ts": v7["storage.ts"],
+  "rewards.ts": v7["rewards.ts"],
+  "firebase-auth.ts": v7["firebase-auth.ts"],
+};
 const versions = {
+  complete_update: { version: 8, hash: v8["index.ts"] },
   maps_hotfix: { version: 7, hash: v7["index.ts"] },
   cosmetics_hotfix: { version: 6, hash: v6["index.ts"] },
   migration: { version: 3, hash: "c384a6227c4c22b2218637269bd47cfca7fde879a718d9031a84f650fdae7beb" },
@@ -58,7 +68,7 @@ async function publicSmoke() {
 
 let client;
 let deployed = false;
-let restoreMapPackage;
+let restorePackage;
 try {
   assert(token, "MISSING_TOKEN");
   const applyRelease = process.env.CYBER_APPLY_RELEASE === "true";
@@ -79,25 +89,28 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  if (mode === "cosmetics_hotfix" || mode === "maps_hotfix") {
-    for (const [name, hash] of Object.entries(mode === "maps_hotfix" ? v7 : v6)) {
+  const completeUpdate = mode === "complete_update";
+  const reference = completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
+  if (reference) {
+    for (const [name, hash] of Object.entries(reference)) {
       const matches = [...form].filter(([key, item]) => (item.name || key).split("/").at(-1) === name);
       assert(matches.length === 1, "UNEXPECTED_ACTIVE_PACKAGE");
       const part = matches[0][1];
       const content = typeof part === "string" ? part : await part.text();
       assert(createHash("sha256").update(content).digest("hex") === hash, "ACTIVE_SOURCE_CHANGED");
     }
-    annotations("Todos os cinco arquivos da versão ativa conferidos.");
+    annotations("Todos os arquivos esperados da versão ativa conferidos.");
   }
-  if (mode === "maps_hotfix") {
+  if (mode === "maps_hotfix" || completeUpdate) {
     const originals = new Map();
     for (const path of ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
-      "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts"]) {
+      "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
+      ...(completeUpdate ? ["cyberrails-api/maps.ts"] : [])]) {
       const name = path.split("/").at(-1);
       const [, part] = [...form].find(([key, item]) => (item.name || key).split("/").at(-1) === name);
       originals.set(path, typeof part === "string" ? part : await part.text());
     }
-    restoreMapPackage = async () => {
+    restorePackage = async () => {
       const previous = new FormData();
       previous.set("metadata", new Blob([JSON.stringify({
         name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
@@ -144,11 +157,12 @@ try {
     payload.set("metadata", new Blob([JSON.stringify({
       name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
     })], { type: "application/json" }));
-    for (const path of [
+    const files = completeUpdate ? edgeFiles : [
       "cyberrails-api/index.ts", "cyberrails-api/community.ts", "cyberrails-api/rewards.ts",
       "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
       ...(mode === "maps_hotfix" ? ["cyberrails-api/maps.ts"] : []),
-    ]) {
+    ];
+    for (const path of files) {
       const file = new URL("../supabase/functions/" + path, import.meta.url);
       payload.append("file", new Blob([readFileSync(file)], { type: "application/typescript" }), path);
     }
@@ -166,7 +180,7 @@ try {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
-    if (mode === "maps_hotfix") {
+    if (mode === "maps_hotfix" || completeUpdate) {
       const res = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "maps.list", input: {} }),
@@ -177,14 +191,22 @@ try {
       for (const name of ["Metrô Subterrâneo", "Cidade Futurista", "Deserto com Tempestade"])
         assert(names.includes(name), "MISSING_FEATURE_MAP");
     }
+    if (completeUpdate) {
+      const route = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ranked.profile", input: {} }),
+        signal: AbortSignal.timeout(10000), redirect: "error",
+      });
+      assert(route.status === 401, "RANKED_AUTH_SMOKE");
+    }
     if (client) await client.query("COMMIT");
     annotations("Função v" + after.version + (hotfix ? " ativa. Correção publicada e rotas verificadas." :
       " ativa. Dez recordes conciliados e rotas públicas verificadas."));
   }
 } catch (error) {
   if (client) await client.query("ROLLBACK").catch(() => {});
-  if (deployed && restoreMapPackage) {
-    try { await restoreMapPackage(); }
+  if (deployed && restorePackage) {
+    try { await restorePackage(); }
     catch { console.error("::error::RESTORE_FAILED"); }
   }
   const code = /^[A-Z0-9_]+$/.test(error.message) ? error.message : error.code || "RELEASE_FAILED";

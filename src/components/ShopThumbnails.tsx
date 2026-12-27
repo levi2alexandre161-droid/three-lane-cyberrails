@@ -1,3 +1,5 @@
+import { useTexture } from "@react-three/drei";
+import { capes, currentCape } from "@/game/cosmetics";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import { PreviewBoundary, PreviewScene, previewCamera, previewKey, type PreviewGear } from "./SkinPreview";
@@ -5,6 +7,8 @@ import { PreviewBoundary, PreviewScene, previewCamera, previewKey, type PreviewG
 export const thumbnailCache = new Map<string, string>();
 
 function Snapshot({ gear, onReady }: { gear: PreviewGear; onReady: (key: string, url: string | null) => void }) {
+  const cape = currentCape(gear.cape ?? "");
+  useTexture(Object.hasOwn(capes, cape) ? [`/cape-textures/${cape}.webp`] : []);
   const invalidate = useThree(state => state.invalidate);
   const elapsed = useRef(0);
   const finished = useRef(false);

@@ -6,6 +6,7 @@ import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { LANES, type SimState } from "../sim/sim";
+import { MetroArchitecture } from "./MetroArchitecture";
 import { buildingTextures, trackTexture } from "./textures";
 
 const TRACK_LEN = 280;
@@ -18,6 +19,7 @@ const SIDE_PROPS = 22;
 export function World({ sim, map, quality, factor, eventClock }: { factor: number; sim: { current: SimState }; map: MapRow; quality: Preferences["quality"]; eventClock: EventClock }) {
   const isNatal = /natal|xmas|christmas|noel/i.test(map.name);
   const isDesert = !isNatal && /deserto|egito|piramide|pirâmide|areia/i.test(map.name);
+  const isMetro = /metrô subterrâneo/i.test(map.name);
   const isFuture = /cidade futurista/i.test(map.name);
 
   const track = useMemo(() => {
@@ -56,7 +58,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     return Array.from({ length: BUILDINGS }, (_, i) => {
       const side = i % 2 === 0 ? -1 : 1;
       const w = isDesert ? 10 + r() * 9 : isNatal ? 5.5 + r() * 3.5 : 5 + r() * 5;
-      const h = isDesert ? 9 + r() * 11 : isNatal ? 5.5 + r() * 5 : 7 + r() * 26;
+      const h = isDesert ? 9 + r() * 11 : isNatal ? 5.5 + r() * 5 : (isFuture ? 17 : 7) + r() * (isFuture ? 28 : 26);
       return {
         x: side * (isDesert ? 13 + w / 2 + r() * 8 : 9.5 + w / 2 + r() * 7),
         z: (i / BUILDINGS) * TRACK_LEN + r() * 4,
@@ -65,7 +67,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         d: isDesert ? w : isNatal ? 5.5 + r() * 3.5 : 5 + r() * 5,
       };
     });
-  }, [isNatal, isDesert]);
+  }, [isNatal, isDesert, isFuture]);
 
   const propsLayout = useMemo(() => {
     let seed = 99;
@@ -193,7 +195,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         <Lightformer intensity={1.5} color={isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#60a5fa"} position={[-6, 2, -2]} rotation-y={Math.PI / 2} scale={[20, 2, 1]} />
         <Lightformer intensity={1.5} color={isNatal ? "#22c55e" : map.accent_color} position={[6, 2, -2]} rotation-y={-Math.PI / 2} scale={[20, 2, 1]} />
       </Environment>}
-      {quality !== "Baixa" && <Stars radius={160} depth={40} count={(quality === "Alta" ? 900 : 320) * factor} factor={5} saturation={0.6} fade speed={0.4} />}
+      {!isMetro && !isDesert && quality !== "Baixa" && <Stars radius={160} depth={40} count={(quality === "Alta" ? 900 : 320) * factor} factor={5} saturation={0.6} fade speed={0.4} />}
 
       <mesh rotation-x={-Math.PI / 2} position={[0, 0, TRACK_Z]}>
         <planeGeometry args={[8, TRACK_LEN]} />
@@ -231,7 +233,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       )}
 
       {/* Casas de Natal, Pirâmides do Deserto ou Prédios da Cidade */}
-      <instancedMesh ref={buildings} args={[undefined, undefined, BUILDINGS]} frustumCulled={false}>
+      {!isMetro && <instancedMesh ref={buildings} args={[undefined, undefined, BUILDINGS]} frustumCulled={false}>
         {isDesert ? <coneGeometry args={[0.75, 1, 4]} /> : <boxGeometry args={[1, 1, 1]} />}
         <Surface
           color={isNatal ? "#7c2d12" : isDesert ? "#f59e0b" : "#ffffff"}
@@ -241,7 +243,8 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
           emissiveIntensity={isDesert ? 0.35 : 1.3}
           roughness={0.8}
         />
-      </instancedMesh>
+      </instancedMesh>}
+      {isMetro && <MetroArchitecture sim={sim} />}
 
       {/* Telhados triangulares nevados nas casas de Natal */}
       {isNatal && (
@@ -252,7 +255,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       )}
 
       {/* Painéis holográficos dão identidade própria à Cidade Futurista. */}
-      {isFuture && !low && <group ref={futureSigns}>
+      {isFuture && <group ref={futureSigns}>
         {[-1, 1].map((side) => [0, 1, 2, 3].map((i) => (
           <group key={`${side}-${i}`} position={[side * 8.4, 5.1, -18 - i * 46]} rotation-y={side * Math.PI / 2}>
             <mesh><boxGeometry args={[3.6, 2.2, 0.08]} /><meshBasicMaterial color="#173457" transparent opacity={0.72} /></mesh>
@@ -336,7 +339,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       )}
 
       {/* Portais sobre a pista */}
-      <group ref={gantries}>
+      {!isMetro && <group ref={gantries}>
         {Array.from({ length: GANTRIES }, (_, i) => (
           <group key={i}>
             {([-1, 1] as const).map((side) => (
@@ -346,7 +349,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
             <mesh position={[0, 6.38, 0]} geometry={portals.box} material={i % 2 ? portals.odd : portals.even} scale={[9, 0.08, 0.12]} />
           </group>
         ))}
-      </group>
+      </group>}
     </>
   );
 }

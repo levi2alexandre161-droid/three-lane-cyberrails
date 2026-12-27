@@ -1,10 +1,11 @@
+import { useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Motion } from "./Character";
 
 import { PROFILES, type CosmeticId, type Quality, type StarId, type CapeId } from "../cosmetics";
-import { createContext, useContext } from "react";
+import { Suspense, createContext, useContext } from "react";
 const Clock = createContext({ time: 0, step: 0, low: false });
 function useTick(fn: (state: { clock: { elapsedTime: number } }, dt: number) => void) {
   const clock = useContext(Clock);
@@ -119,69 +120,54 @@ function Tail({ index, count, color }: { index: number; count: number; color: st
   );
 }
 
-function Cape({
-  id,
-  motion,
-  quality,
-}: {
-  id: CapeId;
-  motion: { current: Motion };
-  quality: Quality;
-}) {
-  const geo = useMemo(() => new THREE.PlaneGeometry(0.64, 0.94, 6, 10), []);
-  const rest = useMemo(() => Float32Array.from(geo.attributes["position"]!.array), [geo]);
-  const tick = useRef(0);
-  const color = { aurora: "#5b51d4", brasa: "#a52618", abismo: "#241936" }[id];
-  useEffect(() => () => geo.dispose(), [geo]);
+function Cape({ id, motion, quality }: { id: CapeId; motion: { current: Motion }; quality: Quality }) {
+  const geometry = useMemo(() => new THREE.PlaneGeometry(0.74, 1.06, quality === "low" ? 5 : 12, quality === "low" ? 8 : 17), [quality]);
+  const cloth = useTexture(`/cape-textures/${id}.webp`);
+  useEffect(() => {
+    cloth.colorSpace = THREE.SRGBColorSpace;
+    cloth.anisotropy = 4;
+    cloth.needsUpdate = true;
+  }, [cloth]);
+  const rest = useMemo(() => Float32Array.from(geometry.attributes["position"]!.array), [geometry]);
+  const inertia = useRef(0);
+  useEffect(() => () => geometry.dispose(), [geometry]);
   useTick(({ clock }, dt) => {
-    tick.current += Math.min(dt, 0.05);
-    if (quality === "low" && tick.current < 1 / 20) return;
-    tick.current = 0;
-    const pos = geo.attributes["position"]!;
-    const speed =
-      motion.current.mode === "run"
-        ? Math.min(1.6, motion.current.speed / 15)
-        : motion.current.mode === "air"
-          ? 1.3
-          : 0.3;
-    for (let i = 0; i < pos.count; i++) {
-      const x = rest[i * 3]!,
-        y = rest[i * 3 + 1]!,
-        fall = (0.47 - y) / 0.94;
-      pos.setXYZ(
-        i,
-        x * (1 + fall * 0.12),
-        y,
-        fall * (0.08 + speed * 0.22) +
-          Math.sin(clock.elapsedTime * 5 - fall * 5 + x * 7) * fall * 0.055 * speed,
-      );
+    const vertices = geometry.attributes["position"]!;
+    const { mode, speed } = motion.current;
+    const lift = mode === "slide" ? 0.52 : mode === "air" ? 0.48 : mode === "run" ? Math.min(0.40, speed * 0.021) : 0.08;
+    inertia.current += (lift - inertia.current) * (1 - Math.exp(-9 * dt));
+    for (let i = 0; i < vertices.count; i++) {
+      const x = rest[i * 3]!;
+      const y = rest[i * 3 + 1]!;
+      const fall = (0.53 - y) / 1.06;
+      const wave = Math.sin(clock.elapsedTime * 7 - fall * 7 + x * 8);
+      const fold = Math.cos(x * 26) * 0.018;
+      const back = fall * (0.14 + inertia.current + fold + wave * inertia.current * 0.16);
+      const hem = Math.pow(fall, 7) * (0.02 + Math.abs(x) * 0.14);
+      const split = id === "estrela-imperial" ? Math.pow(fall, 10) * Math.max(0, 0.18 - Math.abs(x) * 0.98) : 0;
+      vertices.setXYZ(i, x * (0.8 + fall * 0.36), y + fall * fall * inertia.current * 0.35 + hem + split, Math.max(0, back));
     }
-    pos.needsUpdate = true;
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
+    vertices.needsUpdate = true;
+    geometry.computeVertexNormals();
   });
-  useMemo(() => {
-    const edge = { aurora: "#52ceff", brasa: "#ff9226", abismo: "#ce81ff" }[id];
-    const colors = [];
-    for (let i = 0; i < rest.length; i += 3) {
-      const hem = rest[i + 1]! < -0.45 || Math.abs(rest[i]!) > 0.3;
-      colors.push(...new THREE.Color(hem ? edge : color).toArray());
-    }
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  }, [geo, rest, id]);
-  return (
-    <mesh geometry={geo} position={[0, 0.94, 0.31]}>
-      <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.72} />
+  return <group position={[0, 0.88, 0.32]}>
+    <mesh geometry={geometry} frustumCulled={false}>
+      <meshStandardMaterial map={cloth} side={THREE.DoubleSide} roughness={0.77} />
     </mesh>
-  );
+    {[-1, 1].map(side => <mesh key={side} position={[side * 0.285, 0.52, 0.01]} rotation-z={side * 0.2}>
+      <boxGeometry args={[0.075, 0.075, 0.044]} />
+      <meshStandardMaterial color="#eac16c" metalness={0.7} roughness={0.27} />
+    </mesh>)}
+  </group>;
 }
 
 function StarSprite({ color }: { color: string }) {
   const star = useRef<THREE.Group>(null);
   const geometry = useMemo(() => {
     const shape = new THREE.Shape();
-    for (let i = 0; i < 10; i++) {
-      const a = Math.PI / 2 + (i * Math.PI) / 5;
+    const tips = color === "#8eeeff" ? 6 : color === "#c477ff" ? 4 : 5;
+    for (let i = 0; i < tips * 2; i++) {
+      const a = Math.PI / 2 + (i * Math.PI) / tips;
       const r = i % 2 === 0 ? 0.07 : 0.029;
       const x = Math.cos(a) * r,
         y = Math.sin(a) * r;
@@ -189,8 +175,8 @@ function StarSprite({ color }: { color: string }) {
       else shape.lineTo(x, y);
     }
     shape.closePath();
-    return new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
-  }, []);
+    return new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004, bevelSegments: 1 });
+  }, [color]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   useTick(({ clock }) => {
     if (!star.current) return;
@@ -279,7 +265,12 @@ function Outfit({
   const profile = PROFILES[skin],
     c = profile.color;
   const wings = useRef<THREE.Group>(null);
+  const energy = useRef<THREE.Group>(null);
   useTick(({ clock }) => {
+    if (energy.current) {
+      energy.current.rotation.y = clock.elapsedTime * (skin === "soberano-eclipse" ? 0.38 : -0.54);
+      energy.current.position.y = Math.sin(clock.elapsedTime * 2.2) * 0.07;
+    }
     if (wings.current) {
       const amount = motion.current.mode === "run" ? 0.13 : 0.055;
       wings.current.rotation.x = Math.sin(clock.elapsedTime * 3) * amount;
@@ -362,6 +353,14 @@ function Outfit({
           kind="crystals"
         />
       }
+      {quality !== "low" && <group ref={energy}>
+        {skin === "celestial" && <Ring color="#fff4ba" radius={0.53} y={0.78} />}
+        {skin === "soberano-eclipse" && <Ring color="#e4b259" radius={0.73} y={0.48} />}
+        {skin === "infernal" && <Ring color="#ee232f" radius={0.48} y={0.36} />}
+        {skin === "nove-caudas" && <Ring color="#ff4c42" radius={0.60} y={0.36} />}
+        {skin === "espectral" && <Ring color="#a74eff" radius={0.57} y={1.44} />}
+        {skin === "glacial" && <Ring color="#82eaff" radius={0.48} y={0.78} />}
+      </group>}
       <Headgear skin={skin} c={c} />
     </group>
   );
@@ -369,7 +368,7 @@ function Outfit({
 function Extras({ motion, quality, cape, star }: Props) {
   return (
     <>
-      {cape && <Cape id={cape} motion={motion} quality={quality} />}
+      {cape && <Suspense fallback={null}><Cape id={cape} motion={motion} quality={quality} /></Suspense>}
       {star && ["prisma", "solar", "void"].includes(star) && (
         <Orbit
           color={{ prisma: "#8eeeff", solar: "#ffce55", void: "#c477ff" }[star as StarId]}

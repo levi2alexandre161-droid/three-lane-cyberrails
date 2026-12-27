@@ -1,3 +1,4 @@
+import { ANIME_EVENTS } from "../../../supabase/functions/_shared/anime-events";
 import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -252,6 +253,7 @@ function CreatorPanel() {
 }
 
 function LiveEvents() {
+  const { user } = useMe();
   const [busy, setBusy] = useState(false);
   return <section className="panel mb-4 grid gap-3 p-4">
     <h2 className="font-bold text-cyan-200">Eventos ao vivo</h2>
@@ -262,6 +264,14 @@ function LiveEvents() {
       if (!fail(error)) toast.success("Evento enviado");
       setBusy(false);
     }}>{label}</Button>)}</div>
+    {hybridEnabled && isCreator(user) && <div className="grid gap-2 sm:grid-cols-3">
+      {Object.entries(ANIME_EVENTS).map(([kind, event]) => <Button variant="secondary" key={kind} disabled={busy} onClick={async () => {
+        setBusy(true);
+        const { error } = await attempt(() => hybridRequest("owner.anime", { kind }, user?.id));
+        if (!fail(error)) toast.success("Evento visual enviado");
+        setBusy(false);
+      }}>{event.title}</Button>)}
+    </div>}
   </section>;
 }
 

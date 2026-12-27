@@ -1,3 +1,4 @@
+import { CAPE_DESIGNS, currentCape } from "../_shared/capes.ts";
 import {
   type Tx,
   type Identity,
@@ -109,7 +110,7 @@ export async function createCode(
   } else {
     if (i.reward_cape) {
       const v = text(i.reward_cape);
-      requireThat(Object.hasOwn(holidayPrices.cape, v)||["aurora","brasa","abismo"].includes(v));
+      requireThat(Object.hasOwn(holidayPrices.cape, v)||Object.hasOwn(CAPE_DESIGNS, currentCape(v)));
       reward_capes.push(v);
     }
     if (i.reward_trail) {

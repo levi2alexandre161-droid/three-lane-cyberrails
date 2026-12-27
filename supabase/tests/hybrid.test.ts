@@ -2,7 +2,9 @@
 import postgres from "npm:postgres@3.4.7";
 import { strict as assert } from "node:assert";
 import { handler } from "../functions/cyberrails-api/index.ts";
-import { ownerId } from "../functions/cyberrails-api/storage.ts";
+import { botTick, encodeMove, rankIndex, RANKED_LIMIT, tickRanked } from "../functions/_shared/runner/competitive.ts";
+import { createSim } from "../functions/_shared/runner/sim.ts";
+import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
 Deno.test(
@@ -103,6 +105,75 @@ Deno.test(
       await call("a", "unknown", {}, 404);
       for (const uid of ["a", "b", ownerId]) await call(uid, "profile.ensure");
       assert.equal(await own("admin.count"), 3);
+      await call("a", "owner.anime", { kind: "dragon" }, 403);
+      await own("owner.anime", { kind: "dragon" });
+      assert.equal((await call("", "live.get")).anime.kind, "dragon");
+      await own("owner.anime", { kind: "invalid" }).then(
+        () => assert.fail("invalid event was accepted"),
+        (error: Error) => assert.match(error.message, /400/),
+      );
+
+      // Only the disposable database moves the server's admission clock and seeds.
+      async function readyMatch(id: string) {
+        const patch = fields({ starts: Date.now() - 95000, expires: Date.now() + 45000, seed: 1 });
+        await sql`update cyberrails_game.ranking_cache set original_fields=original_fields || ${sql.json(patch)}
+          where id=${"competitive:match:" + id}`;
+      }
+      function trace(play: boolean) {
+        const sim = createSim(1);
+        let moves = "";
+        let ticks = 0;
+        while (!sim.dead && ticks < RANKED_LIMIT) {
+          if (play) {
+            const move = botTick(sim, "hard", ticks);
+            if (move) moves += encodeMove(ticks, move);
+          } else tickRanked(sim);
+          ticks++;
+        }
+        return { moves, ticks };
+      }
+      const idle = trace(false), skilled = trace(true);
+      assert.ok(idle.ticks < skilled.ticks);
+      for (const mode of ["easy", "medium", "hard"]) {
+        const { match } = await call("a", "ranked.start", { mode });
+        await call("a", "ranked.submit", { id: match.id, ...idle }, 409);
+        await readyMatch(match.id);
+        await call("b", "ranked.submit", { id: match.id, ...idle }, 404);
+        await call("a", "ranked.submit", { id: match.id, ticks: 1, moves: "" }, 400);
+        const { match: done } = await call("a", "ranked.submit", {
+          id: match.id, ...(mode === "medium" ? skilled : idle),
+        });
+        assert.equal(done.result.delta, mode === "medium" ? 25 : mode === "hard" ? -25 : 0);
+        assert.deepEqual((await call("a", "ranked.submit", { id: match.id, ...idle })).match.result, done.result);
+      }
+      assert.equal((await call("a", "ranked.profile")).points, 0);
+      assert.deepEqual((await call("a", "ranked.profile")).online, { wins: 0, draws: 0, losses: 0 });
+      await sql`update cyberrails_game.profiles set original_fields=original_fields || ${sql.json(fields({
+        competitive: { points: 900, day: "", attempts: 0,
+          online: { wins: 0, losses: 0, draws: 0 }, ai: { wins: 0, losses: 0, draws: 0 } },
+      }))} where uid in ('a','b')`;
+      assert.equal((await call("a", "ranked.start", { mode: "online" })).queued, true);
+      await call("a", "ranked.cancel");
+      assert.equal((await call("a", "ranked.queue")).queued, false);
+      assert.equal((await call("a", "ranked.start", { mode: "online" })).queued, true);
+      const { match: onlineMatch } = await call("b", "ranked.start", { mode: "online" });
+      assert.equal((await call("a", "ranked.status")).match.id, onlineMatch.id);
+      await readyMatch(onlineMatch.id);
+      assert.equal((await call("a", "ranked.submit", { id: onlineMatch.id, ...skilled })).match.result, null);
+      const loss = (await call("b", "ranked.submit", { id: onlineMatch.id, ...idle })).match.result;
+      assert.equal(loss.delta, -80);
+      const win = (await call("a", "ranked.status", { id: onlineMatch.id })).match.result;
+      assert.deepEqual(win, { outcome: "win", points: 1100, delta: 200 });
+      assert.equal(rankIndex(win.points), 1);
+      await call("a", "profile.ensure");
+      assert.equal((await call("a", "ranked.profile")).points, 1100);
+      assert.equal((await call("a", "ranked.start", { mode: "online" })).queued, true);
+      const { match: tie } = await call(ownerId, "ranked.start", { mode: "online" });
+      await readyMatch(tie.id);
+      await call("a", "ranked.submit", { id: tie.id, ...idle });
+      assert.equal((await call(ownerId, "ranked.submit", { id: tie.id, ...idle })).match.result.outcome, "draw");
+      assert.equal((await call("a", "ranked.profile")).points, 1100);
+
       await sql`insert into cyberrails_import.documents select 'profiles/'||uid,'profiles',uid,original_fields from cyberrails_game.profiles`;
       const report = await Deno.readTextFile(
         new URL("../../scripts/check-balances.sql", import.meta.url),
@@ -353,10 +424,16 @@ Deno.test(
       await own("admin.code.create",{code:"LOOK",reward_skin:"soberano-eclipse",reward_cape:"aurora",reward_coins:0,max_uses:1});
       await call("b","code.redeem",{code:"LOOK"});
       await call("b","inventory.equip",{kind:"skin",id:"soberano-eclipse"});
-      await call("b","inventory.equip",{kind:"cape",id:"aurora"});
+      await call("b","inventory.equip",{kind:"cape",id:"nebulosa-violeta"});
+      await call("b","inventory.equip",{kind:"star",id:"solar"});
+      await call("b","inventory.equip",{kind:"trail",id:"money"});
+      await call("b","inventory.equip",{kind:"cape",id:"espada-imperial"},409);
       const reloaded = await call("b","profile.ensure");
       assert.equal(reloaded.equipped_skin,"soberano-eclipse");
-      assert.equal(reloaded.equipped_cape,"aurora");
+      assert.equal(reloaded.equipped_cape,"nebulosa-violeta");
+      assert.equal(reloaded.equipped_star,"solar");
+      assert.equal(reloaded.equipped_trail,"money");
+      assert.ok(reloaded.owned_capes.includes("aurora"));
       assert.deepEqual(reloaded.owned_stars,["solar"]);
       assert.equal(reloaded.coins,baseline.coins);
       assert.equal(reloaded.best_time_ms,baseline.best_time_ms);

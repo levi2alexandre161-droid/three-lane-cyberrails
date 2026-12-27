@@ -1,3 +1,4 @@
+import { ownsCape } from "../_shared/capes.ts";
 import postgres from "npm:postgres@3.4.7";
 import { community, guestReads } from "./community.ts";
 import { Fault, owner, store, unpack, fields as encodeFields, type Identity } from "./storage.ts";
@@ -163,7 +164,7 @@ export function handler(
           const fields = {skin:"equipped_skin",cape:"equipped_cape",badge:"equipped_badge",trail:"equipped_trail",map:"equipped_map"} as const;
           const field = fields[kind as keyof typeof fields];
           if (kind==="skin" && (id===null || (id!=="corredor" && !p.owned_skins.includes(id)))) return false;
-          if (kind==="cape" && id!==null && !(p.owned_capes??[]).includes(id)) return false;
+          if (kind==="cape" && id!==null && !ownsCape(p.owned_capes??[], id)) return false;
           const purchased=kind==="badge" && id!==null && (p.owned_holiday_badges??[]).includes(id);
           if(kind==="badge" && id!==null){
             if((await store(tx).get("badge_definitions",id))?.archived)return false;
@@ -171,8 +172,7 @@ export function handler(
             if(id==="dono" ? !owner(user) : !purchased && !grants?.badges?.includes(id)) return false;
           }
           if (kind==="trail" && id!==null && !["money","natal","alvinegra"].includes(id) && !p.owned_trails.includes(id)) return false;
-          if (kind==="map") {
-            if (id===null) return false;
+          if (kind==="map" && id!==null) {
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${id} AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
             if (!maps.length && !isFeatureMap(id)) return false;
           }

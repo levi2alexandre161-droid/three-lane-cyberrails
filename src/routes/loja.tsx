@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { getSkin } from "@/game/skins";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
 import {InsigniaIcon} from "@/components/Insignia";
-import {stars,capes as newCapes} from "@/game/cosmetics";
+import {stars,capes as newCapes,ownsCape,currentCape} from "@/game/cosmetics";
 import {hybridRequest} from "@/lib/hybrid-backend";
 import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
@@ -165,7 +165,7 @@ function Shop() {
         price: offer.tokens, detail: "Troca disponível durante o Evento de Natal.",
       })),
     ],
-    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({id,name,kind:"cape",rarity:"Épica",detail:"Tecido animado pela velocidade da corrida.",icon:"",exclusive:true,price:0,owned:profile?.owned_capes?.includes(id)===true,equipped:profile?.equipped_cape===id}))],
+    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({id,name,kind:"cape",rarity:"Épica",detail:"Tecido animado pela velocidade da corrida.",icon:"",exclusive:true,price:0,owned:ownsCape(profile?.owned_capes??[],id),equipped:currentCape(profile?.equipped_cape??"")===id}))],
     Estrelas:Object.entries(stars).map(([id,name]):Item=>({id,name,kind:"star",rarity:"Rara",detail:"Estrelas em órbita • efeito visual independente do ranking.",icon:"",exclusive:true,price:0,owned:profile?.owned_stars?.includes(id)===true,equipped:profile?.equipped_star===id})),
     Trilhas: trails,
     Insígnias: [
@@ -185,10 +185,10 @@ function Shop() {
     || (group !== "Insígnias" ? visibleItems.find(item => item.equipped) ?? visibleItems[0] : null);
   const gearFor = (item: Item): PreviewGear => {
     if (item.kind === "skin" || (item.kind === "exchange" && item.id === "frost")) return { skinId: item.id };
-    if(item.kind==="star")return {skinId:equippedSkin,star:item.id,cape:profile?.equipped_cape??null};
-    if (item.kind === "cape") return { skinId: equippedSkin, cape: item.id };
+    if(item.kind==="star")return {skinId:equippedSkin,star:item.id,cape:profile?.equipped_cape??null,trail:profile?.equipped_trail??null};
+    if (item.kind === "cape") return { skinId: equippedSkin, cape: item.id, star: profile?.equipped_star ?? null, trail: profile?.equipped_trail ?? null };
     if (item.kind === "trail" || (item.kind === "exchange" && item.id === "blizzard")) {
-      return { skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: item.id };
+      return { skinId: equippedSkin, cape: profile?.equipped_cape ?? null, star: profile?.equipped_star ?? null, trail: item.id };
     }
     return { skinId: equippedSkin, ...(item.kind === "exchange" ? { coins: item.id === "large" ? 5 as const : 3 as const } : {}) };
   };

@@ -545,3 +545,9 @@
   .clean-game .rail-side > :is(button,a) { min-height:44px; }
   .clean-game .menu-map { padding:4px 8px; }
 }
+
+@keyframes rank-rise {
+  from { transform: scale(.92); opacity: .55; }
+  70% { transform: scale(1.03); }
+  to { transform: scale(1); opacity: 1; }
+}

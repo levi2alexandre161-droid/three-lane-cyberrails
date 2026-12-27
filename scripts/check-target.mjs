@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import pg from "pg";
+import { edgeFiles } from "./edge-package.mjs";
 
 const project = "almobnenbknzdioyhkpm";
 const notice = (message) => console.log("::notice::" + message.replace(/[%\r\n]/g, " "));
@@ -44,14 +45,7 @@ async function verifyEdge() {
   if (after.version !== meta.version || after.id !== meta.id) throw Error("EDGE_CHANGED");
   const differences = [];
   let ok = meta.status === "ACTIVE" && meta.verify_jwt === false;
-  for (const path of [
-    "cyberrails-api/index.ts",
-    "_shared/firebase-auth.ts",
-    "cyberrails-api/community.ts",
-    "cyberrails-api/maps.ts",
-    "cyberrails-api/rewards.ts",
-    "cyberrails-api/storage.ts",
-  ]) {
+  for (const path of edgeFiles) {
     const file = "supabase/functions/" + path,
       name = path.split("/").at(-1);
     const deployed = files.get(name);

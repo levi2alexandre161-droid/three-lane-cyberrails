@@ -15,6 +15,8 @@ import {
 } from "./storage.ts";
 import { createCode, creator, skins } from "./rewards.ts";
 import { FEATURE_MAPS } from "./maps.ts";
+import { isAnimeKind } from "../_shared/anime-events.ts";
+import { ranked } from "./ranked.ts";
 
 type Input = Record<string, unknown>;
 const basic = ["admin", "creator", "verified", "divulgador", "floco", "estrela", "dono"];
@@ -178,6 +180,7 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   const suspended = uid && (await get("game_suspensions", uid));
   if (action === "account.suspended" && i.uid === uid) return !!suspended;
   requireThat(!suspended && (uid || guestReads.has(action)), 403);
+  if (action.startsWith("ranked.")) return ranked(tx, uid, action, i);
   if (action.startsWith("owner.") || action === "badges.grant" || action === "admin.suspend")
     requireThat(isOwner, 403);
   if (action.startsWith("admin.") || action === "account.suspended")
@@ -237,6 +240,7 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
       const event = await get("live_controls", "event");
       return {
         live: live && { name: live.name, message: live.message },
+        anime: await get("live_controls", "anime"),
         event: event && { kind: event.kind, at: event.at },
         announcements: await announcements(false),
       };
@@ -333,6 +337,10 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
     case "owner.balance":
       requireThat(i.kind === "coins" || i.kind === "tokens");
       await balance(uid, i.kind === "coins" ? 1000 : 10, i.kind === "tokens");
+      return ok;
+    case "owner.anime":
+      requireThat(isAnimeKind(i.kind));
+      await put("live_controls", "anime", { kind: i.kind, at: now });
       return ok;
     case "admin.event":
       requireThat(["storm", "shield", "stars"].includes(text(i.kind)));

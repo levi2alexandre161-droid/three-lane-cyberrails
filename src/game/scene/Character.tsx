@@ -4,7 +4,7 @@ import type { Group } from "three";
 import { Outfit } from "./Outfit";
 import { ChristmasOutfit, HolidayCape } from "./ChristmasOutfit";
 import {CyberRailsCosmetics,CosmeticLimbPaint} from "./CyberRailsCosmetics";
-import {cosmeticId,capes,type CapeId} from "../cosmetics";
+import {cosmeticId,capes,currentCape,type CapeId} from "../cosmetics";
 import { ViralOutfit } from "./ViralOutfit";
 import { getSkin } from "../skins";
 import {
@@ -85,7 +85,8 @@ export function Character({
   const spikeHair = seasonal ? hairColor(skin.id) : dona ? DONA_HAIR : BROWN_HAIR;
   const christmas = skin.style === "christmas";
   const cosmic=cosmeticId(skin.id);
-  const cloth=capeId && Object.hasOwn(capes,capeId)?capeId as CapeId:null;
+  const currentCapeId = capeId ? currentCape(capeId) : null;
+  const cloth = currentCapeId && Object.hasOwn(capes, currentCapeId) ? currentCapeId as CapeId : null;
   const viral = skin.style === "viral";
   const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas || !!cosmic || viral;
   const mage = skin.style === "mage";

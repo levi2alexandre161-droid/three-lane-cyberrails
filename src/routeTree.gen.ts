@@ -15,6 +15,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CodigosRouteImport } from './routes/codigos'
 import { Route as LojaRouteImport } from './routes/loja'
 import { Route as RankingRouteImport } from './routes/ranking'
+import { Route as RanqueadoRouteImport } from './routes/ranqueado'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 
@@ -47,6 +48,11 @@ const RankingRoute = RankingRouteImport.update({
   path: '/ranking',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RanqueadoRoute = RanqueadoRouteImport.update({
+  id: '/ranqueado',
+  path: '/ranqueado',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
@@ -64,6 +70,7 @@ export interface FileRoutesByFullPath {
   '/codigos': typeof CodigosRoute
   '/loja': typeof LojaRoute
   '/ranking': typeof RankingRoute
+  '/ranqueado': typeof RanqueadoRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
 }
@@ -73,6 +80,7 @@ export interface FileRoutesByTo {
   '/codigos': typeof CodigosRoute
   '/loja': typeof LojaRoute
   '/ranking': typeof RankingRoute
+  '/ranqueado': typeof RanqueadoRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
 }
@@ -84,6 +92,7 @@ export interface FileRoutesById {
   '/codigos': typeof CodigosRoute
   '/loja': typeof LojaRoute
   '/ranking': typeof RankingRoute
+  '/ranqueado': typeof RanqueadoRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
 }
@@ -95,6 +104,7 @@ export interface FileRouteTypes {
     | '/codigos'
     | '/loja'
     | '/ranking'
+    | '/ranqueado'
     | '/reset-password'
     | '/admin'
   fileRoutesByTo: FileRoutesByTo
@@ -104,6 +114,7 @@ export interface FileRouteTypes {
     | '/codigos'
     | '/loja'
     | '/ranking'
+    | '/ranqueado'
     | '/reset-password'
     | '/admin'
   id:
@@ -114,6 +125,7 @@ export interface FileRouteTypes {
     | '/codigos'
     | '/loja'
     | '/ranking'
+    | '/ranqueado'
     | '/reset-password'
     | '/_authenticated/admin'
   fileRoutesById: FileRoutesById
@@ -125,6 +137,7 @@ export interface RootRouteChildren {
   CodigosRoute: typeof CodigosRoute
   LojaRoute: typeof LojaRoute
   RankingRoute: typeof RankingRoute
+  RanqueadoRoute: typeof RanqueadoRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
 }
 
@@ -172,6 +185,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RankingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ranqueado': {
+      id: '/ranqueado'
+      path: '/ranqueado'
+      fullPath: '/ranqueado'
+      preLoaderRoute: typeof RanqueadoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reset-password': {
       id: '/reset-password'
       path: '/reset-password'
@@ -207,6 +227,7 @@ const rootRouteChildren: RootRouteChildren = {
   CodigosRoute: CodigosRoute,
   LojaRoute: LojaRoute,
   RankingRoute: RankingRoute,
+  RanqueadoRoute: RanqueadoRoute,
   ResetPasswordRoute: ResetPasswordRoute,
 }
 export const routeTree = rootRouteImport

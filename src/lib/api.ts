@@ -459,7 +459,7 @@ export async function equipTrail(uid: string, trail: string | null): Promise<voi
 }
 
 export async function equipMap(uid: string, map: string): Promise<void> {
-  if (hybridEnabled) return equipHybridItem(uid,"map",map);
+  if (hybridEnabled) return equipHybridItem(uid,"map",map || null);
   try {
     await updateDoc(profileRef(uid), { equipped_map: map });
   } catch {

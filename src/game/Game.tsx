@@ -1,3 +1,4 @@
+import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -39,6 +40,7 @@ import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
+import { RankDisplay, type RankedProfile } from "./RankDisplay";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
@@ -96,11 +98,14 @@ const KEYS: Record<string, Action> = {
 export function Game() {
   const { user, me } = useMe();
   const online = useOnline();
+  const rankedProfile = useQuery({
+    queryKey: ["ranked", user?.id],
+    queryFn: () => hybridRequest<RankedProfile>("ranked.profile", {}, user?.id),
+    enabled: hybridEnabled && online && !!me, staleTime: 60_000, retry: false,
+  }).data;
   const { data: equippedTitle } = usePlayerInsignia(online ? user?.id : undefined);
   const promoter = usePromoter(online ? user?.id : undefined);
   const practice = useRef(false);
-  const kuramaRequested = useRef(false);
-  const [kuramaEventId, setKuramaEventId] = useState<string>();
   const [nerdolaTraining, setNerdolaTraining] = useState(false);
   const [creatorCodeOpen, setCreatorCodeOpen] = useState(false);
   const [creatorCodeInput, setCreatorCodeInput] = useState("");
@@ -189,6 +194,9 @@ export function Game() {
   const [initialSim] = useState(() => createSim(1));
   const sim = useRef<SimState>(initialSim);
   const phaseRef = useRef<Phase>("menu");
+  const animeCommand = useRef<GlobalAnimeEvent | null>(null);
+  const animeAnnouncement = useRef<HTMLDivElement>(null);
+  const animeConnected = useRef(false);
   useEffect(() => {
     if (!online) return;
     let initial = true;
@@ -205,10 +213,13 @@ export function Game() {
       clock.next = clock.end + 10;
     };
     if (hybridEnabled) return watchHybrid<{
+      anime?: GlobalAnimeEvent | null;
       event: { kind: keyof typeof SOLO_EVENTS; at: string } | null;
       live: typeof live;
       announcements: typeof announcements;
     }>("live.get", data => {
+      if (animeConnected.current && data.anime) animeCommand.current = data.anime;
+      animeConnected.current = true;
       setLive(data.live);
       queryClient.setQueryData(announcementsQuery.queryKey, data.announcements);
       if (data.event) apply(Date.parse(data.event.at), data.event.kind);
@@ -288,7 +299,7 @@ export function Game() {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
-    practice.current = nerdolaTraining || testGear !== null || kuramaRequested.current;
+    practice.current = nerdolaTraining || testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     const onlineRun = !practice.current && !!user && online && navigator.onLine;
@@ -318,8 +329,6 @@ export function Game() {
       star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
-    setKuramaEventId(kuramaRequested.current ? crypto.randomUUID() : undefined);
-    kuramaRequested.current = false;
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
     if (nerdolaTraining && sim.current.solo) {
       sim.current.solo.nerdolaTraining = true;
@@ -576,12 +585,13 @@ export function Game() {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
+      <div ref={animeAnnouncement} hidden role="status" className="pointer-events-none absolute inset-x-4 top-32 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-center text-sm text-amber-100" />
       <GameCanvas
         key={map.id}
         settings={settings}
         fps={fps}
         eventBanner={eventBanner}
-        kuramaEventId={duel.code ? "" : kuramaEventId ?? ""}
+        anime={{ command: animeCommand, announcement: animeAnnouncement }}
         title={equippedTitle ?? null}
         sim={sim}
         phase={phaseRef}
@@ -722,6 +732,7 @@ export function Game() {
                 me ? (
                   <div className="account-details">
                     <span className="inline-flex items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}</span>
+                    {rankedProfile && <RankDisplay points={rankedProfile.points} compact />}
                     <div className="account-stats">
                       <span>Recorde {formatTime(best)}</span>
                       <span className="flex items-center gap-1 text-gold" aria-label={`${me.profile.coins} moedas`}>
@@ -844,9 +855,7 @@ export function Game() {
                 onClick={() => void start()} disabled={preparing || (online && suspended === true)}>
                 <Play /> {preparing ? "Preparando..." : "Jogar"}
               </Button>
-              <Button variant="secondary" className="w-full" disabled={preparing || nerdolaTraining || !!duel.code} onClick={() => { kuramaRequested.current = true; void start(); }}>
-                Evento Kurama · corrida de teste
-              </Button>
+              {hybridEnabled && online && <Button asChild variant="secondary"><Link to="/ranqueado"><Trophy /> Ranqueado</Link></Button>}
               {preparing ? null : online && suspended ? <p role="status" className="rounded-lg bg-slate-950/90 p-2 text-center text-sm">Seu acesso online está suspenso.</p> : !online ? (
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Users /> Amigos</Button>

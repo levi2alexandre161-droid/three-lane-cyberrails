@@ -67,6 +67,7 @@ export function unpack(original: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(original).map(([k, v]) => [k, decode(v)]));
 }
 type Table =
+  | "ranking_cache"
   | "game_suspensions"
   | "user_roles"
   | "badge_definitions"

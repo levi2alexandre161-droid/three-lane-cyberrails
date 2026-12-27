@@ -1,7 +1,9 @@
+import { CAPE_DESIGNS, type CapeId } from "../../supabase/functions/_shared/capes";
+export { currentCape, ownsCape, type CapeId } from "../../supabase/functions/_shared/capes";
+
 export type CosmeticId =
   "espectral" | "nove-caudas" | "soberano-eclipse" | "glacial" | "infernal" | "celestial";
 export type Quality = "low" | "medium" | "high";
-export type CapeId = "aurora" | "brasa" | "abismo";
 export type StarId = "prisma" | "solar" | "void";
 // The catalog uses the IDs below. Keep existing production IDs if already assigned.
 export const PROFILES = {
@@ -23,6 +25,6 @@ export const PROFILES = {
   celestial: { name: "Entidade Celestial", color: "#f6cf61", base: "#edf9ff", rarity: "Divina" },
 } as const;
 
-export const capes = { aurora: "Aurora", brasa: "Brasa", abismo: "Abismo" };
+export const capes = Object.fromEntries(Object.entries(CAPE_DESIGNS).map(([id, cape]) => [id, cape.name])) as Record<CapeId, string>;
 export const stars = { prisma: "Prisma", solar: "Solar", void: "Vazio" };
 export const cosmeticId = (id: string) => (Object.hasOwn(PROFILES, id) ? (id as CosmeticId) : null);
