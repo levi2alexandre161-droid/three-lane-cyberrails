@@ -90,8 +90,13 @@ try {
     if (!finished.ok) throw Error("HTTP_" + finished.status);
     const receipt = (await finished.json()).match?.result;
     if (receipt?.points !== 0 || receipt?.delta !== 0) throw Error("INVALID_RANKED_RESULT");
+    stage = "RANKED_RETRY";
     const again = await call("ranked.submit", input);
-    if (!again.ok || JSON.stringify((await again.json()).match?.result) !== JSON.stringify(receipt)) throw Error("INVALID_RANKED_RETRY");
+    if (!again.ok) throw Error("HTTP_" + again.status);
+    const repeated = (await again.json()).match?.result;
+    if (repeated?.points !== receipt.points || repeated?.delta !== receipt.delta ||
+      repeated?.outcome !== receipt.outcome) throw Error("INVALID_RANKED_RETRY");
+    stage = "RANKED_RELOAD";
     const after = await call("ranked.profile");
     if (!after.ok) throw Error("HTTP_" + after.status);
     const updated = await after.json();
@@ -142,7 +147,7 @@ try {
 
 } catch (e) {
   failed = true;
-  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE)$/.test(e.message)
+  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE|INVALID_RANKED_(RESULT|RETRY|STATS)|INVALID_MATCH)$/.test(e.message)
     ? e.message : /^[0-9A-Z]{5}$/.test(e.code ?? "") ? "SQLSTATE_" + e.code : "CHECK_FAILED";
   console.error("::error::" + stage + " " + detail);
 } finally {

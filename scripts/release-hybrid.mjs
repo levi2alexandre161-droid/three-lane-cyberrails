@@ -77,8 +77,13 @@ try {
   assert(Object.hasOwn(versions, mode), "UNEXPECTED_RELEASE_MODE");
   const hotfix = mode !== "migration";
   const expected = versions[mode];
+  const completeUpdate = mode === "complete_update";
   const before = await (await management("", "application/json")).json();
-  assert(before.slug === "cyberrails-api" && before.version === expected.version && before.status === "ACTIVE" &&
+  // Restoring the verified v8 source creates a new Supabase revision.
+  const versionAccepted = completeUpdate
+    ? Number.isInteger(before.version) && before.version >= expected.version
+    : before.version === expected.version;
+  assert(before.slug === "cyberrails-api" && versionAccepted && before.status === "ACTIVE" &&
     before.verify_jwt === false, "UNEXPECTED_ACTIVE_VERSION");
   const form = await (await management("/body", "multipart/form-data")).formData();
   const entries = [...form].filter(([key, part]) =>
@@ -90,9 +95,14 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  const completeUpdate = mode === "complete_update";
   const reference = completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
   if (reference) {
+    if (completeUpdate) {
+      const packageNames = [...form].filter(([key, item]) =>
+        key !== "metadata" || (typeof item !== "string" && item.name && item.name !== "metadata"),
+      ).map(([key, item]) => (item.name || key).split("/").at(-1));
+      assert(packageNames.length === Object.keys(reference).length, "UNEXPECTED_ACTIVE_PACKAGE");
+    }
     for (const [name, hash] of Object.entries(reference)) {
       const matches = [...form].filter(([key, item]) => (item.name || key).split("/").at(-1) === name);
       assert(matches.length === 1, "UNEXPECTED_ACTIVE_PACKAGE");
