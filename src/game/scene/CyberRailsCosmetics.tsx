@@ -203,10 +203,10 @@ function ImperialCapeEffects({ geometry, inertia, quality }: {
     return values;
   }, [quality]);
   useTick(({ clock }) => {
-    if (flameMaterial.current) flameMaterial.current.uniforms.time!.value = clock.elapsedTime;
+    if (flameMaterial.current) flameMaterial.current.uniforms["time"]!.value = clock.elapsedTime;
     if (emberMaterial.current) {
-      emberMaterial.current.uniforms.time!.value = clock.elapsedTime;
-      emberMaterial.current.uniforms.lift!.value = inertia.current;
+      emberMaterial.current.uniforms["time"]!.value = clock.elapsedTime;
+      emberMaterial.current.uniforms["lift"]!.value = inertia.current;
     }
   });
   return <>
