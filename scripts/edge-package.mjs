@@ -1,9 +1,12 @@
 export const edgeFiles = [
   "cyberrails-api/index.ts",
+  "cyberrails-api/appearance-presets.ts",
   "cyberrails-api/community.ts",
   "cyberrails-api/maps.ts",
+  "cyberrails-api/player-name.ts",
   "cyberrails-api/ranked.ts",
   "cyberrails-api/rewards.ts",
+  "cyberrails-api/run-archive.ts",
   "cyberrails-api/storage.ts",
   "_shared/anime-events.ts",
   "_shared/capes.ts",

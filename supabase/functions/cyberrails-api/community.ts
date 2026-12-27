@@ -17,6 +17,9 @@ import { createCode, creator, skins } from "./rewards.ts";
 import { FEATURE_MAPS } from "./maps.ts";
 import { isAnimeKind } from "../_shared/anime-events.ts";
 import { ranked } from "./ranked.ts";
+import { runArchive } from "./run-archive.ts";
+import { appearancePresets } from "./appearance-presets.ts";
+import { changePlayerName } from "./player-name.ts";
 
 type Input = Record<string, unknown>;
 const basic = ["admin", "creator", "verified", "divulgador", "floco", "estrela", "dono"];
@@ -24,6 +27,7 @@ export const guestReads = new Set([
   "maps.list",
   "announcements.list",
   "ranking.top",
+  "ranking.archive",
   "live.get",
   "badges.public",
 ]);
@@ -181,6 +185,9 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   if (action === "account.suspended" && i.uid === uid) return !!suspended;
   requireThat(!suspended && (uid || guestReads.has(action)), 403);
   if (action.startsWith("ranked.")) return ranked(tx, uid, action, i);
+  if (action === "ranking.archive" || action === "run.history") return runArchive(tx, uid, action, i);
+  if (action.startsWith("appearance.")) return appearancePresets(tx, uid, action, i);
+  if (action === "profile.nickname") return changePlayerName(tx, uid, i);
   if (action.startsWith("owner.") || action === "badges.grant" || action === "admin.suspend")
     requireThat(isOwner, 403);
   if (action.startsWith("admin.") || action === "account.suspended")

@@ -7,14 +7,18 @@ import { countdown, SYNC_MS } from "./rules";
 import { registerDisconnect } from "./rooms";
 
 export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void) {
-  const [code, setCode] = useState<string | null>(null);
+  const [code, updateCode] = useState<string | null>(null);
   const [room, setRoom] = useState<DuelRoom | null>(null);
   const [error, setError] = useState("");
   const [count, setCount] = useState<number | null>(null);
+  const [latency, setLatency] = useState<number | null>(null);
   const remote = useRef<GhostState | null>(null);
   const lastSent = useRef(0);
   const connected = useRef(false);
   const sending = useRef(false);
+  const lastLatency = useRef(0);
+  const liveRoomCode = useRef(code);
+  liveRoomCode.current = code;
   const started = useRef(false);
   const beginRef = useRef(begin);
   const latestRoom = useRef(room);
@@ -25,11 +29,20 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
   const opponent = opponentId && room ? room.players[opponentId] : undefined;
   const opponentState = opponentId ? room?.states?.[opponentId] : undefined;
   remote.current = opponentState ?? null;
+  const setCode = useCallback((next: string | null) => {
+    setRoom(null);
+    setCount(null);
+    setLatency(null);
+    remote.current = null;
+    updateCode(next);
+  }, []);
 
   useEffect(() => {
     if (!code || !uid) return;
     started.current = false;
     lastSent.current = 0;
+    lastLatency.current = 0;
+    setLatency(null);
     setError("");
     let disposed = false;
     let cancelDisconnect: (() => Promise<void>) | undefined;
@@ -44,6 +57,7 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     const stopConnection = onValue(ref(realtime(), ".info/connected"), (snap) => {
       const wasConnected = connected.current;
       connected.current = snap.val() === true;
+      if (!connected.current) setLatency(null);
       if (wasConnected && !connected.current) setError("Conexão perdida. O duelo foi interrompido.");
     });
     return () => {
@@ -94,6 +108,13 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     const state: GhostState = { lane: s.lane, y: Math.round(s.y * 100) / 100, distance: Math.round(s.distance * 100) / 100, score: Math.floor(s.time * 1000), mode: finished ? "dead" : s.y > 0.02 ? "air" : s.slideT > 0 ? "slide" : "run", finished };
     sending.current = true;
     void set(ref(realtime(), `duels/${code}/states/${uid}`), state)
+      .then(() => {
+        const confirmed = performance.now();
+        if (liveRoomCode.current === code && connected.current && confirmed - lastLatency.current >= 1000) {
+          lastLatency.current = confirmed;
+          setLatency(Math.round(confirmed - now));
+        }
+      })
       .catch(() => setError("Conexão interrompida: o placar pode estar desatualizado."))
       .finally(() => { sending.current = false; });
   }, [code, uid]);
@@ -101,10 +122,10 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     if (!code || !uid) return;
     await update(ref(realtime(), `duels/${code}/players/${uid}`), { ready: true });
   };
-  const leave = useCallback(() => { setCode(null); setRoom(null); setCount(null); remote.current = null; }, []);
+  const leave = useCallback(() => setCode(null), [setCode]);
   const settle = useCallback(async (runId: string) => {
     if (!code || !uid) return;
     await set(ref(realtime(), `duels/${code}/settlements/${uid}`), { runId });
   }, [code, uid]);
-  return { code, setCode, room, opponent, opponentState, remote, count, error, ready, leave, publish, settle };
+  return { code, setCode, room, opponent, opponentState, remote, count, latency, error, ready, leave, publish, settle };
 }

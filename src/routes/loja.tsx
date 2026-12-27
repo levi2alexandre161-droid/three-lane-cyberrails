@@ -14,7 +14,8 @@ import { getSkin } from "@/game/skins";
 import { CHRISTMAS_OFFERS, PREMIUM_TRAILS, type ChristmasOffer } from "@/game/season";
 import {InsigniaIcon} from "@/components/Insignia";
 import {stars,capes as newCapes,ownsCape,currentCape,IMPERIAL_DRAGON_CAPE} from "@/game/cosmetics";
-import {hybridRequest} from "@/lib/hybrid-backend";
+import {hybridEnabled, hybridRequest} from "@/lib/hybrid-backend";
+import { AppearancePresets } from "@/components/AppearancePresets";
 import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
 import { ChristmasCountdown } from "@/game/ChristmasCountdown";
@@ -103,6 +104,7 @@ function Shop() {
   const [group, setGroup] = useState<Group>("Skins");
   const [pick, setPick] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showPresets, setShowPresets] = useState(false);
   const [captures, setCaptures] = useState<Record<string, boolean>>({});
   const [thumbnailUnavailable, setThumbnailUnavailable] = useState(false);
   const onThumbnail = useCallback((key: string, url: string | null) => {
@@ -268,9 +270,14 @@ function Shop() {
         </div>
         <nav className="flex flex-wrap gap-1" aria-label="Categorias da loja">
           {groups.map(tab => <Button key={tab} size="sm" variant={group === tab ? "hero" : "secondary"}
-            aria-pressed={group === tab} onClick={() => { setGroup(tab); setPick(null); }}>{tab}</Button>)}
+            aria-pressed={!showPresets && group === tab} onClick={() => { setGroup(tab); setPick(null); setShowPresets(false); }}>{tab}</Button>)}
+          {hybridEnabled && uid && <Button variant={showPresets ? "hero" : "secondary"} size="sm"
+            aria-pressed={showPresets} onClick={() => { setShowPresets(true); setPick(null); }}>Combinações</Button>}
         </nav>
       </div>
+      {showPresets && uid ? <AppearancePresets key={uid} uid={uid} current={{
+        skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: profile?.equipped_trail ?? null, star: profile?.equipped_star ?? null,
+      }} /> : <>
       <ShopThumbnails gear={pending} onReady={onThumbnail} onFailure={() => setThumbnailUnavailable(true)} />
       {chosen && group !== "Insígnias" && <section aria-label="Vitrine" className="clear-panel mt-3 overflow-hidden rounded-xl border border-cyan-400/25 sm:grid sm:grid-cols-[3fr_2fr]">
         <div className="h-48 bg-[radial-gradient(ellipse_at_center,#23335d,#080c1e_75%)] sm:h-64" data-testid="skin-preview">
@@ -292,6 +299,7 @@ function Shop() {
           {itemAction}
         </DialogContent>}
       </Dialog>}
+      </>}
     </SiteShell>
   );
 }

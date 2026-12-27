@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeathCause, SimState } from "./sim/sim";
+import { TRAIN_H, type DeathCause, type SimState } from "./sim/sim";
 import type { Preferences } from "./Settings";
 
 // Soft electric piano over a descending bass, eight bars at 80 BPM.
@@ -65,12 +65,16 @@ function createAudio() {
   let lane = 1;
   let rising = false;
   let sliding = false;
+  let dangerAudio = false;
+  let nextScan = 0;
+  let warnedId: number | null = null;
   return {
     context,
     update(running: boolean, settings: Preferences, muted: boolean) {
       running = running && !muted;
       music.gain.setTargetAtTime(running ? settings.music / 100 : 0, context.currentTime, 0.025);
       effects.gain.value = muted ? 0 : settings.effects / 100;
+      dangerAudio = !!settings.dangerAudio;
       if (running && settings.music && timer === undefined) {
         next = context.currentTime;
         schedule();
@@ -86,6 +90,8 @@ function createAudio() {
         run = s;
         lane = s.lane;
         rising = sliding = false;
+        nextScan = 0;
+        warnedId = null;
         tone(effects, now, 392, 0.17, 0.15, 0.01);
         tone(effects, now + 0.09, 587, 0.28, 0.14, 0.01);
       }
@@ -98,6 +104,25 @@ function createAudio() {
         tone(effects, now, 230, 0.22, 0.12, 0.015, 62, "triangle");
       rising = s.vy > 0;
       sliding = s.slideT > 0;
+      if (dangerAudio && effects.gain.value > 0 && !s.dead && s.time >= nextScan) {
+        nextScan = s.time + 0.15;
+        let distance = Math.max(8, Math.min(22, s.speed * 0.65));
+        let warning: number | null = null;
+        for (const entity of s.entities) {
+          if (entity.lane !== s.lane || entity.broken || entity.ramp || entity.platform === "white-low") continue;
+          if (entity.kind !== "barrier" && entity.kind !== "bar" && entity.kind !== "train") continue;
+          if (entity.kind === "train" && s.y >= (entity.y ?? 0) + TRAIN_H - 0.05) continue;
+          const gap = entity.kind === "train" ? -(entity.z + entity.len / 2) : -entity.z;
+          if (gap < 1 || gap >= distance) continue;
+          distance = gap;
+          warning = entity.id;
+        }
+        if (warning !== null && warning !== warnedId) {
+          tone(effects, now, 680, 0.09, 0.15, 0.006, 460, "triangle");
+          tone(effects, now + 0.12, 680, 0.09, 0.12, 0.006, 460, "triangle");
+          warnedId = warning;
+        }
+      }
     },
     shadow() {
       const now = context.currentTime;

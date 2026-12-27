@@ -265,8 +265,10 @@ export function handler(
       }
       if (body.action === "run.start") {
         if (pauseNewRuns()) return reply(503, { error: "RUN_ADMISSION_PAUSED" });
-        const map = body.input?.christmasMap;
-        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap") || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
+        const { christmasMap: map, mode } = body.input ?? {};
+        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode")
+          || (mode !== undefined && mode !== "solo" && mode !== "duel")
+          || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
         const id = crypto.randomUUID();
         const started = new Date().toISOString();
         const original = {user_id:{stringValue:user.uid},started_at:{timestampValue:started},finished_at:{nullValue:null},duration_ms:{nullValue:null},reward:{nullValue:null}};
@@ -277,7 +279,9 @@ export function handler(
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${map} AND lower(name)='natal' AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
             if (p.equipped_map !== map || !maps.length) return [];
           }
-          const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {})};
+          const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {}),
+            ...(mode === "solo" ? encodeFields({ run_map: p.equipped_map || "00000000-0000-0000-0000-000000000001" }) : {}),
+            ...(mode === "duel" ? encodeFields({ run_mode: "duel" }) : {})};
           const inserted = await tx`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) VALUES(${id},${user.uid},${started},${tx.json(fields)}) RETURNING id`;
           if (map !== undefined) await tx`INSERT INTO cyberrails_game.active_christmas_runs(id,original_fields) VALUES(${user.uid},${tx.json({run:{stringValue:id}})}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
           return inserted;

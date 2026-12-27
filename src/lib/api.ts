@@ -191,10 +191,18 @@ function requireHybridUser(uid: string) {
 }
 
 
-export async function startRun(uid: string, christmasMap?: string): Promise<string> {
+export async function startRun(uid: string, christmasMap?: string, mode?: "solo" | "duel"): Promise<string> {
   if (hybridEnabled) {
     requireHybridUser(uid);
-    const result = await hybridRequest<{id:string}>("run.start", christmasMap ? {christmasMap} : {});
+    const legacyInput = christmasMap ? { christmasMap } : {};
+    let result: { id: string };
+    try {
+      result = await hybridRequest("run.start", { ...legacyInput, ...(mode ? { mode } : {}) }, uid);
+    } catch (error) {
+      // The prior API rejects the extra field before a run is created.
+      if (!mode || !(error instanceof BackendError) || error.status !== 400 || error.code !== "INVALID_MAP") throw error;
+      result = await hybridRequest("run.start", legacyInput, uid);
+    }
     requireHybridUser(uid);
     return result.id;
   }

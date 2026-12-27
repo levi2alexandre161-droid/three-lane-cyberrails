@@ -46,6 +46,7 @@ export interface Motion {
   speed: number;
   paused?:boolean;
   roll?: number;
+  lean?: number;
 }
 
 // Light procedural character: every skin has its own silhouette (cap, antenna, katana, helmet, crown).
@@ -55,7 +56,7 @@ export function Character({
   rank,
   starId,
   capeId = null,
-  effects = 1, cosmeticFactor=effects,
+  effects = 1, cosmeticFactor=effects, hideSkinEffects = false,
 }: {
   skinId: string;
   motion: { current: Motion };
@@ -64,6 +65,7 @@ export function Character({
   starId?:string|null;
   capeId?: string | null;
   effects?: number; cosmeticFactor?:number;
+  hideSkinEffects?: boolean;
 }) {
   const skin = getSkin(skinId);
   const root = useRef<Group>(null);
@@ -192,7 +194,9 @@ export function Character({
     let lean = 0;
     let lift = 0;
     if (m.mode === "run") {
-      t.current += dt * (7 + m.speed * 0.35);
+      const style = cosmic === "espectral" || cosmic === "soberano-eclipse"
+        ? 0.88 : cosmic === "celestial" || cosmic === "glacial" ? 1.07 : cosmic ? 1.16 : 1;
+      t.current += dt * (7 + m.speed * 0.35) * style;
       const s = Math.sin(t.current);
       ll = s * 0.95;
       rl = -s * 0.95;
@@ -232,6 +236,8 @@ export function Character({
     lerp(legL.current, ll);
     lerp(legR.current, rl);
     if (root.current) {
+      const lateral = m.mode === "run" || m.mode === "air" ? m.lean ?? 0 : 0;
+      root.current.rotation.z += (lateral - root.current.rotation.z) * k;
       if (m.mode === "slide" && m.roll !== undefined) {
         const angle = -m.roll * Math.PI * 2;
         const tuck = Math.sin(m.roll * Math.PI);
@@ -282,7 +288,7 @@ export function Character({
       <group ref={root}>
         {christmas && <ChristmasOutfit id={skin.id} coverBack={!!capeId} />}
         {viral && <ViralOutfit skin={skin} part="body" />}
-        {(cosmic||cloth||starId) && <CyberRailsCosmetics skin={cosmic} motion={motion} quality={cosmeticFactor===0?"low":cosmeticFactor<1?"medium":"high"} cape={cloth} star={starId??null}/>}
+        {(cosmic||cloth||starId) && <CyberRailsCosmetics skin={cosmic} hideSkinEffects={hideSkinEffects} motion={motion} quality={cosmeticFactor===0?"low":cosmeticFactor<1?"medium":"high"} cape={cloth} star={starId??null}/>}
         {capeId && !cloth && <HolidayCape id={capeId} motion={motion} effects={effects} />}
         {/* torso */}
         <mesh position={[0, 1.15, 0]} castShadow>

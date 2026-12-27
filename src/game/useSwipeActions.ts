@@ -5,6 +5,7 @@ export function useSwipeActions(
   phase: { current: string },
   actions: { current: Action[] },
   onTouch?: () => void,
+  threshold = 26,
 ) {
   const gesture = useRef<{ x: number; y: number; id: number; last?: Action } | null>(null);
 
@@ -13,7 +14,7 @@ export function useSwipeActions(
     if (!swipe || swipe.id !== event.pointerId || phase.current !== "running") return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < threshold) return;
     const action: Action =
       Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide";
     swipe.x = event.clientX;

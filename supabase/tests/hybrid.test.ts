@@ -105,6 +105,40 @@ Deno.test(
       await call("a", "unknown", {}, 404);
       for (const uid of ["a", "b", ownerId]) await call(uid, "profile.ensure");
       assert.equal(await own("admin.count"), 3);
+      await call("a", "appearance.save", { slot: 1, name: "Corrida" });
+      assert.deepEqual(await call("a", "appearance.list"), [{
+        id: 1, name: "Corrida", gear: { skin: "corredor", cape: null, trail: null, star: null },
+      }]);
+      assert.deepEqual(await call("b", "appearance.list"), []);
+      await call("b", "appearance.apply", { slot: 1 }, 404);
+      await call("a", "inventory.equip", { kind: "trail", id: "money" });
+      await call("a", "appearance.apply", { slot: 1 });
+      assert.equal((await call("a", "profile.get")).equipped_trail, null);
+      await call("a", "appearance.delete", { slot: 1 });
+      await call("a", "profile.nickname", { name: "Admin Oficial" }, 400);
+      await call("a", "profile.nickname", { name: "Corredor A" });
+      await call("a", "profile.nickname", { name: "Corredor Novo" }, 409);
+      await call("b", "profile.nickname", { name: "corredor a" }, 409);
+      assert.equal((await call("a", "profile.get")).display_name, "Corredor A");
+      // Isolate this fixture's dates from the existing competitive and reward assertions.
+      const archiveMap = "00000000-0000-0000-0000-000000000001";
+      const started = await call("a", "run.start", { mode: "solo" });
+      const now = new Date().toISOString();
+      await sql`update cyberrails_game.runs set started_at=${new Date(Date.now() - 30000).toISOString()} where id=${started.id}`;
+      await call("a", "run.finish", { runId: started.id, ms: 20000 });
+      await sql`insert into cyberrails_game.runs(id,user_id,finished_at,duration_ms,reward,original_fields)
+        values ('archive-creator','b',${now},90000,0,${sql.json(fields({ run_map: archiveMap, no_rank: true }))}),
+               ('archive-duel','b',${now},80000,0,${sql.json(fields({ run_map: archiveMap, run_mode: "duel" }))})`;
+      assert.equal((await call("a", "run.history"))[0].map_id, archiveMap);
+      assert.deepEqual((await call("", "ranking.archive", { period: "map", map: archiveMap })).map((row: { id: string }) => row.id), ["a"]);
+      assert.deepEqual((await call("", "ranking.archive", { period: "week" })).map((row: { id: string }) => row.id), ["a"]);
+      await sql`delete from cyberrails_game.runs where id in (${started.id},'archive-creator','archive-duel')`;
+      await sql`delete from cyberrails_game.ranking where uid='a'`;
+      await sql`delete from cyberrails_game.ranking_cache where id like 'run-archive:%'`;
+      await sql`update cyberrails_game.profiles set display_name='a', coins=0, runs_count=0, best_time_ms=0,
+        original_fields=original_fields - 'nickname_changed_at' - 'appearance_presets' || ${sql.json(fields({
+          display_name: "a", coins: 0, runs_count: 0, best_time_ms: 0, last_run: null,
+        }))} where uid='a'`;
       await call("a", "owner.anime", { kind: "dragon" }, 403);
       await own("owner.anime", { kind: "dragon" });
       assert.equal((await call("", "live.get")).anime.kind, "dragon");

@@ -14,6 +14,10 @@ export const ANIME_EVENTS = {
     count: 5,
   },
   rift: { title: "Fenda Astral", sky: "#30114b", color: "#be72ff", accent: "#eed3ff", count: 6 },
+  meteors: { title: "Atenção · Chuva de Meteoros", sky: "#33192c", color: "#ff813e", accent: "#ffd1a2", count: 7 },
+  electric: { title: "Tempestade Elétrica", sky: "#151d48", color: "#86a7ff", accent: "#f0eeff", count: 7 },
+  festival: { title: "Festival das Lanternas", sky: "#2c1540", color: "#ffbc62", accent: "#ff92be", count: 7 },
+  aurora: { title: "Aurora da Meia-Noite", sky: "#102844", color: "#54f6ae", accent: "#9c89ff", count: 7 },
 } as const;
 export type AnimeKind = keyof typeof ANIME_EVENTS;
 export type GlobalAnimeEvent = { kind: AnimeKind; at: string };

@@ -12,6 +12,15 @@ export interface Preferences {
   showFps: boolean;
   music: number;
   effects: number;
+  swipeThreshold?: number;
+  particles?: number;
+  hideCosmetics?: boolean;
+  adaptiveGraphics?: boolean;
+  batterySaver?: boolean;
+  obstacleMarkers?: boolean;
+  dangerAudio?: boolean;
+  hudSize?: "normal" | "large";
+  hudSide?: "right" | "left";
 }
 const key = "cyberrails.settings.v1";
 const defaults: Preferences = {
@@ -33,7 +42,19 @@ export function readPreferences(): Preferences {
       typeof data.showFps === "boolean" &&
       [data.music, data.effects].every((v) => Number.isFinite(v) && v >= 0 && v <= 100)
     )
-      return { ...data, visuals: levels.includes(data.visuals) ? data.visuals : defaults.visuals };
+      return {
+        ...defaults, quality: data.quality, visuals: levels.includes(data.visuals) ? data.visuals : defaults.visuals,
+        limit: data.limit, showFps: data.showFps, music: data.music, effects: data.effects,
+        swipeThreshold: Number.isInteger(data.swipeThreshold) && data.swipeThreshold >= 14 && data.swipeThreshold <= 48 ? data.swipeThreshold : 26,
+        particles: Number.isInteger(data.particles) && data.particles >= 0 && data.particles <= 100 ? data.particles : 100,
+        hideCosmetics: data.hideCosmetics === true,
+        adaptiveGraphics: data.adaptiveGraphics === true,
+        batterySaver: data.batterySaver === true,
+        obstacleMarkers: data.obstacleMarkers === true,
+        dangerAudio: data.dangerAudio === true,
+        hudSize: data.hudSize === "large" ? "large" : "normal",
+        hudSide: data.hudSide === "left" ? "left" : "right",
+      };
   } catch {
     /* Storage may be unavailable in private browsing. */
   }
@@ -135,6 +156,44 @@ export function GameSettings({
             onChange={(e) => update({ showFps: e.target.checked })}
           />
         </label>
+        <fieldset className="grid gap-3 border-t pt-4">
+          <legend className="text-sm font-semibold">Acessibilidade e desempenho</legend>
+          {([
+            ["hideCosmetics", "Ocultar efeitos cosméticos durante a corrida"],
+            ["adaptiveGraphics", "Ajustar gráficos automaticamente"],
+            ["batterySaver", "Economizar bateria durante a corrida"],
+            ["obstacleMarkers", "Identificar obstáculos por formas"],
+            ["dangerAudio", "Alerta sonoro de obstáculo próximo"],
+          ] as const).map(([key, label]) => <label key={key} className="flex items-center justify-between gap-3 text-sm">
+            {label}
+            <input type="checkbox" className="size-5 shrink-0 accent-brand"
+              checked={value[key] ?? false} onChange={event => update({ [key]: event.currentTarget.checked })} />
+          </label>)}
+          <label className="grid gap-1 text-sm">
+            <span>Intensidade das partículas · {value.particles ?? 100}%</span>
+            <input type="range" min={0} max={100} step={5} value={value.particles ?? 100}
+              onChange={event => update({ particles: event.currentTarget.valueAsNumber })} />
+          </label>
+          <label className="grid gap-1 text-sm">
+            Tamanho do HUD Solo
+            <select className="rounded border bg-background p-2" value={value.hudSize ?? "normal"}
+              onChange={event => update({ hudSize: event.currentTarget.value === "large" ? "large" : "normal" })}>
+              <option value="normal">Normal</option><option value="large">Grande</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            Lado do botão de pausa no Solo
+            <select className="rounded border bg-background p-2" value={value.hudSide ?? "right"}
+              onChange={event => update({ hudSide: event.currentTarget.value === "left" ? "left" : "right" })}>
+              <option value="right">Direita</option><option value="left">Esquerda</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span>Distância do deslize para reconhecer o gesto · {value.swipeThreshold ?? 26} px</span>
+            <input type="range" min={14} max={48} value={value.swipeThreshold ?? 26}
+              onChange={event => update({ swipeThreshold: event.currentTarget.valueAsNumber })} />
+          </label>
+        </fieldset>
         <div className="grid gap-3 border-t pt-4">
           {(["music", "effects"] as const).map((channel) => (
             <label key={channel} className="grid gap-1 text-sm font-semibold">

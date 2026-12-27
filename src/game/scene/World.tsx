@@ -244,7 +244,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
           roughness={0.8}
         />
       </instancedMesh>}
-      {isMetro && <MetroArchitecture sim={sim} />}
+      {isMetro && <MetroArchitecture sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
 
       {/* Telhados triangulares nevados nas casas de Natal */}
       {isNatal && (

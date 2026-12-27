@@ -373,12 +373,14 @@ function Outfit({
   skin,
   motion,
   quality = "medium",
+  hideEffects = false,
 }: {
   skin: CosmeticId;
   motion: { current: Motion };
   quality?: Quality;
   cape?: CapeId | null;
   star?: StarId | null;
+  hideEffects?: boolean;
 }) {
   const profile = PROFILES[skin],
     c = profile.color;
@@ -407,6 +409,7 @@ function Outfit({
           <Gem p={[s * 0.27, 1.43, 0]} color={c} scale={0.11} />
         </group>
       ))}
+      {!hideEffects && <>
       {(skin === "celestial" || skin === "infernal" || skin === "soberano-eclipse") && (
         <group ref={wings} position={[0, 1.36, 0.19]}>
           {[-1, 1].map((s) => (
@@ -479,6 +482,7 @@ function Outfit({
         {skin === "espectral" && <Ring color="#a74eff" radius={0.57} y={1.44} />}
         {skin === "glacial" && <Ring color="#82eaff" radius={0.48} y={0.78} />}
       </group>}
+      </>}
       <Headgear skin={skin} c={c} />
     </group>
   );
@@ -530,7 +534,7 @@ type Props = {
   cape?: CapeId | null;
   star?: string | null;
 };
-export function CyberRailsCosmetics({ skin, ...props }: Props & { skin: CosmeticId | null }) {
+export function CyberRailsCosmetics({ skin, hideSkinEffects, ...props }: Props & { skin: CosmeticId | null; hideSkinEffects?: boolean }) {
   const clock = useMemo(
     () => ({ time: 0, step: 0, low: props.quality === "low", pending: 0 }),
     [props.quality],
@@ -546,7 +550,7 @@ export function CyberRailsCosmetics({ skin, ...props }: Props & { skin: Cosmetic
   }, -0.1);
   return (
     <Clock.Provider value={clock}>
-      {skin && <Outfit skin={skin} motion={props.motion} quality={props.quality} />}
+      {skin && <Outfit skin={skin} motion={props.motion} quality={props.quality} hideEffects={!!hideSkinEffects} />}
       <Extras {...props} />
     </Clock.Provider>
   );

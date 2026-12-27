@@ -41,11 +41,16 @@ import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
+import { MovementTutorial } from "./MovementTutorial";
+import { PlayerNickname } from "@/components/PlayerNickname";
+import { canRetryRun, flushPendingRuns, queueRun, sendPendingRun } from "@/lib/run-outbox";
 import { RankDisplay, type RankedProfile } from "./RankDisplay";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
 import { useDuel } from "./online/useDuel";
+import { createRoom } from "./online/rooms";
+import { inviteFriend } from "./online/friends";
 import { duelResult } from "./online/rules";
 import type { DuelRoom } from "./online/types";
 import type { MapRow } from "@/lib/types";
@@ -68,7 +73,8 @@ interface Result {
   ms: number;
   cause: DeathCause | "finished";
   reward: number;
-  saved: "offline" | "guest" | "saving" | "saved" | "failed" | "practice";
+  saved: "offline" | "queued" | "guest" | "saving" | "saved" | "failed" | "practice";
+  pendingId?: string;
   newRecord: boolean;
   coins?: number;
   tokens: number;
@@ -150,6 +156,7 @@ export function Game() {
   const [creatorRun, setCreatorRun] = useState<CreatorOptions | null>(null);
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
+    if (hybridEnabled) return;
     const disconnected = () => { if (solo.current) solo.current.local = true; };
     window.addEventListener("offline", disconnected);
     return () => window.removeEventListener("offline", disconnected);
@@ -283,7 +290,7 @@ export function Game() {
     actions.current.length = 0;
     setResult(null);
     setPhase("running");
-    runId.current = user ? startRun(user.id).catch(() => null) : Promise.resolve(null);
+    runId.current = user ? startRun(user.id, undefined, "duel").catch(() => null) : Promise.resolve(null);
   }, [user, setPhase]);
   const duel = useDuel(user?.id, beginDuel);
   const opponentId = duel.room && user ? Object.keys(duel.room.players).find(id => id !== user.id) : undefined;
@@ -295,6 +302,33 @@ export function Game() {
     if ((!online || !user) && duel.code) { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); }
   }, [online, user, duel.code, duel.leave, setPhase]);
   const exitDuel = () => { duel.leave(); setDuelMap(null); setResult(null); setPhase("menu"); };
+  const [rematchBusy, setRematchBusy] = useState(false);
+  async function rematchDuel() {
+    if (!user || !duel.room || rematchBusy) return;
+    const match = duel.room;
+    const self = match.players[user.id];
+    if (!self) return;
+    setRematchBusy(true);
+    try {
+      const code = await createRoom(user.id, { ...self, ready: false, connected: true }, match.map);
+      duel.setCode(code);
+      setDuelMap(match.map);
+      setResult(null);
+      setPhase("menu");
+      if (opponentId) {
+        try {
+          await inviteFriend(user.id, opponentId, code);
+          toast.success("Convite de revanche enviado.");
+        } catch {
+          toast.info(`Sala ${code} criada. Compartilhe o código para a revanche.`);
+        }
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível criar a revanche.");
+    } finally {
+      setRematchBusy(false);
+    }
+  }
 
   const start = useCallback(async () => {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
@@ -309,7 +343,7 @@ export function Game() {
       setPreparing(true);
       unlock();
       try {
-        receipt = await startRun(user.id, christmas ? map.id : undefined);
+        receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
       } catch (error) {
         practice.current = wasPractice;
         toast.error(error instanceof BackendError
@@ -455,20 +489,30 @@ export function Game() {
         return;
       }
       const run = solo.current;
-      if (!duel.code && run && (run.local || !navigator.onLine)) {
+      if (!duel.code && run && (run.local || (!hybridEnabled && !navigator.onLine))) {
         const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
         setResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
       }
-      if (!user || !navigator.onLine) return;
+      if (!user) return;
       void runId.current.then(async (id) => {
-        if (!navigator.onLine || run?.local) return setResult({ ...base, saved: "failed" });
-        if (!id) return setResult({ ...base, saved: "failed" });
-        const { data, error } = await attempt(() => finishRun(user.id, id, ms, base.tokens, base.stars, !!creatorRun?.noRank && isCreator(user), base.collected, Math.max(ms, Math.floor(s.time * 1000))));
-        if (error || !data) {
-          return setResult({ ...base, saved: "failed" });
+        if (!id || run?.local) return setResult({ ...base, saved: "failed" });
+        const pending = { id, ms, tokens: base.tokens, stars: base.stars,
+          noRank: !!creatorRun?.noRank && isCreator(user), collected: base.collected,
+          survivalMs: Math.max(ms, Math.floor(s.time * 1000)) };
+        const durable = hybridEnabled && !duel.code && queueRun(user.id, pending);
+        if (!navigator.onLine) {
+          return setResult({ ...base, pendingId: id, saved: durable ? "queued" : "failed" });
         }
+        const request = hybridEnabled && !duel.code
+          ? sendPendingRun(user.id, pending)
+          : finishRun(user.id, id, pending.ms, pending.tokens, pending.stars, pending.noRank, pending.collected, pending.survivalMs);
+        const response = await request.then(data => ({ data }), (error: unknown) => ({ error }));
+        if ("error" in response) {
+          return setResult({ ...base, pendingId: id, saved: durable && canRetryRun(response.error) ? "queued" : "failed" });
+        }
+        const { data } = response;
         setResult({
           ...base,
           ms: data.duration_ms,
@@ -484,6 +528,38 @@ export function Game() {
     },
     [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle, creatorRun],
   );
+
+  useEffect(() => {
+    if (!hybridEnabled || !user?.id) return;
+    const uid = user.id;
+    let active = true;
+    let running = false;
+    const flush = () => {
+      if (running || !navigator.onLine || document.hidden) return;
+      running = true;
+      void flushPendingRuns(uid, (id, receipt) => {
+        if (!active) return;
+        setResult(current => current?.pendingId === id ? {
+          ...current, saved: "saved", ms: receipt.duration_ms, reward: receipt.reward,
+          coins: receipt.coins, newRecord: receipt.new_record,
+        } : current);
+        void queryClient.invalidateQueries({ queryKey: ["me"] });
+        if (receipt.new_record) void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      }, id => {
+        if (active) setResult(current => current?.pendingId === id ? { ...current, saved: "failed" } : current);
+      }).finally(() => { running = false; });
+    };
+    flush();
+    window.addEventListener("online", flush);
+    document.addEventListener("visibilitychange", flush);
+    const interval = window.setInterval(flush, 30000);
+    return () => {
+      active = false;
+      window.removeEventListener("online", flush);
+      document.removeEventListener("visibilitychange", flush);
+      window.clearInterval(interval);
+    };
+  }, [user?.id, queryClient]);
 
   // dev-only hook for scripted checks: window.__game.sim() / .start() / .act("left")
   useEffect(() => {
@@ -541,7 +617,7 @@ export function Game() {
     };
   }, [setPhase, start, duel.code, onDeath]);
 
-  const swipeHandlers = useSwipeActions(phaseRef, actions);
+  const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold);
 
   const selectMap = async (id: string) => {
     if (!user) { setGuestMapId(id); return; }
@@ -591,7 +667,7 @@ export function Game() {
 
       {/* HUD */}
       {!(creatorRun?.cleanHud && phase === "running") && (phase === "running" || phase === "paused") && (
-        <div className={duel.code
+        <div data-size={settings.hudSize} data-side={settings.hudSide} className={duel.code
           ? "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5"
           : "solo-hud pointer-events-none absolute inset-x-0 top-0 grid items-start px-3 sm:px-5"
         }>
@@ -633,7 +709,7 @@ export function Game() {
               variant="secondary"
               size="icon"
               className={duel.code ? "pointer-events-auto size-12 rounded-xl"
-                : "pointer-events-auto col-start-3 row-start-1 size-11 justify-self-end rounded-xl transition-transform active:scale-95"}
+                : "solo-pause pointer-events-auto col-start-3 row-start-1 size-11 justify-self-end rounded-xl transition-transform active:scale-95"}
               aria-label="Pausar"
               hidden={phase === "paused"}
               disabled={!!duel.code}
@@ -707,7 +783,9 @@ export function Game() {
               {stats ? <span>{formatTime(stats.best)} · {stats.coins} moedas locais</span> :
                 me ? (
                   <div className="account-details">
-                    <span className="inline-flex items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}</span>
+                    <span className="inline-flex items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}
+                      {user && hybridEnabled && online && <PlayerNickname uid={user.id} name={me.profile.display_name} />}
+                    </span>
                     {rankedProfile && <RankDisplay points={rankedProfile.points} compact />}
                     <div className="account-stats">
                       <span>Recorde {formatTime(best)}</span>
@@ -756,6 +834,7 @@ export function Game() {
                 Celular: deslize para os lados, para cima (pular) e para baixo (deslizar). PC: setas
                 ou WASD, espaço pula, P pausa.
               </p>
+                <MovementTutorial threshold={settings.swipeThreshold ?? 26} />
                 {!user && online && <Link to="/auth" className="text-cyan-300">Entre para guardar moedas e seu recorde.</Link>}
             {announcements.length > 0 && (
               <section className="rise-in clear-panel p-4">
@@ -857,7 +936,7 @@ export function Game() {
           <Button variant="ghost" className="w-full" onClick={exitDuel}>Sair da sala</Button>
         </section>
       </div>}
-      {duel.code && phase === "running" && <div className="clear-panel pointer-events-none absolute inset-x-4 top-32 mx-auto max-w-sm p-3 text-center text-sm" aria-live="off">Você: <span ref={duelTimeEl}>00:00.0</span> × {duel.opponent?.name ?? "Amigo"}: {formatTime(duel.opponentState?.score ?? 0)}{duel.opponent && !duel.opponent.connected && <p className="text-gold">Amigo desconectado</p>}{duel.error && <p className="text-destructive">{duel.error}</p>}</div>}
+      {duel.code && phase === "running" && <div className="clear-panel pointer-events-none absolute inset-x-4 top-32 mx-auto max-w-sm p-3 text-center text-sm" aria-live="off">Você: <span ref={duelTimeEl}>00:00.0</span> × {duel.opponent?.name ?? "Amigo"}: {formatTime(duel.opponentState?.score ?? 0)}{duel.latency !== null && <p className="text-xs text-muted-foreground">Tempo de resposta da sala · {duel.latency} ms</p>}{duel.opponent && !duel.opponent.connected && <p className="text-gold">Amigo desconectado</p>}{duel.error && <p className="text-destructive">{duel.error}</p>}</div>}
       {phase === "paused" && (
         <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/70 p-4 motion-safe:animate-in motion-safe:fade-in">
           <section
@@ -905,7 +984,12 @@ export function Game() {
               <h3 className="text-xl font-bold text-azure">{duel.opponent && !duel.opponent.connected ? "Duelo interrompido" : ({ waiting: "Aguardando seu amigo terminar...", win: "Vitória!", loss: "Derrota", draw: "Empate!" }[duelResult(result.ms, duel.opponentState?.score ?? 0, !!duel.opponentState?.finished)])}</h3>
               <p className="mt-2 text-sm">Você {formatTime(result.ms)} × {formatTime(duel.opponentState?.score ?? 0)}</p>
               <p className="mt-2 text-xs text-muted-foreground">{duel.room?.result?.status === "paid" ? duel.room.result.winner === user?.id ? "Bônus de vitória: +1.000 moedas creditadas!" : "Seu amigo recebeu o bônus de vitória." : duel.room?.result?.status === "draw" ? "Empate: sem bônus extra." : "Bônus de 1.000 moedas: aguardando validação do serviço Firebase. Se ele não estiver ativado, o bônus não será pago."}</p>
-              <Button variant="secondary" className="mt-3" onClick={exitDuel}>Voltar ao menu</Button>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {duel.opponentState?.finished && <Button variant="hero" disabled={rematchBusy || !online || result.saved === "saving"} onClick={() => void rematchDuel()}>
+                  {rematchBusy ? "Criando sala…" : "Pedir revanche"}
+                </Button>}
+                <Button variant="secondary" disabled={rematchBusy} onClick={exitDuel}>Voltar ao menu</Button>
+              </div>
             </div>}
             {result.newRecord && (
               <p className="record-seal mx-auto mt-3 w-fit rounded-full bg-gold-gradient px-3 py-1 text-xs font-bold uppercase tracking-wider text-gold-foreground">
@@ -983,6 +1067,7 @@ export function Game() {
               {result.saved === "offline" && `Corrida offline salva neste dispositivo. Saldo offline de ${result.coins} moedas.`}
               {result.saved === "offline" && result.newRecord && <span className="block text-cyan-300">🏆 Novo recorde salvo neste aparelho!</span>}
               {result.saved === "saving" && "Salvando recompensa..."}
+              {result.saved === "queued" && "Corrida aguardando conexão para confirmar a recompensa."}
               {result.saved === "saved" &&
                 `Recompensa salva. Você tem ${result.coins ?? 0} moedas.`}
               {result.saved === "failed" && "Não foi possível salvar esta corrida."}

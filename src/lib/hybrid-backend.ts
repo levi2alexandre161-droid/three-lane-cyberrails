@@ -8,6 +8,7 @@ export class BackendError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "BackendError";
@@ -19,6 +20,7 @@ const publicReads = new Set([
   "announcements.list",
   "live.get",
   "ranking.top",
+  "ranking.archive",
   "badges.public",
 ]);
 export async function hybridRequest<T>(
@@ -62,6 +64,7 @@ export async function hybridRequest<T>(
             message.length <= 150
           ? message
           : "Não foi possível concluir. Tente de novo.",
+      typeof message === "string" ? message : undefined,
     );
   }
   return result as T;

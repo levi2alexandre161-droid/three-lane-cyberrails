@@ -8,7 +8,8 @@ import { PlayerInsignia } from "@/components/Insignia";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
-import { leaderboardQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
+import { DEFAULT_MAP, leaderboardQuery, mapsQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
+import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
@@ -45,9 +46,74 @@ export async function shareRecord(timeInSeconds: number) {
   }
 }
 
+async function shareRecordImage(ms: number, name: string) {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960;
+    canvas.height = 540;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas unavailable");
+    const gradient = ctx.createLinearGradient(0, 0, 960, 540);
+    gradient.addColorStop(0, "#081528");
+    gradient.addColorStop(1, "#291950");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 960, 540);
+    ctx.strokeStyle = "#54ddff";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(36, 36, 888, 468);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#7be7ff";
+    ctx.font = "bold 35px system-ui";
+    ctx.fillText("CYBER RAILS · NO COIN", 480, 145);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 96px system-ui";
+    ctx.fillText(formatTime(ms), 480, 265, 800);
+    ctx.font = "bold 33px system-ui";
+    ctx.fillText(name, 480, 345, 780);
+    ctx.font = "22px system-ui";
+    ctx.fillText(window.location.host, 480, 434, 780);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Image unavailable");
+    const file = new File([blob], "meu-recorde-cyber-rails.png", { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Meu recorde no Cyber Rails" });
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") return;
+    toast.error("Não foi possível compartilhar a imagem.");
+  }
+}
+
+type ArchivePeriod = "global" | "week" | "map";
+type ArchivePlayer = { id: string; display_name: string; best_time_ms: number; position: number };
+type Race = { id: string; duration_ms: string | number; finished_at: string; map_id: string | null };
+
 function Ranking() {
   const { user, me } = useMe();
-  const { data, isLoading, error, isFetching, dataUpdatedAt } = useQuery(leaderboardQuery);
+  const [period, setPeriod] = useState<ArchivePeriod>("global");
+  const [map, setMap] = useState(DEFAULT_MAP.id);
+  const [showHistory, setShowHistory] = useState(false);
+  const { data: maps } = useQuery({ ...mapsQuery, enabled: hybridEnabled && (period === "map" || showHistory) });
+  const mapList = [DEFAULT_MAP, ...(maps ?? []).filter(item => item.id !== DEFAULT_MAP.id && item.published)];
+  const global = useQuery({ ...leaderboardQuery, enabled: period === "global" });
+  const archive = useQuery({
+    queryKey: ["ranking-archive", period, period === "map" ? map : null],
+    queryFn: () => hybridRequest<ArchivePlayer[]>("ranking.archive", period === "map" ? { period, map } : { period }),
+    enabled: hybridEnabled && period !== "global", staleTime: 300_000, retry: false,
+  });
+  const history = useQuery({
+    queryKey: ["run-history", user?.id],
+    queryFn: () => hybridRequest<Race[]>("run.history", {}, user?.id),
+    enabled: hybridEnabled && !!user && showHistory, staleTime: 30_000, retry: false,
+  });
+  const { data, isLoading, error, isFetching, dataUpdatedAt } = period === "global" ? global : archive;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -60,9 +126,21 @@ function Ranking() {
     <SiteShell
       clean
       title="Ranking TOP 100"
-      subtitle="Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag."
+      subtitle={period === "global" ? "Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag." : "Tempos de sobrevivência registrados no servidor."}
     >
-      {dataUpdatedAt > 0 && (
+      {hybridEnabled && <div className="mb-4 flex flex-wrap gap-2" aria-label="Classificações">
+        {([["global", "Global"], ["week", "Semana"], ["map", "Por mapa"]] as const).map(([id, name]) =>
+          <Button key={id} size="sm" variant={period === id ? "hero" : "secondary"}
+            aria-pressed={period === id} onClick={() => setPeriod(id)}>{name}</Button>
+        )}
+        {period === "map" && <select aria-label="Mapa do ranking" className="rounded-md border bg-background px-2"
+          value={map} onChange={event => setMap(event.currentTarget.value)}>
+          {mapList.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>}
+      </div>}
+      {period === "week" && <p className="mb-3 text-xs text-muted-foreground">A semana começa na segunda-feira às 00:00 UTC.</p>}
+      {period === "map" && <p className="mb-3 text-xs text-muted-foreground">A classificação usa corridas Solo registradas com mapa.</p>}
+      {period === "global" && dataUpdatedAt > 0 && (
         <div className="mb-4 text-center text-sm text-muted-foreground">
           Nova atualização do Top em:{" "}
           <span className="font-display font-bold tabular-nums text-primary">
@@ -119,7 +197,7 @@ function Ranking() {
                 <span className="inline-flex min-w-0 flex-wrap items-center gap-1"><PlayerName
                   name={p.display_name}
                   badges={[]}
-                  rank={p.position}
+                  rank={period === "global" ? p.position : null}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
                 /><PlayerInsignia uid={p.id} showName /></span>
@@ -133,7 +211,7 @@ function Ranking() {
           );
         })}
       </ol>
-      {user && me && (
+      {period === "global" && user && me && (
         <div
           data-testid="my-rank"
           className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
@@ -162,8 +240,25 @@ function Ranking() {
               Compartilhar Recorde
             </Button>
           )}
+          {me.profile.best_time_ms > 0 && <Button variant="secondary" size="sm"
+            onClick={() => void shareRecordImage(me.profile.best_time_ms, me.profile.display_name)}>Compartilhar imagem</Button>}
         </div>
       )}
+      {hybridEnabled && user && <section className="panel mt-4 p-4" aria-label="Melhores corridas">
+        <Button variant="secondary" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>Minhas melhores corridas</Button>
+        {showHistory && <div className="mt-3">
+          {history.isLoading && <p>Carregando corridas…</p>}
+          {history.error && <p role="status">O histórico está indisponível.</p>}
+          {history.data?.length === 0 && <p>Nenhuma corrida salva.</p>}
+          {!!history.data?.length && <ol className="grid gap-2">
+            {history.data.map(race => <li key={race.id} className="flex justify-between gap-2 border-b py-1 text-sm">
+              <span>{mapList.find(item => item.id === race.map_id)?.name ?? "Mapa não registrado"}</span>
+              <time dateTime={race.finished_at}>{new Date(race.finished_at).toLocaleDateString("pt-BR")}</time>
+              <strong className="tabular-nums">{formatTime(Number(race.duration_ms))}</strong>
+            </li>)}
+          </ol>}
+        </div>}
+      </section>}
     </SiteShell>
   );
 }

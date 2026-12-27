@@ -1,6 +1,6 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { BoxGeometry, MeshBasicMaterial, MeshLambertMaterial, type Group } from "three";
+import { BoxGeometry, Color, MeshBasicMaterial, MeshLambertMaterial, type Group } from "three";
 import type { SimState } from "../sim/sim";
 
 // Camera lift is capped at 7.5 units above a 4.9-unit portrait rig.
@@ -8,9 +8,11 @@ export const METRO_CEILING = 16;
 const LENGTH = 280;
 const CENTER = 30 - LENGTH / 2;
 
-export function MetroArchitecture({ sim }: { sim: { current: SimState } }) {
+export function MetroArchitecture({ sim, factor }: { sim: { current: SimState }; factor: number }) {
   const sections = useRef<Group>(null);
   const box = useMemo(() => new BoxGeometry(), []);
+  const cool = useMemo(() => new Color("#9ee9ff"), []);
+  const signal = useMemo(() => new Color("#ffc37d"), []);
   const materials = useMemo(
     () => ({
       steel: new MeshLambertMaterial({ color: "#1c2b3b" }),
@@ -33,6 +35,8 @@ export function MetroArchitecture({ sim }: { sim: { current: SimState } }) {
     if (!children) return;
     for (let i = 0; i < children.length; i++)
       children[i]!.position.z = ((i * 28 + sim.current.distance) % LENGTH) + 30 - LENGTH;
+    const pulse = 0.22 * factor * (0.5 + 0.5 * Math.sin(sim.current.distance / 29));
+    materials.white.color.lerpColors(cool, signal, pulse);
   });
   return (
     <group>

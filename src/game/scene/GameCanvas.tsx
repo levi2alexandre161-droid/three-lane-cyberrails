@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PerspectiveCamera, Quaternion, Vector3, type MeshBasicMaterial, type Group } from "three";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
@@ -62,7 +62,8 @@ function Stepper({
   rank,
   factor,
   title, rankedStep,
-}: Shared & { cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
+  hideCosmetics,
+}: Shared & { hideCosmetics?: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
@@ -72,6 +73,7 @@ function Stepper({
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
+  const lastX = useRef<{ sim: SimState | null; x: number }>({ sim: null, x: 0 });
   const camLift = useRef(0);
   const menuTime = useRef(0);
   const launch = useMemo(() => ({
@@ -130,6 +132,11 @@ function Stepper({
       if (phase.current === "menu") s.distance += 9 * dt; // idle scenery scroll behind the menu
     }
     const m = motion.current;
+    const previous = lastX.current;
+    m.lean = previous.sim === s && dt > 0 && phase.current === "running"
+      ? -Math.max(-0.2, Math.min(0.2, (s.x - previous.x) / dt * 0.018)) : 0;
+    previous.sim = s;
+    previous.x = s.x;
     m.paused = phase.current==="paused" || phase.current==="over";
     m.speed = s.speed;
     m.roll = Math.max(0, Math.min(1, 1 - s.slideT / SLIDE_TIME));
@@ -222,7 +229,7 @@ function Stepper({
   return (
     <>
       <group ref={player}>
-        <Character skinId={skinId} motion={motion} rank={rank} capeId={cape} starId={star??null} effects={factor} cosmeticFactor={cosmeticFactor} />
+        <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} />
         {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
@@ -252,7 +259,7 @@ function Stepper({
       {onSunk && (
         <ShadowHands player={player} sim={sim} start={deathTime.current} onComplete={onSunk} />
       )}
-      {trail && <MoneyTrail player={player} motion={motion} kind={trail} factor={cosmeticFactor === 0 ? 0.25 : cosmeticFactor} />}
+      {trail && !hideCosmetics && <MoneyTrail player={player} motion={motion} kind={trail} factor={cosmeticFactor === 0 ? 0.25 : cosmeticFactor} />}
       {factor > 0 && <RunnerEffects pool={effects} sim={sim} phase={phase} />}
     </>
   );
@@ -292,31 +299,56 @@ function Renderer({ settings, fps }: Display) {
   return null;
 }
 
+function AdaptiveGraphics({ enabled, phase, onChange }: { enabled: boolean; phase: Shared["phase"]; onChange: (reduced: boolean) => void }) {
+  const sample = useRef({ elapsed: 0, frames: 0, slow: 0, healthy: 0, reduced: false });
+  useEffect(() => {
+    sample.current = { elapsed: 0, frames: 0, slow: 0, healthy: 0, reduced: false };
+    onChange(false);
+  }, [enabled, onChange]);
+  useFrame((_, dt) => {
+    if (!enabled || phase.current !== "running" || document.hidden || dt > 0.5) return;
+    const frame = sample.current;
+    frame.elapsed += dt;
+    frame.frames++;
+    if (frame.elapsed < 2) return;
+    const rate = frame.frames / frame.elapsed;
+    frame.elapsed = frame.frames = 0;
+    frame.slow = rate < 28 ? frame.slow + 1 : 0;
+    frame.healthy = rate >= 48 ? frame.healthy + 1 : 0;
+    if (!frame.reduced && frame.slow >= 2) onChange(frame.reduced = true);
+    else if (frame.reduced && frame.healthy >= 5) onChange(frame.reduced = false);
+  });
+  return null;
+}
+
 export default function GameCanvas(
   props: Shared &
     Display & { anime?: { command: { current: GlobalAnimeEvent | null }; announcement: { current: HTMLDivElement | null } }; title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null; ai?: boolean } },
 ) {
-  const { quality, visuals } = props.settings;
-  const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
-  const low = !factor || quality === "Baixa";
+  const { quality, visuals, adaptiveGraphics, batterySaver, hideCosmetics } = props.settings;
+  const [reduced, setReduced] = useState(false);
+  const baseFactor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
+  const factor = batterySaver ? 0 : Math.min(reduced ? 0.5 : 1, baseFactor) * (props.settings.particles ?? 100) / 100;
+  const low = baseFactor === 0 || quality === "Baixa" || !!batterySaver;
   const wrap = useRef<HTMLDivElement>(null);
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
     <div ref={wrap} className="absolute inset-0">
       <Canvas
         shadows={false}
-        dpr={low ? 1 : [0.7, quality === "Alta" ? 1.5 : 1.35]}
+        dpr={low || reduced ? 1 : [0.7, quality === "Alta" ? 1.5 : 1.35]}
         camera={{ fov: 60, near: 0.1, far: 260, position: [0, 4.2, 7] }}
-        gl={{ antialias: typeof window !== "undefined" && window.devicePixelRatio < 2, powerPreference: "high-performance" }}
+        gl={{ antialias: !batterySaver && typeof window !== "undefined" && window.devicePixelRatio < 2, powerPreference: batterySaver ? "low-power" : "high-performance" }}
         onCreated={() => {
           requestAnimationFrame(() => wrap.current?.setAttribute("data-scene-ready", "true"));
         }}
       >
-        <Renderer settings={props.settings} fps={props.fps} />
-        <Stepper {...props} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
+        <AdaptiveGraphics enabled={!!adaptiveGraphics && !low} phase={props.phase} onChange={setReduced} />
+        <Renderer settings={batterySaver ? { ...props.settings, limit: 30 } : props.settings} fps={props.fps} />
+        <Stepper {...props} hideCosmetics={!!hideCosmetics} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
-        <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
+        <Entities sim={props.sim} map={props.map} low={low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} ai={props.ghost.ai ?? false} />}

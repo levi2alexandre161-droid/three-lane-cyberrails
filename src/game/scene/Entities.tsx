@@ -44,8 +44,9 @@ starShape.closePath();
 const bevel = { depth: 0.1, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 };
 
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
-export function Entities({ sim, map, low, factor }: { sim: { current: SimState }; map: MapRow; low: boolean; factor: number }) {
+export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { current: SimState }; map: MapRow; low: boolean; factor: number; obstacleMarkers?: boolean }) {
   const warnings = useRef<Group>(null);
+  const dangerMarks = useRef<InstancedMesh>(null);
   const ramps = useRef<InstancedMesh>(null);
   const blueRamps = useRef<InstancedMesh>(null);
   const gift = useRef<Group>(null);
@@ -173,6 +174,8 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
     let hi = 0;
     const spin = state.clock.elapsedTime * 4;
     const coinMesh = coins.current;
+    const marks = dangerMarks.current;
+    if (marks) marks.count = 0;
     for (const e of s.entities) {
       if (e.broken) continue;
       const x = LANES[e.lane] ?? 0;
@@ -186,6 +189,10 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
         const body = pool.bodies[e.variant % pool.bodies.length]!;
         place(body, m, x, y + TRAIN_H / 2 + 0.15, e.z, 1.95, TRAIN_H - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
+        if (marks && e.z + e.len / 2 > -52 && e.z + e.len / 2 < 1) {
+          place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.64, 0.11, 0.05);
+          place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.11, 0.64, 0.05);
+        }
         if (e.vz > 0) {
           const front = e.z + e.len / 2;
           if (front < 0) approaching |= 1 << e.lane;
@@ -205,6 +212,9 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       } else if (e.kind === "barrier") {
         if (bi++ >= BARRIERS) continue;
         const y = e.y ?? 0;
+        if (marks && e.z > -52 && e.z < 1) {
+          place(marks, m, x, y + BARRIER_H + 0.13, e.z + 0.27, 0.55, 0.12, 0.05);
+        }
         if (holiday) {
           place(pool.hurdle, m, x, y + BARRIER_H * 0.39, e.z, 1.9, BARRIER_H * 0.78, 0.42);
           place(pool.trim, m, x, y + BARRIER_H * 0.88, e.z + 0.04, 0.88, BARRIER_H * 0.48);
@@ -217,6 +227,10 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       } else if (e.kind === "bar") {
         if (oi++ >= BARS) continue;
         const y = e.y ?? 0;
+        if (marks && e.z > -52 && e.z < 1) {
+          place(marks, m, x, y + BAR_BOTTOM + 0.43, e.z + 0.13, 0.55, 0.1, 0.05);
+          place(marks, m, x, y + BAR_BOTTOM + 0.68, e.z + 0.13, 0.55, 0.1, 0.05);
+        }
         for (let side = -1; side <= 1; side += 2)
           place(pool.posts, m, x + side, y + 1.2, e.z, 0.14, 2.4, 0.14);
         place(pool.arch, m, x, y + BAR_BOTTOM + 0.5, e.z, 2.14, 1, 0.16);
@@ -257,6 +271,7 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
       mesh.visible = mesh.count > 0;
       if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
     }
+    if (marks && marks.count) marks.instanceMatrix.needsUpdate = true;
     const strips = warnings.current?.children;
     if (strips) for (let lane = 0; lane < strips.length; lane++) {
       const strip = strips[lane] as Mesh<PlaneGeometry, MeshBasicMaterial>;
@@ -287,6 +302,11 @@ export function Entities({ sim, map, low, factor }: { sim: { current: SimState }
 
   return (
     <>
+      {obstacleMarkers && <instancedMesh ref={dangerMarks} args={[undefined, undefined, TRAINS * 2 + BARRIERS + BARS * 2]}
+        frustumCulled={false} count={0}>
+        <boxGeometry />
+        <meshBasicMaterial color="#fff4dc" toneMapped={false} />
+      </instancedMesh>}
       <group ref={warnings}>
         {LANES.map((x) => (
           <mesh key={x} visible={false} rotation-x={-Math.PI / 2} position={[x, 0.01, -53]}>

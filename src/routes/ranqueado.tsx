@@ -74,7 +74,7 @@ function RankedSession() {
   const timer = useRef<HTMLSpanElement>(null);
   const rivalTimer = useRef<HTMLSpanElement>(null);
   const [lastKey, setLastKey] = useState<{ code: keyof typeof keys; stroke: number } | null>(null);
-  const swipeHandlers = useSwipeActions(phase, actions, () => setLastKey(null));
+  const swipeHandlers = useSwipeActions(phase, actions, () => setLastKey(null), settings.swipeThreshold);
   const ghost = useRef<GhostState | null>(null);
   const bot = useRef(createSim());
   const timing = useRef({
