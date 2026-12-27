@@ -15,6 +15,7 @@ let stage = "FIREBASE_TEST_IDENTITY";
 let failed = false;
 let db;
 let rankedMatchId;
+const checkBotV2 = process.env.CYBER_CHECK_BOT_V2 === "true";
 const checkRanked = process.env.CYBER_CHECK_RANKED === "true";
 const code = "TEST-" + randomUUID().replaceAll("-", "").toUpperCase();
 try {
@@ -68,12 +69,12 @@ try {
     if (!rating.ok) throw Error("HTTP_" + rating.status);
     if ((await rating.json()).points !== 0) throw Error("NONEMPTY_TEST_PROFILE");
     stage = "RANKED_START";
-    const started = await call("ranked.start", { mode: "easy" });
+    const started = await call("ranked.start", { mode: "easy", ...(checkBotV2 ? { botVersion: 2 } : {}) });
     if (!started.ok) throw Error("HTTP_" + started.status);
     const {match} = await started.json();
     if (!match || typeof match.id !== "string") throw Error("INVALID_MATCH");
     rankedMatchId = match.id;
-    if (match.mode !== "easy" || !Number.isSafeInteger(match.seed) || match.submitted) throw Error("INVALID_MATCH");
+    if (match.mode !== "easy" || !Number.isSafeInteger(match.seed) || match.submitted || (checkBotV2 && match.botVersion !== 2)) throw Error("INVALID_MATCH");
 
     stage = "RANKED_FINISH";
     const { createSim } = await import("../supabase/functions/_shared/runner/sim.ts");

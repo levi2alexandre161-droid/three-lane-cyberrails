@@ -294,7 +294,7 @@ function Renderer({ settings, fps }: Display) {
 
 export default function GameCanvas(
   props: Shared &
-    Display & { anime?: { command: { current: GlobalAnimeEvent | null }; announcement: { current: HTMLDivElement | null } }; title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null } },
+    Display & { anime?: { command: { current: GlobalAnimeEvent | null }; announcement: { current: HTMLDivElement | null } }; title: Insignia | null; eventBanner: { current: HTMLDivElement | null }; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; map: MapRow; ghost?: { state: { current: GhostState | null }; skin: string; title: Insignia | null; ai?: boolean } },
 ) {
   const { quality, visuals } = props.settings;
   const factor = visuals === "Baixo" ? 0 : visuals === "Médio" ? 0.5 : 1;
@@ -319,7 +319,7 @@ export default function GameCanvas(
         <Entities sim={props.sim} map={props.map} low={low} factor={factor} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}
-        {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} />}
+        {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} ai={props.ghost.ai ?? false} />}
       </Canvas>
     </div>
   );

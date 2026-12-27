@@ -24,6 +24,7 @@ type Ticket = { uid: string; points: number; queuedAt: number; expires: number }
 type Match = {
   id: string;
   mode: RankedMode;
+  botVersion?: number;
   players: string[];
   seed: number;
   starts: number;
@@ -60,7 +61,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     const ready = match.players.every((player) => Object.hasOwn(match.scores, player));
     if (!ready && now < match.expires) return;
 
-    const bot = match.mode === "online" ? null : botScore(match.seed, match.mode);
+    const bot = match.mode === "online" ? null : botScore(match.seed, match.mode, match.botVersion);
     for (const player of [...match.players].sort()) {
       const rating = ratingOf((await profile(player)).original_fields);
       const other = match.players.find((id) => id !== player);
@@ -81,6 +82,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     id: match.id,
     seed: match.seed,
     mode: match.mode,
+    botVersion: match.botVersion ?? 1,
     starts: match.starts,
     expires: match.expires,
     serverTime: now,
@@ -193,6 +195,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     id,
     mode,
     players,
+    ...(mode !== "online" && input.botVersion === 2 ? { botVersion: 2 } : {}),
     seed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
     starts,
     expires: starts + MATCH_MS,

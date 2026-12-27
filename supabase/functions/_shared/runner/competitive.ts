@@ -1,4 +1,4 @@
-import { applyAction, createSim, step, type Action, type SimState } from "./sim.ts";
+import { applyAction, createSim, grounded, step, type Action, type SimState } from "./sim.ts";
 
 export const RANKS = [
   { name: "Bronze", min: 0, color: "#ed9356" },
@@ -68,7 +68,34 @@ export function replayRanked(seed: number, ticks: number, moves: string): number
   return next === moves.length && (state.dead || ticks === RANKED_LIMIT) ? ticks : null;
 }
 
-export function botTick(state: SimState, difficulty: Exclude<RankedMode, "online">, tick: number) {
+type BotDifficulty = Exclude<RankedMode, "online">;
+
+function repositionRival(
+  state: SimState,
+  difficulty: BotDifficulty,
+  tick: number,
+): Action | undefined {
+  const interval = difficulty === "easy" ? 150 : difficulty === "medium" ? 120 : 96;
+  if (tick % interval !== Math.floor(interval / 2) || !grounded(state) || state.slideT > 0) return;
+  const laneClear = (lane: number) =>
+    lane >= 0 &&
+    lane <= 2 &&
+    !state.entities.some(
+      (entity) =>
+        entity.lane === lane &&
+        !entity.broken &&
+        entity.z - entity.len / 2 < 0.6 &&
+        -entity.z - entity.len / 2 < (state.speed + Math.max(0, entity.vz)) * 1.5,
+    );
+  if (!laneClear(state.lane)) return;
+  // Give the lane change time to finish before another decision is needed.
+  const side = Math.floor(tick / interval) % 2 === 0 ? -1 : 1;
+  if (laneClear(state.lane + side)) return side < 0 ? "left" : "right";
+  if (laneClear(state.lane - side)) return side > 0 ? "left" : "right";
+  return;
+}
+
+export function botTick(state: SimState, difficulty: BotDifficulty, tick: number, version = 1) {
   const fatigueAfter = difficulty === "medium" ? 16 + (state.seed % 9) : 53 + (state.seed % 18);
   const fatigue = tick >= RANKED_HZ * fatigueAfter;
   const interval =
@@ -96,14 +123,15 @@ export function botTick(state: SimState, difficulty: Exclude<RankedMode, "online
       else if (ahead.kind !== "train" || difficulty === "hard") action = "jump";
     }
   }
+  if (!action && version === 2) action = repositionRival(state, difficulty, tick);
   tickRanked(state, action);
   return action;
 }
 
-export function botScore(seed: number, difficulty: Exclude<RankedMode, "online">) {
+export function botScore(seed: number, difficulty: BotDifficulty, version = 1) {
   const state = createSim(seed);
   for (let tick = 0; tick < RANKED_LIMIT; tick++) {
-    botTick(state, difficulty, tick);
+    botTick(state, difficulty, tick, version);
     if (state.dead) return tick + 1;
   }
   return RANKED_LIMIT;

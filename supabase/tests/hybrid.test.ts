@@ -135,7 +135,8 @@ Deno.test(
       const idle = trace(false), skilled = trace(true);
       assert.ok(idle.ticks < skilled.ticks);
       for (const mode of ["easy", "medium", "hard"]) {
-        const { match } = await call("a", "ranked.start", { mode });
+        const { match } = await call("a", "ranked.start", { mode, botVersion: 2 });
+        assert.equal(match.botVersion, 2);
         await call("a", "ranked.submit", { id: match.id, ...idle }, 409);
         await readyMatch(match.id);
         await call("b", "ranked.submit", { id: match.id, ...idle }, 404);
@@ -144,6 +145,7 @@ Deno.test(
           id: match.id, ...(mode === "medium" ? skilled : idle),
         });
         assert.equal(done.result.delta, mode === "medium" ? 25 : mode === "hard" ? -25 : 0);
+        if (mode === "medium") assert.equal((await call("a", "ranked.profile")).points, 25);
         assert.deepEqual((await call("a", "ranked.submit", { id: match.id, ...idle })).match.result, done.result);
       }
       assert.equal((await call("a", "ranked.profile")).points, 0);

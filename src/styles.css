@@ -551,3 +551,8 @@
   70% { transform: scale(1.03); }
   to { transform: scale(1); opacity: 1; }
 }
+
+@keyframes wasd-tap {
+  from { background-color: rgb(103 232 249); color: rgb(8 15 32); transform: scale(1.14); }
+  to { background-color: rgb(2 6 23 / .85); color: rgb(248 250 252); transform: scale(1); }
+}

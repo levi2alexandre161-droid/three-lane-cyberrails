@@ -1,3 +1,4 @@
+import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -540,29 +541,7 @@ export function Game() {
     };
   }, [setPhase, start, duel.code, onDeath]);
 
-  // swipe
-  const swipe = useRef<{ x: number; y: number; id: number; last?: Action } | null>(null);
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (phaseRef.current !== "running" || swipe.current) return;
-    swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    const sw = swipe.current;
-    if (!sw || sw.id !== e.pointerId || phaseRef.current !== "running") return;
-    const dx = e.clientX - sw.x;
-    const dy = e.clientY - sw.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
-    const action: Action = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide";
-    sw.x = e.clientX;
-    sw.y = e.clientY;
-    // A continuous straight swipe remains one action; a turn starts another.
-    if (sw.last === action) return;
-    sw.last = action;
-    actions.current.push(action);
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    if (swipe.current?.id === e.pointerId) swipe.current = null;
-  };
+  const swipeHandlers = useSwipeActions(phaseRef, actions);
 
   const selectMap = async (id: string) => {
     if (!user) { setGuestMapId(id); return; }
@@ -580,10 +559,7 @@ export function Game() {
   return (
     <div
       className="clean-game fixed inset-0 touch-none overflow-hidden select-none"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      {...swipeHandlers}
     >
       <div ref={animeAnnouncement} hidden role="status" className="pointer-events-none absolute inset-x-4 top-32 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-center text-sm text-amber-100" />
       <GameCanvas

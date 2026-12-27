@@ -20,6 +20,9 @@ export interface DuelPlayer {
   connected: boolean;
 }
 export interface GhostState {
+  x?: number;
+  roll?: number;
+  speed?: number;
   lane: number;
   y: number;
   distance: number;

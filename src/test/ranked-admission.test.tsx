@@ -4,7 +4,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { BackendError } from "@/lib/hybrid-backend";
 import { Route } from "@/routes/ranqueado";
 
-const { request } = vi.hoisted(() => ({ request: vi.fn() }));
+const { request, input } = vi.hoisted(() => ({
+  request: vi.fn(),
+  input: { actions: null as { current: string[] } | null },
+}));
 vi.mock("@/lib/hybrid-backend", () => ({
   BackendError: class extends Error {
     constructor(
@@ -31,7 +34,12 @@ vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: object) => ({ options }),
   Link: () => <a href="/">Lobby</a>,
 }));
-vi.mock("@/game/scene/GameCanvas", () => ({ default: () => <div>Corrida aberta</div> }));
+vi.mock("@/game/scene/GameCanvas", () => ({
+  default: ({ actions }: { actions: { current: string[] } }) => {
+    input.actions = actions;
+    return <div data-testid="pista">Corrida aberta</div>;
+  },
+}));
 
 const RankedPage = Route.options.component!;
 const stats = { wins: 0, losses: 0, draws: 0 };
@@ -60,7 +68,7 @@ it("mostra a abertura da partida e monta a corrida ao escolher IA", async () => 
   showRanked();
   fireEvent.click(await screen.findByRole("button", { name: /IA Fácil/ }));
   expect(screen.getByRole("status")).toHaveTextContent(/Abrindo partida.*Fácil/);
-  expect(request).toHaveBeenCalledWith("ranked.start", { mode: "easy" }, "player");
+  expect(request).toHaveBeenCalledWith("ranked.start", { mode: "easy", botVersion: 2 }, "player");
   allowStart({
     queued: false,
     match: {
@@ -87,4 +95,49 @@ it("explica a API antiga e permite recarregar a classificação", async () => {
   request.mockResolvedValueOnce({ points: 0, online: stats, ai: stats });
   fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /IA Médio/ })).toBeEnabled());
+});
+
+it("aceita o deslize no toque após soltar o dedo e pisca apenas a tecla WASD utilizada", async () => {
+  request.mockImplementation((action: string) => {
+    if (action === "ranked.profile")
+      return Promise.resolve({ points: 32, online: stats, ai: stats });
+    if (action === "ranked.start")
+      return Promise.resolve({
+        queued: false,
+        match: {
+          id: "match",
+          mode: "medium",
+          seed: 42,
+          starts: 1000,
+          serverTime: 1000,
+          submitted: false,
+          result: null,
+        },
+      });
+    return Promise.resolve({ match: null, queued: false });
+  });
+  showRanked();
+  fireEvent.click(await screen.findByRole("button", { name: /IA Médio/ }));
+  const track = await screen.findByTestId("pista");
+  expect(screen.queryByRole("button", { name: "Pular" })).not.toBeInTheDocument();
+
+  fireEvent.keyDown(window, { code: "ArrowUp" });
+  expect(input.actions?.current).toEqual([]);
+  fireEvent.keyDown(window, { code: "KeyW" });
+  expect(input.actions?.current).toEqual(["jump"]);
+  expect(screen.getByText("W")).toHaveClass("motion-safe:animate-[wasd-tap_260ms_ease-out]");
+
+  function finger(type: string, x: number, y: number) {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 7 } });
+    fireEvent(track, event);
+  }
+  finger("pointerdown", 30, 55);
+  finger("pointermove", 90, 55);
+  finger("pointerup", 140, 55);
+  expect(input.actions?.current).toEqual(["jump", "right"]);
+  expect(screen.queryByText("W")).not.toBeInTheDocument();
+  finger("pointerdown", 30, 55);
+  finger("pointerup", 30, 100);
+  expect(input.actions?.current).toEqual(["jump", "right", "slide"]);
 });

@@ -8,7 +8,8 @@ import { RankDisplay, type RankedProfile } from "@/game/RankDisplay";
 import { DEFAULT_MAP, useMe } from "@/lib/data";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
-import { createSim, type Action } from "@/game/sim/sim";
+import { useSwipeActions } from "@/game/useSwipeActions";
+import { createSim, grounded, SLIDE_TIME, type Action } from "@/game/sim/sim";
 import type { GhostState } from "@/game/online/types";
 import {
   botTick,
@@ -24,17 +25,7 @@ import {
 export const Route = createFileRoute("/ranqueado")({ ssr: false, component: RankedPage });
 
 const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil" };
-const keys: Record<string, Action> = {
-  ArrowLeft: "left",
-  a: "left",
-  ArrowRight: "right",
-  d: "right",
-  ArrowUp: "jump",
-  w: "jump",
-  " ": "jump",
-  ArrowDown: "slide",
-  s: "slide",
-};
+const keys = { KeyW: "jump", KeyA: "left", KeyS: "slide", KeyD: "right" } as const;
 type Result = { points: number; delta: number; outcome: Outcome };
 type Match = {
   id: string;
@@ -43,6 +34,7 @@ type Match = {
   starts: number;
   serverTime: number;
   submitted: boolean;
+  botVersion?: number;
   result: Result | null;
 };
 type Reply = { queued: boolean; match: Match | null };
@@ -80,6 +72,9 @@ function RankedSession() {
   const animeAnnouncement = useRef<HTMLDivElement>(null);
   const animeCommand = useRef<GlobalAnimeEvent | null>(null);
   const timer = useRef<HTMLSpanElement>(null);
+  const rivalTimer = useRef<HTMLSpanElement>(null);
+  const [lastKey, setLastKey] = useState<{ code: keyof typeof keys; stroke: number } | null>(null);
+  const swipeHandlers = useSwipeActions(phase, actions, () => setLastKey(null));
   const ghost = useRef<GhostState | null>(null);
   const bot = useRef(createSim());
   const timing = useRef({
@@ -87,7 +82,7 @@ function RankedSession() {
     accumulator: 0,
     moves: "",
     submitted: false,
-    pending: undefined as Action | undefined,
+    pending: [] as Action[],
   });
   const started = useRef<string | null>(null);
   const resumeDeadline = useRef<number | null>(null);
@@ -102,13 +97,14 @@ function RankedSession() {
       sim.current = createSim(reply.match.seed);
       bot.current = createSim(reply.match.seed);
       ghost.current = null;
+      setLastKey(null);
       actions.current = [];
       timing.current = {
         ticks: 0,
         accumulator: 0,
         moves: "",
         submitted: false,
-        pending: undefined,
+        pending: [],
       };
       clock.current = performance.now() + Math.max(0, reply.match.starts - reply.match.serverTime);
       resumeDeadline.current =
@@ -188,16 +184,24 @@ function RankedSession() {
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
-      const action = keys[event.key];
       if (
-        action &&
-        phase.current === "running" &&
-        !event.repeat &&
-        (event.key !== " " || !(event.target instanceof HTMLButtonElement))
-      ) {
-        event.preventDefault();
-        actions.current.push(action);
-      }
+        !Object.hasOwn(keys, event.code) ||
+        phase.current !== "running" ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
+      if (
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.closest("input, select, textarea"))
+      )
+        return;
+      const code = event.code as keyof typeof keys;
+      event.preventDefault();
+      actions.current.push(keys[code]);
+      setLastKey((previous) => ({ code, stroke: (previous?.stroke ?? 0) + 1 }));
     };
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
@@ -212,7 +216,11 @@ function RankedSession() {
     setError("");
     setResult(null);
     try {
-      const reply = await hybridRequest<Reply>("ranked.start", { mode }, uid);
+      const reply = await hybridRequest<Reply>(
+        "ranked.start",
+        { mode, ...(mode === "online" ? {} : { botVersion: 2 }) },
+        uid,
+      );
       if (!reply.match && !(mode === "online" && reply.queued)) {
         throw new Error("O servidor não abriu a partida. Tente novamente.");
       }
@@ -273,7 +281,7 @@ function RankedSession() {
   return (
     <main className="relative min-h-dvh bg-slate-950 text-slate-50">
       {playing && match && (
-        <div className="fixed inset-0">
+        <div className="fixed inset-0 touch-none select-none" {...swipeHandlers}>
           <div
             ref={animeAnnouncement}
             hidden
@@ -295,6 +303,12 @@ function RankedSession() {
                 const label = state.time.toFixed(1) + " s";
                 if (timer.current.textContent !== label) timer.current.textContent = label;
               }
+              if (rivalTimer.current && ghost.current) {
+                const rival = ghost.current;
+                const label = `${(rival.score / 1000).toFixed(1)} s${rival.finished ? " · encerrou" : ""}`;
+                if (rivalTimer.current.textContent !== label)
+                  rivalTimer.current.textContent = label;
+              }
             }}
             onDeath={() => {
               void submit();
@@ -308,11 +322,10 @@ function RankedSession() {
             star={me?.profile.equipped_star ?? null}
             {...(match.mode === "online"
               ? {}
-              : { ghost: { state: ghost, skin: "corredor", title: null } })}
+              : { ghost: { state: ghost, skin: "corredor", title: null, ai: true } })}
             rankedStep={(delta, pressed) => {
               const run = timing.current;
-              const action = pressed.at(-1);
-              if (action) run.pending = action;
+              for (const action of pressed) run.pending.push(action);
               run.accumulator += delta;
               while (
                 run.accumulator >= 1 / RANKED_HZ &&
@@ -320,21 +333,24 @@ function RankedSession() {
                 run.ticks < RANKED_LIMIT
               ) {
                 run.accumulator -= 1 / RANKED_HZ;
-                const move = run.moves.length < 12000 ? run.pending : undefined;
+                const next = run.pending.shift();
+                const move = run.moves.length < 12000 ? next : undefined;
                 if (move) run.moves += encodeMove(run.ticks, move);
                 tickRanked(sim.current, move);
-                run.pending = undefined;
                 if (match.mode !== "online" && !bot.current.dead) {
-                  botTick(bot.current, match.mode, run.ticks);
+                  botTick(bot.current, match.mode, run.ticks, match.botVersion);
                   const rival = bot.current;
                   ghost.current = {
                     lane: rival.lane,
+                    x: rival.x,
                     y: rival.y,
+                    roll: 1 - rival.slideT / SLIDE_TIME,
+                    speed: rival.speed,
                     distance: rival.distance,
                     score: Math.floor(rival.time * 1000),
                     mode: rival.dead
                       ? "dead"
-                      : rival.y > 0.02
+                      : !grounded(rival)
                         ? "air"
                         : rival.slideT
                           ? "slide"
@@ -347,10 +363,18 @@ function RankedSession() {
               if (run.ticks >= RANKED_LIMIT) sim.current.dead = true;
             }}
           />
-          <div className="absolute inset-x-4 top-4 flex justify-between gap-4 text-lg font-bold">
+          <div className="pointer-events-none absolute inset-x-4 top-4 flex flex-wrap items-start justify-between gap-2 text-sm font-bold sm:text-lg">
             <span className="rounded-lg bg-slate-950/80 px-4 py-2">
-              {labels[match.mode]} · <span ref={timer}>0.0 s</span>
+              Você · <span ref={timer}>0.0 s</span>
+              <span className="block text-xs font-medium text-cyan-200">
+                {rating.data?.points ?? 0} pontos ranqueados
+              </span>
             </span>
+            {match.mode !== "online" && (
+              <span className="rounded-lg bg-slate-950/80 px-4 py-2 text-cyan-200">
+                IA {labels[match.mode]} · <span ref={rivalTimer}>0.0 s</span>
+              </span>
+            )}
             <span ref={fps} />
           </div>
           {countdown > 0 && (
@@ -358,32 +382,28 @@ function RankedSession() {
               {countdown}
             </p>
           )}
-          {phase.current === "running" && (
-            <div className="absolute inset-x-4 bottom-5 flex justify-center gap-2">
-              {(
-                [
-                  ["left", "←"],
-                  ["jump", "↑"],
-                  ["slide", "↓"],
-                  ["right", "→"],
-                ] as const
-              ).map(([action, label]) => (
-                <button
-                  key={action}
-                  className="size-14 touch-none rounded-xl border border-cyan-300/60 bg-slate-950/80 text-2xl"
-                  type="button"
-                  aria-label={
-                    { left: "Esquerda", right: "Direita", jump: "Pular", slide: "Deslizar" }[action]
-                  }
-                  onPointerDown={() => actions.current.push(action)}
-                  onClick={(event) => {
-                    if (!event.detail) actions.current.push(action);
-                  }}
+          {phase.current === "running" && lastKey && (
+            <div
+              aria-label="Controles do teclado W A S D"
+              className="pointer-events-none absolute inset-x-4 bottom-5 mx-auto grid w-fit grid-cols-3 gap-1 text-center font-mono"
+            >
+              {(Object.keys(keys) as (keyof typeof keys)[]).map((code) => (
+                <kbd
+                  key={code === lastKey.code ? `${code}-${lastKey.stroke}` : code}
+                  className={`rounded-md border border-slate-500 bg-slate-950/85 px-4 py-2 ${code === "KeyW" ? "col-start-2" : "row-start-2"} ${code === lastKey.code ? "motion-safe:animate-[wasd-tap_260ms_ease-out]" : ""}`}
                 >
-                  {label}
-                </button>
+                  {code.slice(-1)}
+                </kbd>
               ))}
             </div>
+          )}
+          {busy && phase.current === "over" && !error && (
+            <p
+              role="status"
+              className="absolute inset-x-4 bottom-10 mx-auto w-fit rounded-lg bg-slate-950/90 p-3"
+            >
+              Registrando o resultado…
+            </p>
           )}
           {error && (
             <div className="absolute bottom-24 inset-x-4 rounded-xl bg-slate-950 p-4" role="alert">
@@ -431,6 +451,17 @@ function RankedSession() {
               </strong>{" "}
               · {result.delta > 0 ? "+" : ""}
               {result.delta} pontos
+              <p className="mt-1 text-sm text-slate-300">
+                {match?.mode === "easy"
+                  ? "IA Fácil é treino e vale 0 pontos."
+                  : result.outcome === "draw"
+                    ? "Empate mantém o saldo."
+                    : match?.mode === "medium" && result.outcome === "loss"
+                      ? "Na IA Média, só a vitória vale pontos."
+                      : result.outcome === "loss" && result.delta === 0
+                        ? "Seu saldo já estava em zero."
+                        : `Saldo confirmado: ${result.points.toLocaleString("pt-BR")} pontos.`}
+              </p>
               {promotion && <p className="mt-1 text-amber-200">Nova patente!</p>}
             </section>
           )}

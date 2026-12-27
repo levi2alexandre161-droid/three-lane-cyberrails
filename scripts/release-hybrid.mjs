@@ -30,7 +30,22 @@ const v8 = {
   "rewards.ts": v7["rewards.ts"],
   "firebase-auth.ts": v7["firebase-auth.ts"],
 };
+const v11 = {
+  "index.ts": "629c604cd4b103b64156d7a16bc36d391d844c228c68886a60ebcae171dcca6c",
+  "community.ts": "381f322e712ac34db709afa2f96bc396edde3293e9e4ffaa0d3c3a953ea56d22",
+  "maps.ts": "ac57070f687e91e7c94a70568b9cd958714402f73e21737372469e1e84621390",
+  "ranked.ts": "56eb703febef92ce64763a571ccd24422a0f7352e2713981afcc892a99a6c2e4",
+  "rewards.ts": "1630c74ca2a2aeb6bbf4e9cbb1344cc471049f07958919ae9597689bc283e859",
+  "storage.ts": "80344b33b8d2bf67e8a50d35358772ae6b046348b63fbc87865187b1cee7b85e",
+  "anime-events.ts": "ad33b806375dacb4ade513abaf0850af412f0d155cfe37b2d1375dc4003fe57b",
+  "capes.ts": "908a05997f2d5e8f2fa4dc795c288f3434a5af971da8246f6ccb3c25447c50f4",
+  "firebase-auth.ts": "5f2083cd94fee8553db26a3ae522e322674d7a91e64d315c7743365a27e1cad6",
+  "competitive.ts": "b9687e3c500a55dd2a53eb2cfc500f8d7e0fee6078ba32b2af972fc9bab17e87",
+  "sim.ts": "1347e96f7e52376120345b31f0e780441f4d3f1f7d82c11e806979877bee400b",
+  "soloEvents.ts": "06281cc248eb351956d3697f14c6998c02ebb498602672f62732dc789b487cdc",
+};
 const versions = {
+  ranked_update: { version: 11, hash: v11["index.ts"] },
   complete_update: { version: 8, hash: v8["index.ts"] },
   maps_hotfix: { version: 7, hash: v7["index.ts"] },
   cosmetics_hotfix: { version: 6, hash: v6["index.ts"] },
@@ -78,9 +93,11 @@ try {
   const hotfix = mode !== "migration";
   const expected = versions[mode];
   const completeUpdate = mode === "complete_update";
+  const rankedUpdate = mode === "ranked_update";
+  const fullPackage = completeUpdate || rankedUpdate;
   const before = await (await management("", "application/json")).json();
   // Restoring the verified v8 source creates a new Supabase revision.
-  const versionAccepted = completeUpdate
+  const versionAccepted = fullPackage
     ? Number.isInteger(before.version) && before.version >= expected.version
     : before.version === expected.version;
   assert(before.slug === "cyberrails-api" && versionAccepted && before.status === "ACTIVE" &&
@@ -95,9 +112,9 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  const reference = completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
+  const reference = rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
   if (reference) {
-    if (completeUpdate) {
+    if (fullPackage) {
       const packageNames = [...form].filter(([key, item]) =>
         key !== "metadata" || (typeof item !== "string" && item.name && item.name !== "metadata"),
       ).map(([key, item]) => (item.name || key).split("/").at(-1));
@@ -112,11 +129,12 @@ try {
     }
     annotations("Todos os arquivos esperados da versão ativa conferidos.");
   }
-  if (mode === "maps_hotfix" || completeUpdate) {
+  if (mode === "maps_hotfix" || fullPackage) {
     const originals = new Map();
-    for (const path of ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
+    const previousFiles = rankedUpdate ? edgeFiles : ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
       "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
-      ...(completeUpdate ? ["cyberrails-api/maps.ts"] : [])]) {
+      ...(completeUpdate ? ["cyberrails-api/maps.ts"] : [])];
+    for (const path of previousFiles) {
       const name = path.split("/").at(-1);
       const [, part] = [...form].find(([key, item]) => (item.name || key).split("/").at(-1) === name);
       originals.set(path, typeof part === "string" ? part : await part.text());
@@ -168,7 +186,7 @@ try {
     payload.set("metadata", new Blob([JSON.stringify({
       name: "cyberrails-api", entrypoint_path: "cyberrails-api/index.ts", verify_jwt: false,
     })], { type: "application/json" }));
-    const files = completeUpdate ? edgeFiles : [
+    const files = fullPackage ? edgeFiles : [
       "cyberrails-api/index.ts", "cyberrails-api/community.ts", "cyberrails-api/rewards.ts",
       "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
       ...(mode === "maps_hotfix" ? ["cyberrails-api/maps.ts"] : []),
@@ -191,7 +209,7 @@ try {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
     }
-    if (mode === "maps_hotfix" || completeUpdate) {
+    if (mode === "maps_hotfix" || fullPackage) {
       const res = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "maps.list", input: {} }),
@@ -202,7 +220,7 @@ try {
       for (const name of ["Metrô Subterrâneo", "Cidade Futurista", "Deserto com Tempestade"])
         assert(names.includes(name), "MISSING_FEATURE_MAP");
     }
-    if (completeUpdate) {
+    if (fullPackage) {
       const route = await fetch(`https://${project}.supabase.co/functions/v1/cyberrails-api`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "ranked.profile", input: {} }),
@@ -211,7 +229,7 @@ try {
       assert(route.status === 401, "RANKED_AUTH_SMOKE");
       execFileSync(process.execPath, ["--experimental-strip-types", "scripts/check-production-login.mjs"], {
         stdio: "inherit",
-        env: { ...process.env, CYBER_CHECK_RANKED: "true" },
+        env: { ...process.env, CYBER_CHECK_RANKED: "true", CYBER_CHECK_BOT_V2: rankedUpdate ? "true" : "false" },
       });
     }
     if (client) await client.query("COMMIT");
