@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { onValue, ref, runTransaction, set, update } from "firebase/database";
+import { onValue, ref, runTransaction, serverTimestamp, set, update } from "firebase/database";
 import { realtime } from "@/lib/firebase";
+import { DEFAULT_MAP } from "@/lib/data";
 import type { SimState } from "../sim/sim";
 import type { DuelRoom, GhostState } from "./types";
 import { countdown, SYNC_MS } from "./rules";
@@ -15,6 +16,8 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
   const remote = useRef<GhostState | null>(null);
   const lastSent = useRef(0);
   const connected = useRef(false);
+  const admission = useRef("");
+  const spectatorSlot = useRef(-1);
   const sending = useRef(false);
   const lastLatency = useRef(0);
   const liveRoomCode = useRef(code);
@@ -40,6 +43,8 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
   useEffect(() => {
     if (!code || !uid) return;
     started.current = false;
+    admission.current = "";
+    spectatorSlot.current = -1;
     lastSent.current = 0;
     lastLatency.current = 0;
     setLatency(null);
@@ -74,8 +79,16 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     if (!code || !uid || !room || room.host !== uid || room.startAt) return;
     const players = Object.values(room.players);
     if (players.length !== 2 || !players.every((p) => p.ready && p.connected)) return;
-    void runTransaction(ref(realtime(), `duels/${code}/startAt`), (old) => old ?? Date.now() + offset.current + 4000, { applyLocally: false })
-      .catch(() => setError("Não foi possível iniciar a contagem."));
+    if (admission.current === code) return;
+    admission.current = code;
+    const startAt = Date.now() + offset.current + 4000;
+    const central = room.guest && room.map.id !== DEFAULT_MAP.id && room.mapVotes?.[uid] === "central" && room.mapVotes[room.guest] === "central";
+    const start = central
+      ? update(ref(realtime(), `duels/${code}`), { map: DEFAULT_MAP, startAt })
+      : runTransaction(ref(realtime(), `duels/${code}/startAt`), (old) => old ?? startAt, { applyLocally: false });
+    void start.catch(() => {
+      if (liveRoomCode.current === code) setError("Não foi possível iniciar a contagem.");
+    }).finally(() => { if (admission.current === code) admission.current = ""; });
   }, [code, uid, room]);
 
   useEffect(() => {
@@ -106,6 +119,16 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     if (!finished && (document.hidden || now - lastSent.current < SYNC_MS)) return;
     lastSent.current = now;
     const state: GhostState = { lane: s.lane, y: Math.round(s.y * 100) / 100, distance: Math.round(s.distance * 100) / 100, score: Math.floor(s.time * 1000), mode: finished ? "dead" : s.y > 0.02 ? "air" : s.slideT > 0 ? "slide" : "run", finished };
+    const consent = latestRoom.current;
+    const slot = Math.floor((Date.now() + offset.current) / 2000);
+    if (consent?.guest && consent.spectateConsent?.[consent.host] && consent.spectateConsent[consent.guest]
+      && (spectatorSlot.current !== slot || finished)) {
+      spectatorSlot.current = slot;
+      const side = uid === consent.host ? "host" : "guest";
+      void set(ref(realtime(), `duelSpectators/${code}/${slot % 32}/${side}`), {
+        at: serverTimestamp(), lane: state.lane, score: state.score, mode: state.mode,
+      }).catch(() => {});
+    }
     sending.current = true;
     void set(ref(realtime(), `duels/${code}/states/${uid}`), state)
       .then(() => {
@@ -122,10 +145,18 @@ export function useDuel(uid: string | undefined, begin: (room: DuelRoom) => void
     if (!code || !uid) return;
     await update(ref(realtime(), `duels/${code}/players/${uid}`), { ready: true });
   };
+  const vote = async (choice: "room" | "central") => {
+    if (!code || !uid || !latestRoom.current || latestRoom.current.startAt || latestRoom.current.players[uid]?.ready) return;
+    await set(ref(realtime(), `duels/${code}/mapVotes/${uid}`), choice);
+  };
+  const consent = async (value: boolean) => {
+    if (!code || !uid || !latestRoom.current || latestRoom.current.startAt || latestRoom.current.players[uid]?.ready) return;
+    await set(ref(realtime(), `duels/${code}/spectateConsent/${uid}`), value);
+  };
   const leave = useCallback(() => setCode(null), [setCode]);
   const settle = useCallback(async (runId: string) => {
     if (!code || !uid) return;
     await set(ref(realtime(), `duels/${code}/settlements/${uid}`), { runId });
   }, [code, uid]);
-  return { code, setCode, room, opponent, opponentState, remote, count, latency, error, ready, leave, publish, settle };
+  return { code, setCode, room, opponent, opponentState, remote, count, latency, error, ready, vote, consent, leave, publish, settle };
 }

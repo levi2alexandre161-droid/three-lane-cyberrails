@@ -209,6 +209,36 @@ Deno.test(
       await call("a", "ranked.submit", { id: tie.id, ...idle });
       assert.equal((await call(ownerId, "ranked.submit", { id: tie.id, ...idle })).match.result.outcome, "draw");
       assert.equal((await call("a", "ranked.profile")).points, 1100);
+      const stage = await call("a", "progression.get");
+      assert.ok(stage.rewards.find((item: { id: string }) => item.id === "distance-2000").value > 0);
+      assert.equal(stage.seasonPoints, 200);
+      await call("a", "progression.claim", { id: "days-5" }, 409);
+      await call("a", "progression.goal", { seconds: 75 });
+      assert.equal((await call("a", "progression.get")).goal, 75);
+      await call("", "profile.public", { uid: "a" }, 403);
+      await call("b", "replay.best", { uid: "a" }, 403);
+      assert.equal((await call("a", "replay.best")).ticks, skilled.ticks);
+      await call("a", "profile.visibility.set", { profile: "public", ghost: "friends" });
+      assert.equal((await call("", "profile.public", { uid: "a" })).points, 1100);
+      await call("b", "replay.best", { uid: "a" }, 403);
+      await call("a", "suggestion.submit", { message: "Sugestão de teste para a pista." });
+      await call("b", "owner.suggestions", {}, 403);
+      const suggestions = await own("owner.suggestions");
+      assert.equal(suggestions[0].message, "Sugestão de teste para a pista.");
+      await own("owner.suggestion.review", { id: suggestions[0].id });
+      assert.deepEqual(await own("owner.suggestions"), []);
+
+      for (let n = 1; n <= 3; n++) {
+        const { match } = await call("a", "ranked.start", { mode: "tournament" });
+        await readyMatch(match.id);
+        const result = await call("a", "ranked.submit", { id: match.id, ...idle });
+        assert.equal(result.match.result.tournamentTicks, idle.ticks);
+        assert.equal(result.match.result.points, 1100);
+      }
+      await call("a", "ranked.start", { mode: "tournament" }, 409);
+      const tournament = await call("a", "ranked.tournament");
+      assert.equal(tournament.attempts, 3);
+      assert.equal(tournament.board[0].ticks, idle.ticks);
 
       await sql`insert into cyberrails_import.documents select 'profiles/'||uid,'profiles',uid,original_fields from cyberrails_game.profiles`;
       const report = await Deno.readTextFile(
@@ -270,6 +300,14 @@ Deno.test(
       await call("a", "friends.answer", { id, accept: true }, 403);
       await call("a", "invites.send", { to: "b", code: "1234" }, 403);
       await call("b", "friends.answer", { id, accept: true });
+      assert.equal((await call("b", "replay.best", { code: a.code })).ticks, skilled.ticks);
+      await call("a", "challenges.send", { to: "b" });
+      await call("a", "challenges.send", { to: "b" }, 409);
+      const [challenge] = await call("b", "challenges.list");
+      await call("a", "challenges.accept", { id: challenge.id, code: "4321" }, 403);
+      await call("b", "challenges.accept", { id: challenge.id, code: "4321" });
+      assert.equal((await call("a", "invites.list"))[0].code, "4321");
+      assert.deepEqual(await call("b", "challenges.list"), []);
       await call("a", "invites.send", { to: "b", code: "1234" });
       const [invite] = await call("b", "invites.list");
       await call("a", "invites.dismiss", { id: invite.id }, 403);
@@ -495,6 +533,18 @@ Deno.test(
       await call("b", "run.start", {}, 403);
       await own("admin.reset", { uid: "a" });
       assert.equal((await call("a", "profile.get")).best_time_ms, 0);
+      const seedProgress = fields({ progression: { meters: 3000, precision: 20, seasons: {}, claimed: [], goal: 60 } });
+      await sql`update cyberrails_game.profiles set original_fields=original_fields || ${sql.json(seedProgress)} where uid='a'`;
+      const initial = await call("a", "profile.get");
+      await Promise.all([
+        call("a", "progression.claim", { id: "precision-12" }),
+        call("a", "progression.claim", { id: "precision-12" }),
+      ]);
+      await call("a", "progression.claim", { id: "distance-2000" });
+      const rewarded = await call("a", "profile.get");
+      assert.equal(rewarded.coins, initial.coins + 300);
+      assert.ok(rewarded.owned_skins.includes("sentinela-da-pista"));
+      await call("a", "inventory.equip", { kind: "skin", id: "sentinela-da-pista" });
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

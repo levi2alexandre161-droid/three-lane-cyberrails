@@ -1,6 +1,7 @@
 import {
   botScore,
-  replayRanked,
+  inspectRankedReplay,
+  isBotMode,
   MODES,
   RANKED_HZ,
   RANKED_LIMIT,
@@ -9,6 +10,8 @@ import {
   type RankedMode,
 } from "../_shared/runner/competitive.ts";
 import { fields, requireThat, store, text, unpack, type Tx } from "./storage.ts";
+import { creditCompetitiveProgress } from "./progression.ts";
+import { weekStart } from "./run-archive.ts";
 
 const TABLE = "ranking_cache";
 const WAIT_MS = 30_000;
@@ -19,7 +22,7 @@ const PAIR_COOLDOWN = 15 * 60_000;
 
 type Stats = { wins: number; losses: number; draws: number };
 type Rating = { points: number; online: Stats; ai: Stats; day: string; attempts: number };
-type Result = { outcome: "win" | "loss" | "draw"; delta: number; points: number };
+type Result = { outcome: "win" | "loss" | "draw"; delta: number; points: number; tournamentTicks?: number };
 type Ticket = { uid: string; points: number; queuedAt: number; expires: number };
 type Match = {
   id: string;
@@ -30,6 +33,8 @@ type Match = {
   starts: number;
   expires: number;
   scores: Record<string, number>;
+  metrics?: Record<string, { distance: number; precision: number }>;
+  week?: string;
   results: Record<string, Result>;
 };
 
@@ -50,6 +55,8 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   const queueId = (player: string) => "competitive:queue:" + player;
   const matchId = (id: string) => "competitive:match:" + id;
   let now = Date.now();
+  const week = weekStart(new Date(now));
+  const tournamentEntry = (period: string, player: string) => "tournament:" + period.slice(0, 10) + ":" + player;
 
   async function writeRating(player: string, rating: Rating) {
     await tx`update cyberrails_game.profiles set original_fields=original_fields ||
@@ -61,11 +68,19 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     const ready = match.players.every((player) => Object.hasOwn(match.scores, player));
     if (!ready && now < match.expires) return;
 
-    const bot = match.mode === "online" ? null : botScore(match.seed, match.mode, match.botVersion);
+    const bot = isBotMode(match.mode) ? botScore(match.seed, match.mode, match.botVersion) : null;
     for (const player of [...match.players].sort()) {
-      const rating = ratingOf((await profile(player)).original_fields);
+      const row = await profile(player);
+      const rating = ratingOf(row.original_fields);
       const other = match.players.find((id) => id !== player);
       const mine = match.scores[player] ?? -1;
+      if (match.mode === "tournament" && match.week) {
+        const key = tournamentEntry(match.week, player);
+        const entry = await get(TABLE, key);
+        if (mine > (entry?.ticks ?? 0)) await put(TABLE, key, { ticks: mine });
+        match.results[player] = { outcome: "draw", delta: 0, points: rating.points, tournamentTicks: Math.max(0, mine) };
+        continue;
+      }
       const theirs = bot ?? (other ? (match.scores[other] ?? -1) : -1);
       const outcome = rankedOutcome(mine, theirs);
       const delta = rankedDelta(match.mode, outcome, rating.points);
@@ -73,6 +88,8 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
       const stats = match.mode === "online" ? rating.online : rating.ai;
       stats[outcome === "win" ? "wins" : outcome === "loss" ? "losses" : "draws"]++;
       await writeRating(player, rating);
+      if (match.mode !== "easy") await creditCompetitiveProgress(tx, player, row.original_fields,
+        match.starts, delta, match.metrics?.[player]);
       match.results[player] = { outcome, delta, points: rating.points };
     }
     await put(TABLE, matchId(match.id), { ...match });
@@ -94,6 +111,19 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     const [row] = await tx`select original_fields from cyberrails_game.profiles where uid=${uid}`;
     requireThat(row, 409, "Crie seu perfil antes de jogar.");
     return publicRating(ratingOf(row.original_fields));
+  }
+  if (action === "ranked.tournament") {
+    const start = week;
+    const end = new Date(Date.parse(start) + 7 * 86_400_000).toISOString();
+    const prefix = "tournament:" + start.slice(0, 10) + ":";
+    const board = await tx`select p.uid, p.display_name, (c.original_fields->'ticks'->>'integerValue')::int as ticks
+      from cyberrails_game.ranking_cache c join cyberrails_game.profiles p on
+        p.uid=substring(c.id, ${prefix.length + 1}::int)
+      where starts_with(c.id,${prefix}) and (c.original_fields->'ticks'->>'integerValue')::int > 0
+        and not exists(select 1 from cyberrails_game.game_suspensions s where s.id=p.uid)
+      order by ticks desc, p.uid limit 100`;
+    const own = await get(TABLE, tournamentEntry(start, uid));
+    return { start, end, attempts: own?.attempts ?? 0, board };
   }
 
   // All queued matches, admissions and settlement writes are serialized. Other game modes use separate keys.
@@ -121,9 +151,15 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
           409,
           "O tempo da corrida ainda não foi atingido.",
         );
-        const score = replayRanked(match.seed, ticks, moves);
-        requireThat(score !== null, 400, "Os comandos registrados não reproduzem o resultado.");
-        match.scores[uid] = score;
+        const replay = inspectRankedReplay(match.seed, ticks, moves);
+        requireThat(replay, 400, "Os comandos registrados não reproduzem o resultado.");
+        match.scores[uid] = replay.ticks;
+        (match.metrics ??= {})[uid] = { distance: replay.distance, precision: replay.precision };
+        const replayKey = "replay:best:" + uid;
+        const previousReplay = await get(TABLE, replayKey);
+        if (replay.ticks > (previousReplay?.ticks ?? 0)) await put(TABLE, replayKey, {
+          seed: match.seed, ticks: replay.ticks, moves, savedAt: now, version: 1,
+        });
         await put(TABLE, matchId(match.id), { ...match });
       }
       await settle(match);
@@ -175,6 +211,13 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
       });
       return { match: null, queued: true };
     }
+  } else if (mode === "tournament") {
+    const entry = tournamentEntry(week, uid);
+    const previous = await get(TABLE, entry);
+    requireThat((previous?.attempts ?? 0) < 3, 409, "Você usou as três tentativas deste torneio.");
+    requireThat(now + START_MS + MATCH_MS < Date.parse(week) + 7 * 86_400_000, 409,
+      "O torneio desta semana está encerrando. Volte na próxima rodada.");
+    await put(TABLE, entry, { attempts: (previous?.attempts ?? 0) + 1 });
   } else if (mode !== "easy") {
     const today = new Date(now).toISOString().slice(0, 10);
     if (rating.day !== today) {
@@ -196,7 +239,8 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     mode,
     players,
     ...(mode !== "online" && input.botVersion === 2 ? { botVersion: 2 } : {}),
-    seed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
+    seed: mode === "tournament" ? Math.floor(Date.parse(week) / 86_400_000) : crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
+    ...(mode === "tournament" ? { week } : {}),
     starts,
     expires: starts + MATCH_MS,
     scores: {},

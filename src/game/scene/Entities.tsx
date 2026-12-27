@@ -17,6 +17,7 @@ import {
   LANES,
   LANE_W,
   TRAIN_H,
+  trainHeight,
   LOW_PLATFORM_H,
   type SimState,
 } from "../sim/sim";
@@ -145,6 +146,7 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
       bodies: parts.faces.map(faces => batch(faces, TRAINS)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
+      fascia: batch(holiday?.gold ?? parts.arrow, TRAINS * 2),
       headlights: batch(parts.light, TRAINS * 2, parts.lamp),
       posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
       hurdle: batch(holiday?.present ?? parts.hazard, BARRIERS),
@@ -152,6 +154,7 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
       arch: batch(holiday?.stripes ?? parts.bar, BARS),
       edge: batch(holiday?.gold ?? parts.neon, BARS),
       ornament: batch(holiday?.gold ?? parts.arrow, BARS * 3, holiday ? parts.lamp : parts.sign),
+      warningLights: batch(holiday?.gold ?? parts.arrow, BARRIERS + BARS, parts.lamp),
     };
   }, [parts, holiday]);
   useEffect(() => () => {
@@ -187,8 +190,16 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
           continue;
         }
         const body = pool.bodies[e.variant % pool.bodies.length]!;
-        place(body, m, x, y + TRAIN_H / 2 + 0.15, e.z, 1.95, TRAIN_H - 0.3, e.len);
+        const roof = trainHeight(e);
+        place(body, m, x, y + roof / 2 + 0.15, e.z, 1.95, roof - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
+        if (e.variant % 3 !== 0 || natal) {
+          const nose = e.z + e.len / 2 - 0.035;
+          const height = e.variant % 3 === 2 ? y + 0.88 : y + roof * 0.78;
+          place(pool.fascia, m, x, height, nose, 1.96, 0.095, 0.09);
+          if (natal || e.variant % 3 === 2)
+            place(pool.fascia, m, x, height + 0.28, nose, 1.78, 0.04, 0.1);
+        }
         if (marks && e.z + e.len / 2 > -52 && e.z + e.len / 2 < 1) {
           place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.64, 0.11, 0.05);
           place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.11, 0.64, 0.05);
@@ -212,6 +223,8 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
       } else if (e.kind === "barrier") {
         if (bi++ >= BARRIERS) continue;
         const y = e.y ?? 0;
+        if (e.signalGate && e.z > -65 && e.z < -14)
+          place(pool.warningLights, m, x, y + BARRIER_H + 0.27, e.z + 0.2, 1, 1 + factor * Math.sin(spin * 2), 1);
         if (marks && e.z > -52 && e.z < 1) {
           place(marks, m, x, y + BARRIER_H + 0.13, e.z + 0.27, 0.55, 0.12, 0.05);
         }
@@ -227,6 +240,8 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
       } else if (e.kind === "bar") {
         if (oi++ >= BARS) continue;
         const y = e.y ?? 0;
+        if (e.signalGate && e.z > -65 && e.z < -14)
+          place(pool.warningLights, m, x, y + 2.2, e.z + 0.2, 1, 1 + factor * Math.sin(spin * 2), 1);
         if (marks && e.z > -52 && e.z < 1) {
           place(marks, m, x, y + BAR_BOTTOM + 0.43, e.z + 0.13, 0.55, 0.1, 0.05);
           place(marks, m, x, y + BAR_BOTTOM + 0.68, e.z + 0.13, 0.55, 0.1, 0.05);

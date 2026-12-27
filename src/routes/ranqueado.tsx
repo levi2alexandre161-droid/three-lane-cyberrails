@@ -5,6 +5,7 @@ import GameCanvas, { type Phase } from "@/game/scene/GameCanvas";
 import { readPreferences, GameSettings } from "@/game/Settings";
 import { availableSkin } from "@/game/catalog";
 import { RankDisplay, type RankedProfile } from "@/game/RankDisplay";
+import { ProgressionPanel } from "@/game/ProgressionPanel";
 import { DEFAULT_MAP, useMe } from "@/lib/data";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
@@ -14,7 +15,9 @@ import type { GhostState } from "@/game/online/types";
 import {
   botTick,
   encodeMove,
+  isBotMode,
   rankIndex,
+  recordedMove,
   RANKED_HZ,
   RANKED_LIMIT,
   tickRanked,
@@ -24,13 +27,13 @@ import {
 
 export const Route = createFileRoute("/ranqueado")({ ssr: false, component: RankedPage });
 
-const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil" };
+const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil", tournament: "Torneio No Coin", ghost: "Treino com fantasma" };
 const keys = { KeyW: "jump", KeyA: "left", KeyS: "slide", KeyD: "right" } as const;
-type Result = { points: number; delta: number; outcome: Outcome };
+type Result = { points: number; delta: number; outcome: Outcome; tournamentTicks?: number };
 type Match = {
   id: string;
   seed: number;
-  mode: RankedMode;
+  mode: RankedMode | "ghost";
   starts: number;
   serverTime: number;
   submitted: boolean;
@@ -38,6 +41,8 @@ type Match = {
   result: Result | null;
 };
 type Reply = { queued: boolean; match: Match | null };
+type RecordedRival = { seed: number; ticks: number; moves: string; name: string; skin: string | null };
+type Tournament = { start: string; end: string; attempts: number; board: { uid: string; display_name: string; ticks: number }[] };
 
 function RankedPage() {
   const { user } = useMe();
@@ -58,6 +63,16 @@ function RankedSession() {
   const [queued, setQueued] = useState(false);
   const [busy, setBusy] = useState(false);
   const [startingMode, setStartingMode] = useState<RankedMode | null>(null);
+  const [showTournament, setShowTournament] = useState(false);
+  const [friendCode, setFriendCode] = useState("");
+  const replay = useRef<RecordedRival | null>(null);
+  const replayCursor = useRef({ offset: 0 });
+  const tournament = useQuery({
+    queryKey: ["tournament", uid],
+    queryFn: () => hybridRequest<Tournament>("ranked.tournament", {}, uid),
+    enabled: !!uid && hybridEnabled && showTournament,
+    retry: false,
+  });
   const startInFlight = useRef(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -117,6 +132,7 @@ function RankedSession() {
       setPendingResult(false);
       setResult(reply.match.result);
       void queryClient.invalidateQueries({ queryKey: ["ranked", uid] });
+      if (reply.match.mode === "tournament") void queryClient.invalidateQueries({ queryKey: ["tournament", uid] });
     }
   };
   const acceptRef = useRef(accept);
@@ -218,7 +234,7 @@ function RankedSession() {
     try {
       const reply = await hybridRequest<Reply>(
         "ranked.start",
-        { mode, ...(mode === "online" ? {} : { botVersion: 2 }) },
+        { mode, ...(isBotMode(mode) ? { botVersion: 2 } : {}) },
         uid,
       );
       if (!reply.match && !(mode === "online" && reply.queued)) {
@@ -234,10 +250,42 @@ function RankedSession() {
     }
   }
 
+  async function startGhost(code?: string) {
+    if (!uid || busy || queued || startInFlight.current) return;
+    startInFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const rival = await hybridRequest<RecordedRival>("replay.best", code ? { code } : {}, uid);
+      replay.current = rival;
+      replayCursor.current.offset = 0;
+      setResult(null);
+      setPendingResult(false);
+      const now = Date.now();
+      accept({ queued: false, match: {
+        id: "ghost:" + now, seed: rival.seed, mode: "ghost", starts: now + 3000,
+        serverTime: now, submitted: false, result: null,
+      } });
+    } catch (failure) {
+      setError(failure instanceof BackendError && failure.status === 404
+        ? "Ainda não há um fantasma disponível para essa conta."
+        : failure instanceof Error ? failure.message : "Não foi possível abrir o fantasma.");
+    } finally {
+      startInFlight.current = false;
+      setBusy(false);
+    }
+  }
+
   async function submit() {
     if (!uid || !match || timing.current.submitted) return;
     phase.current = "over";
     timing.current.submitted = true;
+    if (match.mode === "ghost") {
+      const ticks = timing.current.ticks;
+      const rival = replay.current?.ticks ?? 0;
+      setResult({ points: rating.data?.points ?? 0, delta: 0, outcome: ticks === rival ? "draw" : ticks > rival ? "win" : "loss" });
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -320,9 +368,9 @@ function RankedSession() {
             trail={me?.profile.equipped_trail ?? null}
             cape={me?.profile.equipped_cape ?? null}
             star={me?.profile.equipped_star ?? null}
-            {...(match.mode === "online"
-              ? {}
-              : { ghost: { state: ghost, skin: "corredor", title: null, ai: true } })}
+            {...(isBotMode(match.mode) || match.mode === "ghost"
+              ? { ghost: { state: ghost, skin: match.mode === "ghost" ? availableSkin(replay.current?.skin) : "corredor", title: null, ai: true } }
+              : {})}
             rankedStep={(delta, pressed) => {
               const run = timing.current;
               for (const action of pressed) run.pending.push(action);
@@ -337,8 +385,12 @@ function RankedSession() {
                 const move = run.moves.length < 12000 ? next : undefined;
                 if (move) run.moves += encodeMove(run.ticks, move);
                 tickRanked(sim.current, move);
-                if (match.mode !== "online" && !bot.current.dead) {
-                  botTick(bot.current, match.mode, run.ticks, match.botVersion);
+                const recording = match.mode === "ghost" ? replay.current : null;
+                if ((isBotMode(match.mode) || recording) && !bot.current.dead) {
+                  if (recording && run.ticks < recording.ticks) {
+                    tickRanked(bot.current, recordedMove(recording.moves, run.ticks, replayCursor.current));
+                    if (run.ticks + 1 >= recording.ticks) bot.current.dead = true;
+                  } else if (isBotMode(match.mode)) botTick(bot.current, match.mode, run.ticks, match.botVersion);
                   const rival = bot.current;
                   ghost.current = {
                     lane: rival.lane,
@@ -370,9 +422,9 @@ function RankedSession() {
                 {rating.data?.points ?? 0} pontos ranqueados
               </span>
             </span>
-            {match.mode !== "online" && (
+            {(isBotMode(match.mode) || match.mode === "ghost") && (
               <span className="rounded-lg bg-slate-950/80 px-4 py-2 text-cyan-200">
-                IA {labels[match.mode]} · <span ref={rivalTimer}>0.0 s</span>
+                {match.mode === "ghost" ? replay.current?.name ?? "Fantasma" : "IA " + labels[match.mode]} · <span ref={rivalTimer}>0.0 s</span>
               </span>
             )}
             <span ref={fps} />
@@ -435,6 +487,7 @@ function RankedSession() {
               <p className="mt-3 text-sm text-slate-300">
                 Vitórias online {rating.data.online.wins} · Vitórias contra IA {rating.data.ai.wins}
               </p>
+              {uid && <div className="mt-3"><ProgressionPanel uid={uid} /></div>}
             </section>
           )}
           {result && (
@@ -443,7 +496,7 @@ function RankedSession() {
               className={`rounded-2xl border border-amber-300/60 bg-slate-900 p-4 ${promotion ? "motion-safe:animate-[rank-rise_600ms_ease-out]" : ""}`}
             >
               <strong>
-                {result.outcome === "win"
+                {match?.mode === "tournament" ? "Resultado do torneio" : result.outcome === "win"
                   ? "Vitória"
                   : result.outcome === "loss"
                     ? "Derrota"
@@ -452,7 +505,9 @@ function RankedSession() {
               · {result.delta > 0 ? "+" : ""}
               {result.delta} pontos
               <p className="mt-1 text-sm text-slate-300">
-                {match?.mode === "easy"
+                {match?.mode === "tournament" ? `${((result.tournamentTicks ?? 0) / RANKED_HZ).toFixed(2)} s registrados`
+                  : match?.mode === "ghost" ? "Treino com fantasma concluído."
+                  : match?.mode === "easy"
                   ? "IA Fácil é treino e vale 0 pontos."
                   : result.outcome === "draw"
                     ? "Empate mantém o saldo."
@@ -549,6 +604,35 @@ function RankedSession() {
               ))}
             </div>
           )}
+          {uid && me && hybridEnabled && rating.data && !queued && !(match && !result) && <>
+            <section className="grid gap-2 rounded-xl border border-slate-600 p-4">
+              <button className="w-fit text-left font-semibold text-cyan-200" type="button" aria-expanded={showTournament}
+                onClick={() => setShowTournament(!showTournament)}>Torneio No Coin semanal</button>
+              {showTournament && <>
+                <p className="text-sm">Três largadas na mesma pista. Vale seu melhor tempo antes de tocar numa moeda ou bater. A prova dura até 90 s e tem classificação própria.</p>
+                {tournament.data && <>
+                  <p className="text-sm">{tournament.data.attempts}/3 tentativas usadas · encerra em {new Date(tournament.data.end).toLocaleString("pt-BR")}</p>
+                  <button className="w-fit rounded bg-cyan-900 px-3 py-2 disabled:opacity-50" type="button"
+                    disabled={busy || tournament.data.attempts >= 3} onClick={() => void start("tournament")}>Correr no torneio</button>
+                  <ol className="grid gap-1 text-sm">{tournament.data.board.map((row, i) => <li key={row.uid}>
+                    {i + 1}º · {row.display_name} · {(row.ticks / RANKED_HZ).toFixed(2)} s
+                  </li>)}</ol>
+                </>}
+                {tournament.isError && <p role="status" className="text-sm">Torneio indisponível nesta versão da API.</p>}
+              </>}
+            </section>
+            <section className="grid gap-2 rounded-xl border border-slate-600 p-4">
+              <h2 className="font-semibold">Treinar com fantasma</h2>
+              <button className="w-fit rounded border px-3 py-2" type="button" disabled={busy} onClick={() => void startGhost()}>Meu melhor replay</button>
+              <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void startGhost(friendCode); }}>
+                <label className="grid gap-1 text-sm">Código de amigo
+                  <input className="w-32 rounded border bg-slate-900 p-2" maxLength={7} required value={friendCode}
+                    onChange={event => setFriendCode(event.currentTarget.value.trim().toUpperCase())} />
+                </label>
+                <button className="rounded border px-3 py-2" type="submit" disabled={busy}>Treinar</button>
+              </form>
+            </section>
+          </>}
           {error && (
             <p role="alert" className="text-red-200">
               {error}

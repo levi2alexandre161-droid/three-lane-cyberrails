@@ -20,6 +20,8 @@ import { ranked } from "./ranked.ts";
 import { runArchive } from "./run-archive.ts";
 import { appearancePresets } from "./appearance-presets.ts";
 import { changePlayerName } from "./player-name.ts";
+import { progression } from "./progression.ts";
+import { playerCommunity } from "./player-community.ts";
 
 type Input = Record<string, unknown>;
 const basic = ["admin", "creator", "verified", "divulgador", "floco", "estrela", "dono"];
@@ -30,6 +32,7 @@ export const guestReads = new Set([
   "ranking.archive",
   "live.get",
   "badges.public",
+  "profile.public",
 ]);
 
 async function publicBadges(tx: Tx, ids: unknown) {
@@ -65,6 +68,41 @@ async function publicBadges(tx: Tx, ids: unknown) {
 
 async function social(tx: Tx, uid: string, action: string, input: Input) {
   const { lock, get, put, profile, remove } = store(tx);
+  if (action === "challenges.list") {
+    const rows = await tx`select id,original_fields from cyberrails_game.ranking_cache
+      where id like 'challenge:%' and (
+        original_fields->'from'->>'stringValue'=${uid} or original_fields->'to'->>'stringValue'=${uid})
+      and original_fields->'status'->>'stringValue'='pending'
+      and (original_fields->'expires'->>'integerValue')::bigint > ${Date.now()}
+      order by (original_fields->'expires'->>'integerValue')::bigint desc limit 30`;
+    return rows.map(row => ({ id: row.id, ...unpack(row.original_fields) }));
+  }
+  if (action === "challenges.send") {
+    const to = text(input.to);
+    requireThat(to !== uid && !(await get("game_suspensions", to)), 409);
+    const id = "challenge:" + uid + ":" + to;
+    await lock(id);
+    const prior = await get("ranking_cache", id);
+    requireThat(!prior || prior.status !== "pending" || prior.expires <= Date.now(), 409, "Já há um desafio pendente para esse amigo.");
+    const friendship = await get("friend_requests", [uid, to].sort().join("_")) ??
+      await get("friend_requests", [uid, to].sort().reverse().join("_"));
+    requireThat(friendship?.status === "accepted" && friendship.members?.includes(uid) && friendship.members?.includes(to), 403);
+    await put("ranking_cache", id, { from: uid, to, status: "pending", expires: Date.now() + 7 * 86400000 });
+    return { ok: true };
+  }
+  if (action === "challenges.accept" || action === "challenges.dismiss") {
+    const id = text(input.id, 280);
+    requireThat(id.startsWith("challenge:"));
+    await lock(id);
+    const item = await get("ranking_cache", id);
+    requireThat(item?.status === "pending" && item.expires > Date.now(), 404);
+    if (action === "challenges.accept") {
+      requireThat(item.to === uid, 403);
+      await social(tx, uid, "invites.send", { to: item.from, code: input.code });
+    } else requireThat(item.to === uid || item.from === uid, 403);
+    await put("ranking_cache", id, { status: action === "challenges.accept" ? "accepted" : "dismissed" });
+    return { ok: true };
+  }
   if (action === "social.ensure") {
     const p = await profile(uid);
     const existing = await get("social_profiles", uid);
@@ -185,6 +223,10 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   if (action === "account.suspended" && i.uid === uid) return !!suspended;
   requireThat(!suspended && (uid || guestReads.has(action)), 403);
   if (action.startsWith("ranked.")) return ranked(tx, uid, action, i);
+  if (action.startsWith("progression.")) return progression(tx, uid, action, i);
+  if (action === "profile.public" || action === "replay.best" || action.startsWith("profile.visibility.") ||
+    action === "suggestion.submit" || action === "owner.suggestions" || action === "owner.suggestion.review")
+    return playerCommunity(tx, user, action, i);
   if (action === "ranking.archive" || action === "run.history") return runArchive(tx, uid, action, i);
   if (action.startsWith("appearance.")) return appearancePresets(tx, uid, action, i);
   if (action === "profile.nickname") return changePlayerName(tx, uid, i);
@@ -195,7 +237,8 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   if (
     action.startsWith("social.") ||
     action.startsWith("friends.") ||
-    action.startsWith("invites.")
+    action.startsWith("invites.") ||
+    action.startsWith("challenges.")
   )
     return social(tx, uid, action, i);
   if (

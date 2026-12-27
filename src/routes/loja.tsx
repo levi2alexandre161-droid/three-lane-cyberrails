@@ -87,6 +87,7 @@ type Item = {
   price: number;
   tokens?: boolean;
   exclusive?: boolean;
+  achievement?: boolean;
   owned?: boolean;
   equipped?: boolean;
 };
@@ -94,7 +95,7 @@ const groups: Group[] = ["Skins", "Natal", "Capas", "Estrelas", "Trilhas", "Ins�
 const rarityColors: Record<string, string> = {
   Mítica:"text-[#ed488f]",Épica:"text-[#a875ff]",Rara:"text-[#419bff]",Comum:"text-[#aab2bd]",Lendária:"text-[#ffb83d]",Divina:"text-[#f8df82]",
 };
-const priceLabel = (item: Item) => item.kind==="star" ? "Concessão manual" : item.exclusive ? "Por código" : item.price
+const priceLabel = (item: Item) => item.achievement ? "Por conquista" : item.kind==="star" ? "Concessão manual" : item.exclusive ? "Por código" : item.price
   ? `${item.price.toLocaleString("pt-BR")} ${item.tokens ? "❄" : "🪙"}` : "Grátis";
 
 function Shop() {
@@ -105,6 +106,7 @@ function Shop() {
   const [pick, setPick] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
+  const [badgeCollection, setBadgeCollection] = useState(false);
   const [captures, setCaptures] = useState<Record<string, boolean>>({});
   const [thumbnailUnavailable, setThumbnailUnavailable] = useState(false);
   const onThumbnail = useCallback((key: string, url: string | null) => {
@@ -132,13 +134,14 @@ function Shop() {
     enabled: !!uid,
   });
   const equippedSkin = availableSkin(profile?.equipped_skin);
-  const skins: Item[] = skinRows.map(row => {
+  const skins: Item[] = skinRows.filter(row => hybridEnabled || row.id !== "sentinela-da-pista").map(row => {
     const event = CHRISTMAS_SKINS.find(item => item.id === row.id);
     return {
       id: row.id, name: row.name, kind: "skin", icon: "",
       rarity: row.rarity ?? event?.rarity ?? (row.purchasable ? row.price >= 35000 ? "Épica" : row.price ? "Rara" : "Comum" : "Mítica"),
       detail: getSkin(row.id).tagline, price: event?.tokens || row.price, tokens: !!event?.tokens,
       exclusive: !row.purchasable && !event?.tokens,
+      achievement: row.id === "sentinela-da-pista",
       owned: row.id === "corredor" || profile?.owned_skins.includes(row.id) === true,
       equipped: equippedSkin === row.id,
     };
@@ -189,7 +192,9 @@ function Shop() {
       equipped: equippedTitle?.id === item.id,
     })),
   };
-  const visibleItems = itemsByGroup[group];
+  const visibleItems = group === "Insígnias" && badgeCollection
+    ? itemsByGroup.Insígnias.filter(item => item.owned)
+    : itemsByGroup[group];
   const chosen = (pick && visibleItems.find(item => item.id === pick.id && item.kind === pick.kind))
     || (group !== "Insígnias" ? visibleItems.find(item => item.equipped) ?? visibleItems[0] : null);
   const gearFor = (item: Item): PreviewGear => {
@@ -229,7 +234,9 @@ function Shop() {
     setBusy(false);
   };
   const itemAction = chosen && (
-    chosen.exclusive && !chosen.owned ? <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> {chosen.kind==="star"?"Concessão manual":"Exclusiva por Código"}</p>
+    chosen.exclusive && !chosen.owned ? chosen.achievement
+      ? <Button asChild variant="secondary"><Link to="/ranqueado">Ver conquistas no Ranqueado</Link></Button>
+      : <p className="flex items-center gap-2 text-sm"><Lock className="size-4" /> {chosen.kind==="star"?"Concessão manual":"Exclusiva por Código"}</p>
       : !uid ? <Button asChild variant="hero"><Link to="/auth">Entrar para acessar</Link></Button>
         : <Button variant="hero" className="min-h-11 w-full" disabled={busy || (!chosen.owned && !!chosen.tokens && !open)
           || (chosen.equipped && chosen.kind === "skin")} onClick={() => void act(chosen)}>
@@ -290,7 +297,14 @@ function Shop() {
           {itemAction}
         </div>
       </section>}
-      {group === "Insígnias" ? <div className="mt-3 grid grid-cols-2 gap-2">{cards}</div>
+      {group === "Insígnias" ? <div className="mt-3 grid gap-2">
+        {uid && <Button variant={badgeCollection ? "hero" : "secondary"} className="w-fit" size="sm"
+          aria-pressed={badgeCollection} onClick={() => { setBadgeCollection(!badgeCollection); setPick(null); }}>
+          Minha coleção · {itemsByGroup.Insígnias.filter(item => item.owned).length}
+        </Button>}
+        {badgeCollection && cards.length === 0 && <p className="text-sm">Nenhuma insígnia na coleção.</p>}
+        <div className="grid grid-cols-2 gap-2">{cards}</div>
+      </div>
         : <ShopCarousel key={group} label={group}>{cards}</ShopCarousel>}
       {group === "Insígnias" && <Dialog open={!!chosen} onOpenChange={open => { if (!open) setPick(null); }}>
         {chosen && <DialogContent>

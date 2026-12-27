@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { formatTime } from "@/game/sim/reward";
 import { DEFAULT_MAP, leaderboardQuery, mapsQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
 import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
+import { PublicProfile } from "@/components/CommunityTools";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
@@ -100,6 +101,12 @@ function Ranking() {
   const [period, setPeriod] = useState<ArchivePeriod>("global");
   const [map, setMap] = useState(DEFAULT_MAP.id);
   const [showHistory, setShowHistory] = useState(false);
+  const [profileTarget, setProfileTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hybridEnabled) return;
+    const target = new URLSearchParams(window.location.search).get("perfil");
+    if (target && target.length <= 128) setProfileTarget(target);
+  }, []);
   const { data: maps } = useQuery({ ...mapsQuery, enabled: hybridEnabled && (period === "map" || showHistory) });
   const mapList = [DEFAULT_MAP, ...(maps ?? []).filter(item => item.id !== DEFAULT_MAP.id && item.published)];
   const global = useQuery({ ...leaderboardQuery, enabled: period === "global" });
@@ -165,7 +172,9 @@ function Ranking() {
               {position === 1 ? <Crown className="size-6" /> : <Medal className="size-5" />}
               <span className="text-xs font-semibold">Top {position}</span>
               <div className="flex max-w-full min-w-0 flex-col items-center justify-center gap-1 text-xs sm:text-sm">
-                <span className="truncate">{player?.display_name ?? "–"}</span>
+                {player && hybridEnabled
+                  ? <button type="button" className="max-w-full truncate underline-offset-2 hover:underline" onClick={() => setProfileTarget(player.id)}>{player.display_name}</button>
+                  : <span className="truncate">{player?.display_name ?? "–"}</span>}
                 {player && <PlayerInsignia uid={player.id} showName />}
               </div>
               {player && <span className="text-xs font-bold tabular-nums">{formatTime(player.best_time_ms)}</span>}
@@ -194,7 +203,8 @@ function Ranking() {
                     {first ? <Crown className="size-5" /> : <Medal className="size-5" />} {first ? "Líder · Ouro" : p.position === 2 ? "Top 2 · Prata" : "Top 3 · Bronze"}
                   </span>
                 )}
-                <span className="inline-flex min-w-0 flex-wrap items-center gap-1"><PlayerName
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-1">{hybridEnabled && <button type="button"
+                  className="text-xs underline underline-offset-2" aria-label={`Abrir perfil de ${p.display_name}`} onClick={() => setProfileTarget(p.id)}>Perfil</button>}<PlayerName
                   name={p.display_name}
                   badges={[]}
                   rank={period === "global" ? p.position : null}
@@ -259,6 +269,7 @@ function Ranking() {
           </ol>}
         </div>}
       </section>}
+      <PublicProfile target={profileTarget} viewer={user?.id} close={() => setProfileTarget(null)} />
     </SiteShell>
   );
 }

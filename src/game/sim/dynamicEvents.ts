@@ -2,7 +2,7 @@
 export type EventKind = "drones" | "express" | "weather";
 export type MapClimate = "city" | "snow" | "desert";
 export const EVENT_LABELS: Record<EventKind, string> = {
-  drones: "🛸 PATRULHA DE DRONES",
+  drones: "🛸 PATRULHA DE DRONES E ROBÔS",
   express: "🚨 EXPRESSO LATERAL",
   weather: "⚡ SOBRECARGA NEON",
 };

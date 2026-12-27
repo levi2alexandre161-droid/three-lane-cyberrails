@@ -229,4 +229,50 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     await assertSucceeds(set(ref(context('alice').database(),'duels/1234/settlements/alice'),{runId:'aVerifiedRun'}));
     await assertFails(set(ref(context('alice').database(),'duels/1234/result'),{winner:'alice',bonus:1000,status:'paid'}));
   });
+  it("freezes the map vote at the start and requires two votes to replace the room map", async () => {
+    const alice = context("alice").database(), bob = context("bob").database(), eve = context("eve").database();
+    await assertSucceeds(set(ref(alice, "duels/1234"), {
+      host: "alice", seed: 42, map: { ...DEFAULT_MAP, id: "other", name: "Outra estação" },
+      createdAt: realtimeTimestamp(), players: { alice: { name:"alice",skin:"volt",ready:false,connected:true } },
+    }));
+    await assertSucceeds(set(ref(bob, "duels/1234/guest"), "bob"));
+    await assertSucceeds(set(ref(bob, "duels/1234/players/bob"), { name:"bob",skin:"volt",ready:false,connected:true }));
+    await assertFails(set(ref(eve, "duels/1234/mapVotes/bob"), "central"));
+    await assertSucceeds(set(ref(alice, "duels/1234/mapVotes/alice"), "central"));
+    await assertFails(update(ref(alice, "duels/1234"), { map: DEFAULT_MAP, startAt: Date.now() + 4000 }));
+    await assertSucceeds(set(ref(bob, "duels/1234/mapVotes/bob"), "central"));
+    await assertSucceeds(update(ref(alice, "duels/1234/players/alice"), { ready: true }));
+    await assertSucceeds(update(ref(bob, "duels/1234/players/bob"), { ready: true }));
+    await assertFails(set(ref(bob, "duels/1234/mapVotes/bob"), "room"));
+    await assertSucceeds(update(ref(alice, "duels/1234"), { map: DEFAULT_MAP, startAt: Date.now() + 4000 }));
+    expect((await get(ref(bob, "duels/1234/map/id"))).val()).toBe(DEFAULT_MAP.id);
+  });
+  it("gates spectator frames by both players' approval and a server-enforced delay", async () => {
+    const alice = context("alice").database(), bob = context("bob").database(), eve = context("eve").database();
+    await assertFails(set(ref(alice, "duels/9999"), {
+      host: "alice", seed: 42, map: DEFAULT_MAP, createdAt: realtimeTimestamp(),
+      players: { alice: { name: "alice", skin: "volt", ready: false, connected: true } },
+      spectateConsent: { bob: true },
+    }));
+    await seedRoom();
+    await assertSucceeds(set(ref(bob, "duels/1234/guest"), "bob"));
+    await assertSucceeds(set(ref(bob, "duels/1234/players/bob"), { name:"bob",skin:"volt",ready:false,connected:true }));
+    await assertFails(set(ref(eve, "duels/1234/spectateConsent/alice"), true));
+    await assertSucceeds(set(ref(alice, "duels/1234/spectateConsent/alice"), true));
+    const entry = { at: realtimeTimestamp(), lane: 1, score: 6000, mode: "run" };
+    await assertFails(set(ref(alice, "duelSpectators/1234/1/host"), entry));
+    await assertSucceeds(set(ref(bob, "duels/1234/spectateConsent/bob"), true));
+    await env.withSecurityRulesDisabled(async admin => {
+      await set(ref(admin.database(), "duels/1234/startAt"), Date.now() - 20000);
+    });
+    await assertFails(get(ref(eve, "duels/1234")));
+    await assertSucceeds(get(ref(alice, "duels/1234")));
+    await assertFails(set(ref(bob, "duelSpectators/1234/1/host"), entry));
+    await assertSucceeds(set(ref(alice, "duelSpectators/1234/1/host"), entry));
+    await assertFails(get(ref(eve, "duelSpectators/1234/1/host")));
+    await env.withSecurityRulesDisabled(async admin => {
+      await update(ref(admin.database(), "duelSpectators/1234/1/host"), { at: Date.now() - 12000 });
+    });
+    await assertSucceeds(get(ref(eve, "duelSpectators/1234/1/host")));
+  });
 });

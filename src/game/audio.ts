@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { TRAIN_H, type DeathCause, type SimState } from "./sim/sim";
+import { trainHeight, type DeathCause, type SimState } from "./sim/sim";
 import type { Preferences } from "./Settings";
 
 // Soft electric piano over a descending bass, eight bars at 80 BPM.
@@ -111,7 +111,7 @@ function createAudio() {
         for (const entity of s.entities) {
           if (entity.lane !== s.lane || entity.broken || entity.ramp || entity.platform === "white-low") continue;
           if (entity.kind !== "barrier" && entity.kind !== "bar" && entity.kind !== "train") continue;
-          if (entity.kind === "train" && s.y >= (entity.y ?? 0) + TRAIN_H - 0.05) continue;
+          if (entity.kind === "train" && s.y >= (entity.y ?? 0) + trainHeight(entity) - 0.05) continue;
           const gap = entity.kind === "train" ? -(entity.z + entity.len / 2) : -entity.z;
           if (gap < 1 || gap >= distance) continue;
           distance = gap;

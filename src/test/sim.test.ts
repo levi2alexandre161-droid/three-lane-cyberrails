@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { multiplierFor, rewardFor } from "@/game/sim/reward";
-import { applyAction, createSim, JUMP_V, LANES, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
+import { applyAction, createSim, createSoloSim, JUMP_V, LANES, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
 
 describe("reward", () => {
   it("grows the multiplier the longer the run lasts", () => {
@@ -17,6 +17,29 @@ describe("reward", () => {
 });
 
 describe("sim", () => {
+  it("eases lane changes and grants a lateral combo without increasing Solo forward speed", () => {
+    const s = createSoloSim(110, 1, false), reference = createSoloSim(110, 1, false);
+    s.solo!.lateralVelocity = 0;
+    s.nextSpawnAt = reference.nextSpawnAt = 1e9;
+    applyAction(s, "left");
+    applyAction(reference, "left");
+    step(s, 1 / 60);
+    step(reference, 1 / 60);
+    expect(Math.abs(s.x)).toBeLessThan(Math.abs(reference.x));
+    applyAction(s, "jump");
+    step(s, 1 / 60);
+    step(reference, 1 / 60);
+    applyAction(s, "slide");
+    expect(s.solo?.lateralBoostUntil).toBeGreaterThan(s.time);
+    applyAction(s, "right");
+    for (let i = 0; i < 45; i++) {
+      step(s, 1 / 60);
+      step(reference, 1 / 60);
+    }
+    expect(s.x).toBe(LANES[1]);
+    expect(s.speed).toBe(reference.speed);
+    expect(s.distance).toBe(reference.distance);
+  });
   it("never shows three trains side by side, only two", () => {
     for (const seed of [3, 7, 11, 19, 42]) {
       const s = createSim(seed);

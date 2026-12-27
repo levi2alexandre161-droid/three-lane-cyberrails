@@ -247,6 +247,21 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
+.solo-clock-wrap {
+  grid-area: 1 / 2;
+  position: relative;
+  display: grid;
+  justify-items: center;
+}
+.solo-clock-photo {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  border: 1px solid #67e8f9;
+  object-fit: cover;
+}
 .solo-clock {
   --neon: #f4f8ff;
   grid-area: 1 / 2;

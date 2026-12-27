@@ -11,6 +11,8 @@ import { formatTime } from "../sim/reward";
 import { ensureSocial, watchFriends, sendFriend, answerFriend, readSocial, inviteFriend, watchInvites, dismissInvite } from "./friends";
 import { createRoom, joinRoom } from "./rooms";
 import type { FriendRequest, SocialProfile } from "./types";
+import { DuelSpectator } from "./DuelSpectator";
+import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 
 export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; profile?: Profile; map: MapRow; openRoom: (code: string) => void }) {
   const [open, setOpen] = useState<"friends" | "online" | null>(null);
@@ -18,6 +20,7 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [people, setPeople] = useState<Record<string, SocialProfile>>({});
   const [invites, setInvites] = useState<{ id: string; from: string; code: string }[]>([]);
+  const [challenges, setChallenges] = useState<{ id: string; from: string; to: string }[]>([]);
   const [friendCode, setFriendCode] = useState("");
   const [roomCode, setRoomCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,6 +39,10 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
     if (!uid || !social) return;
     return watchInvites(uid, setInvites, () => setError("Não foi possível carregar convites."));
   }, [uid, social]);
+  useEffect(() => {
+    if (!uid || !hybridEnabled || open !== "friends") return;
+    return watchHybrid("challenges.list", setChallenges, () => {}, uid, 12000);
+  }, [uid, open]);
   useEffect(() => {
     let active = true;
     const ids = [...new Set([...requests.flatMap((r) => r.members), ...invites.map((i) => i.from)])].filter((id) => id !== uid);
@@ -64,6 +71,21 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
   };
   const accepted = requests.filter((r) => r.status === "accepted");
   const incoming = requests.filter((r) => r.status === "pending" && r.to === uid);
+  async function respondChallenge(id: string, accept: boolean) {
+    if (!uid) return;
+    if (accept) {
+      const code = await createRoom(uid, player, map);
+      try {
+        await hybridRequest("challenges.accept", { id, code }, uid);
+        toast.success("Amigo convidado para a sala.");
+      } catch {
+        toast.info(`Sala ${code} criada. Compartilhe o código com seu amigo.`);
+      }
+      openRoom(code);
+      setOpen(null);
+    } else await hybridRequest("challenges.dismiss", { id }, uid);
+    setChallenges(items => items.filter(item => item.id !== id));
+  }
   return <>
     <div className="mt-3 grid grid-cols-2 gap-2">
       <Button variant="secondary" onClick={() => setOpen("friends")}><Users /> Amigos{incoming.length > 0 ? ` (${incoming.length})` : ""}</Button>
@@ -85,11 +107,25 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
             {requests.some((r) => r.from === uid && r.status === "pending") && <p className="text-xs text-muted-foreground">Você tem pedidos enviados aguardando resposta.</p>}
             <h3 className="font-semibold">Meus amigos ({accepted.length})</h3>
             {!accepted.length && <p className="text-sm text-muted-foreground">Envie um código para encontrar seu primeiro rival.</p>}
-            {accepted.map((r) => { const id = r.members.find((p) => p !== uid)!; const friend = people[id]; return <div key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-border p-3"><div className="min-w-0"><p className="truncate font-semibold">{friend?.name ?? "Jogador"}</p><p className="text-xs text-muted-foreground">{skinRow(friend?.skin ?? "volt")?.name ?? "VOLT"} · Recorde {formatTime(friend?.best ?? 0)}</p></div><Button size="sm" disabled={busy} onClick={() => void act(() => create(id))}>Desafiar 1v1</Button></div>; })}
+            {accepted.map((r) => { const id = r.members.find((p) => p !== uid)!; const friend = people[id]; return <div key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-border p-3"><div className="min-w-0"><p className="truncate font-semibold">{friend?.name ?? "Jogador"}</p><p className="text-xs text-muted-foreground">{skinRow(friend?.skin ?? "volt")?.name ?? "VOLT"} · Recorde {formatTime(friend?.best ?? 0)}</p></div><Button size="sm" disabled={busy} onClick={() => void act(() => create(id))}>Desafiar 1v1</Button>
+              {hybridEnabled && <Button size="sm" variant="ghost" className="col-span-2 justify-self-start" disabled={busy}
+                onClick={() => void act(async () => { await hybridRequest("challenges.send", { to: id }, uid); toast.success("Desafio enviado para a fila de amigos."); })}>Desafiar depois</Button>}
+            </div>; })}
+            {hybridEnabled && challenges.length > 0 && <section className="grid gap-2">
+              <h3 className="font-semibold">Desafios pendentes</h3>
+              {challenges.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded border p-2 text-sm">
+                <span>{item.from === uid ? "Enviado para " + (people[item.to]?.name ?? "amigo") : "De " + (people[item.from]?.name ?? "amigo")}</span>
+                {item.to === uid && <Button size="sm" disabled={busy} onClick={() => void act(() => respondChallenge(item.id, true))}>Abrir duelo</Button>}
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => respondChallenge(item.id, false))}>
+                  {item.to === uid ? "Recusar" : "Cancelar"}
+                </Button>
+              </div>)}
+            </section>}
           </> : <>
             <div className="rounded-xl bg-muted/40 p-3 text-sm">Mapa da sua sala: <strong>{map.name}</strong></div>
             <Button variant="hero" disabled={busy} onClick={() => void act(() => create())}>Criar Sala</Button>
             <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void act(() => enter(roomCode)); }}><Input aria-label="Código da sala" placeholder="4 dígitos" inputMode="numeric" maxLength={4} value={roomCode} onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ""))} /><Button type="submit" disabled={busy}>Entrar na Sala</Button></form>
+            <DuelSpectator enabled={open === "online"} />
             {invites.map((i) => <div key={i.id} className="rounded-xl border border-border p-3"><p>{people[i.from]?.name ?? "Um amigo"} convidou você · Sala {i.code}</p><div className="mt-2 flex gap-2"><Button disabled={busy} onClick={() => void act(async () => { await enter(i.code); await dismissInvite(uid!, i.id); })}>Entrar no duelo</Button><Button disabled={busy} variant="secondary" onClick={() => void act(async () => { await dismissInvite(uid!, i.id); })}>Recusar convite</Button></div></div>)}
           </>}
         </>}

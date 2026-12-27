@@ -43,6 +43,7 @@ import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
 import { MovementTutorial } from "./MovementTutorial";
 import { PlayerNickname } from "@/components/PlayerNickname";
+import { SuggestionBox } from "@/components/CommunityTools";
 import { canRetryRun, flushPendingRuns, queueRun, sendPendingRun } from "@/lib/run-outbox";
 import { RankDisplay, type RankedProfile } from "./RankDisplay";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
@@ -365,6 +366,7 @@ export function Game() {
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, !nerdolaTraining, christmas && !practice.current);
+    if (sim.current.solo) sim.current.solo.lateralVelocity = 0;
     if (nerdolaTraining && sim.current.solo) {
       sim.current.solo.nerdolaTraining = true;
       sim.current.nextSpawnAt = 0;
@@ -385,7 +387,7 @@ export function Game() {
 
   const hud = useRef({
     clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
-    event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false,
+    event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false, combo: false,
   });
   const onFrame = useCallback(
     (s: SimState) => {
@@ -418,14 +420,16 @@ export function Game() {
         }
         const score = Math.floor(points);
         const tokenNotice = tokens > 0 && s.time - tokens * 20 < 2.5;
-        if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield || prev.tokenNotice !== tokenNotice) {
+        const combo = s.time < (s.solo.lateralBoostUntil ?? 0);
+        if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield || prev.tokenNotice !== tokenNotice || prev.combo !== combo) {
           prev.score = score;
           prev.tokens = tokens;
           prev.stars = stars;
           prev.shield = shield;
           prev.tokenNotice = tokenNotice;
+          prev.combo = combo;
           const earned = tokenNotice ? " · +1 ❄ Token de Natal!" : "";
-          tokenHud.current.textContent = `❄ ${tokens}${earned}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}`;
+          tokenHud.current.textContent = `❄ ${tokens}${earned}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}${combo ? " · Impulso lateral" : ""}`;
         }
       }
       const tenth = Math.floor(ms / 100);
@@ -667,11 +671,12 @@ export function Game() {
 
       {/* HUD */}
       {!(creatorRun?.cleanHud && phase === "running") && (phase === "running" || phase === "paused") && (
-        <div data-size={settings.hudSize} data-side={settings.hudSide} className={duel.code
+        <div data-size={settings.hudSize} data-side={settings.hudSide}
+          style={duel.code ? undefined : { top: settings.hudOffset ?? 0 }} className={duel.code
           ? "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5"
           : "solo-hud pointer-events-none absolute inset-x-0 top-0 grid items-start px-3 sm:px-5"
         }>
-          <div className={duel.code ? "clear-panel px-4 py-2" : "contents"}>
+          <div className={duel.code ? "clear-panel px-4 py-2" : "solo-clock-wrap"}>
             <div className={duel.code ? "text-[10px] font-semibold uppercase tracking-widest text-muted-foreground" : "sr-only"}>
               Tempo
             </div>
@@ -685,6 +690,7 @@ export function Game() {
             >
               00:00.0
             </span>
+            {!duel.code && settings.clockPhoto && <img className="solo-clock-photo" src={settings.clockPhoto} alt="" />}
           </div>
           <div className={duel.code ? "flex items-start gap-2" : "contents"}>
             <div className={duel.code ? "clear-panel px-4 py-2 text-right" : "solo-stats"}>
@@ -722,7 +728,8 @@ export function Game() {
       )}
 
       {phase === "running" && !creatorRun?.cleanHud && (
-        <div className="absolute right-3 top-16 z-10 sm:right-5 sm:top-20">
+        <div style={duel.code ? undefined : { marginTop: settings.hudOffset ?? 0 }}
+          className={`absolute top-16 z-10 sm:top-20 ${settings.hudFullscreenSide === "left" ? "left-3 sm:left-5" : "right-3 sm:right-5"}`}>
           <FullscreenButton />
         </div>
       )}
@@ -835,6 +842,7 @@ export function Game() {
                 ou WASD, espaço pula, P pausa.
               </p>
                 <MovementTutorial threshold={settings.swipeThreshold ?? 26} />
+                {user && hybridEnabled && <SuggestionBox uid={user.id} />}
                 {!user && online && <Link to="/auth" className="text-cyan-300">Entre para guardar moedas e seu recorde.</Link>}
             {announcements.length > 0 && (
               <section className="rise-in clear-panel p-4">
@@ -928,9 +936,27 @@ export function Game() {
           <h2 className="text-2xl font-bold">Sala {duel.code}</h2>
           <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(duel.code!).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código da sala</Button>
           <p className="text-sm text-muted-foreground">{duel.room?.map.name ?? "Conectando à sala..."}</p>
+          {duel.room && !duel.room.startAt && user && duel.room.map.id !== DEFAULT_MAP.id && (
+            <label className="grid gap-1 text-sm">
+              Votar no mapa da sala
+              <select className="rounded border bg-background p-2" disabled={duel.room.players[user.id]?.ready}
+                value={duel.room.mapVotes?.[user.id] ?? "room"}
+                onChange={event => void duel.vote(event.currentTarget.value === "central" ? "central" : "room")
+                  .catch(() => toast.error("A votação ainda está indisponível nesta sala."))}>
+                <option value="room">{duel.room.map.name}</option><option value="central">Estação Central</option>
+              </select>
+              <span className="text-xs text-muted-foreground">A Estação Central precisa dos dois votos. Em empate, vale o mapa do anfitrião.</span>
+            </label>
+          )}
           {duel.error && <p role="alert" className="text-sm text-destructive">{duel.error}</p>}
           {Object.entries(duel.room?.players ?? {}).map(([id, p]) => <div key={id} className="rounded-xl border border-border p-3"><p className="font-semibold">{p.name}{id === user?.id ? " (você)" : ""} <PlayerInsignia uid={id} /></p><p className="text-xs text-muted-foreground">{skinRow(availableSkin(p.skin))?.name} · {!p.connected ? "Desconectado" : p.ready ? "Pronto" : "Aguardando"}</p></div>)}
           {!duel.opponent && <p className="text-sm text-muted-foreground">Compartilhe o código e aguarde seu amigo.</p>}
+          {duel.room && !duel.room.startAt && user && <label className="flex items-center gap-2 text-left text-sm">
+            <input type="checkbox" checked={duel.room.spectateConsent?.[user.id] ?? false} disabled={duel.room.players[user.id]?.ready}
+              onChange={event => void duel.consent(event.currentTarget.checked)
+                .catch(() => toast.error("Não foi possível alterar a transmissão da sala."))} />
+            Permitir espectadores com atraso. Os dois jogadores precisam aceitar.
+          </label>}
           {duel.count !== null ? <p role="status" className="font-display text-5xl font-bold text-azure">{duel.count === 0 ? "JÁ!" : Math.min(3, duel.count)}</p> : <Button className="w-full" variant="hero" disabled={!duel.room || !!duel.room.players[user?.id ?? ""]?.ready || !duel.room.players[user?.id ?? ""]?.connected} onClick={() => void duel.ready().catch(() => toast.error("Não foi possível marcar pronto."))}>Pronto</Button>}
           <p className="text-xs text-muted-foreground">No duelo não há pausa. Sair da aba encerra sua corrida.</p>
           <Button variant="ghost" className="w-full" onClick={exitDuel}>Sair da sala</Button>

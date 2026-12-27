@@ -22,6 +22,7 @@ const publicReads = new Set([
   "ranking.top",
   "ranking.archive",
   "badges.public",
+  "profile.public",
 ]);
 export async function hybridRequest<T>(
   action: string,

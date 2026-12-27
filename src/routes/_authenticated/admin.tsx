@@ -1,4 +1,5 @@
 import { ANIME_EVENTS } from "../../../supabase/functions/_shared/anime-events";
+import { SuggestionsInbox } from "@/components/CommunityTools";
 import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -116,6 +117,7 @@ function AdminPage() {
           <TabsTrigger className="min-h-11 flex-1" value="maps">🗺️ Mapas</TabsTrigger>
           {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="influencers">Gestão de Influenciadores</TabsTrigger>}
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
+          {hybridEnabled && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="suggestions">Sugestões</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview"><Overview />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
         {isCreator(user) && <>
@@ -124,6 +126,7 @@ function AdminPage() {
           <TabsContent value="badges"><ManageInsignias /></TabsContent>
         </>}
         <TabsContent value="security"><SecurityAlerts /></TabsContent>
+        {hybridEnabled && user && isCreator(user) && <TabsContent value="suggestions"><SuggestionsInbox uid={user.id} /></TabsContent>}
         <TabsContent value="players">
           <Players />
         </TabsContent>

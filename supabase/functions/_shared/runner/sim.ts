@@ -64,6 +64,12 @@ export interface Entity {
   broken?: boolean;
   star?: boolean;
   ramp?: number | undefined; // horizontal length ahead of the train nose
+  trainHeight?: number | undefined;
+  signalGate?: boolean | undefined;
+}
+
+export function trainHeight(entity: Entity) {
+  return entity.platform === "white-low" ? LOW_PLATFORM_H : entity.trainHeight ?? TRAIN_H;
 }
 
 interface SoloState {
@@ -85,6 +91,11 @@ interface SoloState {
   nextNerdolaAt?: number;
   nerdolaTraining?: boolean;
   infill?: { at: number; lane: number };
+  lateralVelocity?: number;
+  lastRecovery?: number;
+  comboMask?: number;
+  comboDeadline?: number;
+  lateralBoostUntil?: number;
 }
 
 export interface SimState {
@@ -199,6 +210,10 @@ export function shieldTime(s: SimState) {
 
 export function applyAction(s: SimState, a: Action): void {
   if (s.dead) return;
+  const solo = s.solo?.lateralVelocity === undefined ? undefined : s.solo;
+  const oldLane = s.lane;
+  const oldVy = s.vy;
+  const oldSlide = s.slideT;
   if (a === "left") s.lane = Math.max(0, s.lane - 1);
   else if (a === "right") s.lane = Math.min(2, s.lane + 1);
   else if (a === "jump") {
@@ -224,6 +239,21 @@ export function applyAction(s: SimState, a: Action): void {
     if (!grounded(s) || s.vy > 0) s.vy = FAST_FALL_V;
     s.slideT = SLIDE_TIME;
   }
+  if (solo && s.time >= (solo.lateralBoostUntil ?? 0)) {
+    const move = s.lane !== oldLane ? 1 : a === "jump" && s.vy > oldVy ? 2 : a === "slide" && oldSlide <= 0 ? 4 : 0;
+    if (move) {
+      if (s.time > (solo.comboDeadline ?? 0)) {
+        solo.comboMask = 0;
+        solo.comboDeadline = s.time + 2.5;
+      } else if (!solo.comboDeadline) solo.comboDeadline = s.time + 2.5;
+      solo.comboMask = (solo.comboMask ?? 0) | move;
+      if (solo.comboMask === 7) {
+        solo.lateralBoostUntil = s.time + 0.85;
+        solo.comboMask = 0;
+        solo.comboDeadline = 0;
+      }
+    }
+  }
 }
 
 function add(
@@ -245,6 +275,8 @@ function add(
   entity.vz = vz;
   entity.coinLine = coinLine;
   entity.variant = variant;
+  entity.trainHeight = undefined;
+  entity.signalGate = undefined;
   entity.y = entity.platform = entity.ramp = undefined;
   entity.contacted = entity.broken = entity.star = entity.wall = false;
   entity.carrier = undefined;
@@ -401,7 +433,7 @@ function addRoofCoins(s: SimState, solo: SoloState, train: Entity, full = false)
     const coin = add(s, "coin", train.lane, z, COIN_R * 2, train.vz, line, 0);
     coin.carrier = train;
     coin.carrierId = train.id;
-    coin.y = TRAIN_H + COIN_Y;
+    coin.y = trainHeight(train) + COIN_Y;
     coin.wall = true;
   }
 }
@@ -414,7 +446,7 @@ function addExtras(s: SimState, solo: SoloState, first: number, speed: number) {
   const free = LANES.map((_, i) => i).filter((lane) => !row.some((e) => e.lane === lane));
   if (roof && free.length && roof.len > speed * 0.7 && roofRoll(solo) < 0.38) {
     const kind = roofRoll(solo) < 0.5 ? "barrier" : "bar";
-    add(s, kind, roof.lane, roof.z - roof.len * 0.18, 0.4, 0, undefined, 0).y = TRAIN_H;
+    add(s, kind, roof.lane, roof.z - roof.len * 0.18, 0.4, 0, undefined, 0).y = trainHeight(roof);
   }
 }
 
@@ -451,7 +483,8 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
   const lane = Math.floor(rand(s) * 3);
   const others = [0, 1, 2].filter((i) => i !== lane);
   function barrier(i: number, high = false, offset = 0) {
-    add(s, high ? "bar" : "barrier", i, SPAWN_Z - offset - 0.2, 0.4);
+    const gate = add(s, high ? "bar" : "barrier", i, SPAWN_Z - offset - 0.2, 0.4);
+    if (solo.lateralVelocity !== undefined && offset === 0 && gate.variant === 2) gate.signalGate = true;
   }
   function coins(i: number, offset = 0, wall?: "arc" | "flat") {
     const line = s.nextId;
@@ -479,6 +512,8 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     for (const i of lanes) {
       const train = add(s, "train", i, SPAWN_Z - lead - len / 2, len, vz);
       if (ramp) train.ramp = ramp;
+      else if (solo.lateralVelocity !== undefined && lanes.length === 1 && !pairedJump && train.variant === 1)
+        train.trainHeight = TRAIN_H - 0.2;
     }
     // A short gap inside a train-only formation fits the existing jump arc.
     if (pairedJump && ramp && lanes.length === 1) {
@@ -759,7 +794,7 @@ function hits(s: SimState, e: Entity): boolean {
   if (!overlaps(s, e)) return false;
   const bottom = s.y;
   const top = s.y + (s.slideT > 0 && grounded(s) ? SLIDE_H : PLAYER_H);
-  if (e.kind === "train") return bottom < (e.platform === "white-low" ? LOW_PLATFORM_H : TRAIN_H);
+  if (e.kind === "train") return bottom < trainHeight(e);
   const floor = e.y ?? 0;
   if (e.kind === "barrier") return top > floor && bottom < floor + BARRIER_H;
   if (e.kind === "bar") return top > floor + BAR_BOTTOM;
@@ -779,7 +814,7 @@ function obstructed(s: SimState, coin: Entity) {
     if (coin.z < e.z - e.len / 2 - COIN_R || coin.z > front + ramp + COIN_R) continue;
     const floor = e.y ?? 0;
     if (e.kind === "train") {
-      const height = e.platform === "white-low" ? LOW_PLATFORM_H : ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : TRAIN_H;
+      const height = ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : trainHeight(e);
       if (y - COIN_R <= height) return true;
     } else if (e.kind === "bar" ? y + COIN_R >= floor + BAR_BOTTOM : y - COIN_R <= floor + BARRIER_H && y + COIN_R >= floor) {
       return true;
@@ -804,7 +839,7 @@ function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
     if (Math.abs(s.x - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) continue;
     const climbing = front < -PLAYER_HALF_D;
     const slope = ramp ? TRAIN_H / (ramp - PLAYER_HALF_D) : 0;
-    const roofHeight = train.platform === "white-low" ? LOW_PLATFORM_H : TRAIN_H;
+    const roofHeight = trainHeight(train);
     const height = climbing ? (front + ramp) * slope : roofHeight;
     if (s.y > height) continue;
     // Compare the feet to the previous surface, even if a fast ramp overtakes a jump.
@@ -854,7 +889,27 @@ function advance(s: SimState, dt: number): void {
   const tx = LANES[s.lane] ?? 0;
   const dx = tx - s.x;
   const maxStep = LANE_SWITCH_SPEED * dt;
-  s.x += Math.abs(dx) <= maxStep ? dx : Math.sign(dx) * maxStep;
+  if (solo?.lateralVelocity !== undefined) {
+    if (Math.abs(dx) < 0.015) {
+      s.x = tx;
+      solo.lateralVelocity = 0;
+    } else {
+      const maxLateral = s.time < (solo.lateralBoostUntil ?? 0) ? LANE_SWITCH_SPEED * 1.13 : LANE_SWITCH_SPEED;
+      const wanted = Math.sign(dx) * Math.min(maxLateral, Math.sqrt(2 * 160 * Math.abs(dx)));
+      const adjustment = Math.max(-190 * dt, Math.min(190 * dt, wanted - solo.lateralVelocity));
+      solo.lateralVelocity += adjustment;
+      const move = solo.lateralVelocity * dt;
+      const desired = s.x + move;
+      const bounded = Math.max(LANES[0], Math.min(LANES[2], desired));
+      if (Math.sign(move) === Math.sign(dx) && Math.abs(move) >= Math.abs(dx)) {
+        s.x = tx;
+        solo.lateralVelocity = 0;
+      } else {
+        s.x = bounded;
+        if (bounded !== desired) solo.lateralVelocity = 0;
+      }
+    }
+  } else s.x += Math.abs(dx) <= maxStep ? dx : Math.sign(dx) * maxStep;
   if (s.y > 0 || s.vy > 0) {
     s.vy -= (solo ? SOLO_GRAVITY : GRAVITY) * dt;
     s.y += s.vy * dt;
@@ -905,6 +960,19 @@ function advance(s: SimState, dt: number): void {
     const fever = solo.events?.kind === "stars";
     const protectedRun = shieldTime(s) > 0;
     for (const e of s.entities) {
+      if (e.signalGate) {
+        const travel = Math.max(0, Math.min(1, (-e.z - 24) / 28));
+        e.y = (0.5 + 0.5 * Math.sin(s.time * 3 + (e.id % 11))) * travel * 1.45;
+      }
+      const front = e.z + e.len / 2;
+      if (solo.lateralVelocity !== undefined && !protectedRun && !s.dead && !e.broken && e.kind === "train" && !e.ramp
+        && front >= -0.7 && front <= 0.45 && s.y < trainHeight(e) * 0.65 && s.time < s.dizzyUntil
+        && s.time - (solo.lastRecovery ?? -10) > 4
+        && Math.abs(s.x - LANES[e.lane]!) > OBSTACLE_HALF_W + PLAYER_HALF_W
+        && Math.abs(s.x - LANES[e.lane]!) < OBSTACLE_HALF_W + PLAYER_HALF_W + 0.55) {
+        solo.lastRecovery = s.time;
+        s.dizzyUntil = Math.max(s.time, s.dizzyUntil - 0.55);
+      }
       if (e.kind === "coin" && (fever || e.star)) {
         // Once placed, only a moving train can change the clearance.
         const check = !e.star || (movingLanes & (1 << e.lane));
@@ -934,6 +1002,7 @@ function advance(s: SimState, dt: number): void {
       if (side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side)) {
         // Reject lateral penetration and let normal lane movement carry the runner back.
         s.x = center + Math.sign(side) * Math.max(Math.abs(side), halfWidth + 0.001);
+        if (solo?.lateralVelocity !== undefined) solo.lateralVelocity = 0;
         s.lane = Math.max(0, Math.min(LANES.length - 1, e.lane + Math.sign(side)));
       }
       continue;
@@ -953,6 +1022,7 @@ function advance(s: SimState, dt: number): void {
       const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;
       if (alreadyAlongside && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) {
         s.x = oldX;
+        if (solo?.lateralVelocity !== undefined) solo.lateralVelocity = 0;
         // Keep a rising side jump against the wall until the feet clear the roof.
         if (s.vy > 0) continue;
         s.lane = e.lane + Math.sign(oldX - center);

@@ -63,7 +63,8 @@ function Stepper({
   factor,
   title, rankedStep,
   hideCosmetics,
-}: Shared & { hideCosmetics?: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
+  cameraShake,
+}: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
   const player = useRef<Group>(null);
   const shield = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
@@ -73,6 +74,7 @@ function Stepper({
   const starHeight = badges ? 2.65 + badges * 0.32 : 2.36;
   const motion = useRef<Motion>({ mode: "idle", speed: 0 });
   const camX = useRef(0);
+  const shake = useRef(0);
   const lastX = useRef<{ sim: SimState | null; x: number }>({ sim: null, x: 0 });
   const camLift = useRef(0);
   const menuTime = useRef(0);
@@ -102,9 +104,11 @@ function Stepper({
       const airborne = !grounded(s);
       const collected = s.solo?.stars;
       const bursts = s.solo?.bursts;
+      const recoverAt = s.dizzyUntil;
       if (rankedStep) rankedStep(dt, actions.current);
       else step(s, dt);
       actions.current.length = 0;
+      if (cameraShake && (s.dizzyUntil > recoverAt || (s.dead && s.cause !== "coin"))) shake.current = 0.18;
       if (s.solo?.stars !== collected) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
       if (s.solo?.bursts !== bursts) emitSparks(effects, s.x, s.y + 0.8, 0, false, "land");
       if (s.solo && !s.dead && grounded(s)) {
@@ -207,7 +211,9 @@ function Stepper({
       const lift = Math.max(0, Math.min(7.5, s.y - 1.45));
       camLift.current += (lift - camLift.current) * (1 - Math.exp(-10 * dt));
     }
-    camera.position.set(camX.current, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
+    shake.current = cameraShake ? Math.max(0, shake.current - dt) : 0;
+    const bump = Math.sin(clock.elapsedTime * 92) * shake.current * 0.35;
+    camera.position.set(camX.current + bump, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
     LOOK.set(camX.current * 0.85, 1.5 + camLift.current, -9);
     camera.lookAt(LOOK);
     if (launching) {
@@ -218,7 +224,10 @@ function Stepper({
       // Visual hop only. Physics and the clock start after landing.
       const hop = Math.max(0, Math.min(1, (t - 0.14) / 0.72));
       m.mode = hop > 0 && hop < 1 ? "air" : "run";
-      player.current?.position.set(launch.x * (1 - ease), 2.6 * hop * (1 - hop), 0);
+      const style = getSkin(skinId).style;
+      const lift = style === "robot" || style === "astro" ? 1.7 : style === "cosmic" || style === "ninja" ? 3.5 : 2.6;
+      m.lean = style === "ninja" ? 0.32 * Math.sin(Math.PI * hop) : 0;
+      player.current?.position.set(launch.x * (1 - ease), lift * hop * (1 - hop), 0);
       if (t === 1) {
         launch.start = -1;
         onLaunched();
@@ -345,7 +354,7 @@ export default function GameCanvas(
       >
         <AdaptiveGraphics enabled={!!adaptiveGraphics && !low} phase={props.phase} onChange={setReduced} />
         <Renderer settings={batterySaver ? { ...props.settings, limit: 30 } : props.settings} fps={props.fps} />
-        <Stepper {...props} hideCosmetics={!!hideCosmetics} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
+        <Stepper {...props} hideCosmetics={!!hideCosmetics} cameraShake={!!props.settings.cameraShake} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
         <Entities sim={props.sim} map={props.map} low={low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />

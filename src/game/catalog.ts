@@ -15,6 +15,7 @@ export interface SkinRow {
 }
 
 export const SKIN_CATALOG: SkinRow[] = [
+  { id: "sentinela-da-pista", name: "Sentinela da Pista", price: 0, sort: 34, purchasable: false, rarity: "Rara" },
   { id: "corredor", name: "Corredor", price: 0, sort: 1, purchasable: true },
   { id: "kage", name: "KAGE", price: 10000, sort: 3, purchasable: true },
   { id: "enaljack", name: "ENALJACK", price: 25000, sort: 6, purchasable: true },

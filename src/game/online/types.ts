@@ -37,6 +37,8 @@ export interface DuelRoom {
   map: MapRow;
   createdAt: number;
   startAt?: number;
+  mapVotes?: Record<string, "room" | "central">;
+  spectateConsent?: Record<string, boolean>;
   players: Record<string, DuelPlayer>;
   states?: Record<string, GhostState>;
   result?: { winner: string; bonus: number; status: "paid" | "draw" };

@@ -43,11 +43,21 @@ function roomError(error: unknown, action: "criar" | "entrar") {
 export async function createRoom(uid: string, player: DuelPlayer, map: MapRow) {
   await checkRoomAuthentication(uid);
   try {
+    let deniedRead: Error | undefined;
     for (let tries = 0; tries < 12; tries++) {
       const code = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 9000));
       const target = ref(realtime(), `duels/${code}`);
       // Avoid writing to an existing room, which the rules correctly forbid.
-      if ((await get(target)).exists()) continue;
+      try {
+        if ((await get(target)).exists()) continue;
+      } catch (error) {
+        // An existing started room is readable only by its players.
+        if (error instanceof Error && /permission.denied/i.test(error.message)) {
+          deniedRead = error;
+          continue;
+        }
+        throw error;
+      }
       let result;
       try {
         result = await runTransaction(
@@ -66,12 +76,16 @@ export async function createRoom(uid: string, player: DuelPlayer, map: MapRow) {
         );
       } catch (error) {
         // Another player may have claimed the code between the read and transaction.
-        if ((await get(target)).exists()) continue;
+        const collision = await get(target).then(snapshot => snapshot.exists(), readError => {
+          if (readError instanceof Error && /permission.denied/i.test(readError.message)) return true;
+          throw readError;
+        });
+        if (collision) continue;
         throw error;
       }
       if (result.committed) return code;
     }
-    throw new Error("Não há código livre agora. Tente novamente.");
+    throw deniedRead ?? new Error("Não há código livre agora. Tente novamente.");
   } catch (error) {
     throw roomError(error, "criar");
   }

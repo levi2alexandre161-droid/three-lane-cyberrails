@@ -11,7 +11,7 @@ export const RANKS = [
   { name: "Lenda", min: 40000, color: "#ffe39a" },
 ] as const;
 
-export const MODES = ["online", "easy", "medium", "hard"] as const;
+export const MODES = ["online", "easy", "medium", "hard", "tournament"] as const;
 export type RankedMode = (typeof MODES)[number];
 export type Outcome = "win" | "loss" | "draw";
 export const RANKED_HZ = 60;
@@ -27,7 +27,7 @@ export function rankedOutcome(player: number, opponent: number): Outcome {
 }
 
 export function rankedDelta(mode: RankedMode, outcome: Outcome, points: number, paid = true) {
-  if (!paid || outcome === "draw" || mode === "easy") return 0;
+  if (!paid || outcome === "draw" || mode === "easy" || mode === "tournament") return 0;
   if (outcome === "loss") return mode === "medium" ? 0 : -Math.min(80, points);
   return mode === "medium" ? 25 : 200;
 }
@@ -43,6 +43,10 @@ export function encodeMove(tick: number, action: Action) {
 }
 
 export function replayRanked(seed: number, ticks: number, moves: string): number | null {
+  return inspectRankedReplay(seed, ticks, moves)?.ticks ?? null;
+}
+
+export function inspectRankedReplay(seed: number, ticks: number, moves: string) {
   if (
     !Number.isInteger(ticks) ||
     ticks < 1 ||
@@ -52,6 +56,7 @@ export function replayRanked(seed: number, ticks: number, moves: string): number
   )
     return null;
   const state = createSim(seed);
+  const avoided = new Set<number>();
   let next = 0;
   let at = moves ? parseInt(moves.slice(0, 3), 36) : Infinity;
   for (let tick = 0; tick < ticks; tick++) {
@@ -62,13 +67,34 @@ export function replayRanked(seed: number, ticks: number, moves: string): number
       at = next < moves.length ? parseInt(moves.slice(next, next + 3), 36) : Infinity;
       if (at <= tick) return null;
     }
+    const lane = state.lane;
+    const jumping = state.vy;
+    const sliding = state.slideT;
+    const threat = action && state.entities.find(entity =>
+      entity.lane === lane && !entity.broken && entity.kind !== "coin" && entity.kind !== "token" &&
+      !entity.ramp && entity.z + entity.len / 2 < -2 &&
+      entity.z + entity.len / 2 > -state.speed * 0.45);
     tickRanked(state, action);
+    if (threat && !state.dead && (state.lane !== lane || state.vy > jumping + 0.5 || state.slideT > sliding + 0.05))
+      avoided.add(threat.id);
     if (state.dead && tick !== ticks - 1) return null;
   }
-  return next === moves.length && (state.dead || ticks === RANKED_LIMIT) ? ticks : null;
+  return next === moves.length && (state.dead || ticks === RANKED_LIMIT)
+    ? { ticks, distance: Math.floor(state.distance), precision: avoided.size } : null;
 }
 
-type BotDifficulty = Exclude<RankedMode, "online">;
+export type BotDifficulty = "easy" | "medium" | "hard";
+
+export function isBotMode(mode: string): mode is BotDifficulty {
+  return mode === "easy" || mode === "medium" || mode === "hard";
+}
+
+export function recordedMove(moves: string, at: number, cursor: { offset: number }): Action | undefined {
+  if (cursor.offset >= moves.length || parseInt(moves.slice(cursor.offset, cursor.offset + 3), 36) !== at) return;
+  const action = RANKED_ACTIONS[Number(moves[cursor.offset + 3])];
+  cursor.offset += 4;
+  return action;
+}
 
 function repositionRival(
   state: SimState,

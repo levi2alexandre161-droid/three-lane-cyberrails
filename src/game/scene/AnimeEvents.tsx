@@ -145,9 +145,9 @@ export function AnimeEvents({
       }
     }
     if (kind === "rift" && rings.current) for (let side = -1; side <= 1; side += 2) {
-      dummy.position.set(side * 7.2, 2.5, -24);
-      dummy.rotation.set(0, side * 0.34, age * 0.6);
-      dummy.scale.set(1.45, 2.15, 0.8);
+      dummy.position.set(0, 4.1, -62 + age * 8 + side * 1.6);
+      dummy.rotation.set(0, 0, age * 0.16 * side);
+      dummy.scale.set(8.8, 5.4, 0.55);
       dummy.updateMatrix();
       rings.current.setMatrixAt(side === 1 ? 1 : 0, dummy.matrix);
     }

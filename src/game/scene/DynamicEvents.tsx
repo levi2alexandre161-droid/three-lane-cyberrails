@@ -69,6 +69,15 @@ export function DynamicEvents({ sim, phase, map, clock, banner, factor }: {
         place(body, x, y, z, 2.3, 0.08, 0.15);
         place(trim, x, y - 0.18, z, 0.65, 0.08, 0.4);
         place(beam, x, y / 2, z, 2.5, y - 0.3, 2.5);
+        const side = i % 2 ? 1 : -1;
+        const robotX = side * (6.4 + Math.sin(age * 1.6 + i) * 0.4);
+        const robotZ = -18 - i * 16 + (age * 1.8 % 12);
+        place(body, robotX, 1.1, robotZ, 0.75, 0.72, 0.6);
+        place(body, robotX, 1.67, robotZ, 0.55, 0.4, 0.58);
+        const stride = Math.sin(age * 9 + i) * 0.17;
+        place(body, robotX - 0.22, 0.38, robotZ + stride, 0.22, 0.65, 0.27);
+        place(body, robotX + 0.22, 0.38, robotZ - stride, 0.22, 0.65, 0.27);
+        place(trim, robotX, 1.7, robotZ + 0.32, 0.4, 0.09, 0.05);
       }
     }
     if (kind === "express") {
@@ -117,7 +126,7 @@ export function DynamicEvents({ sim, phase, map, clock, banner, factor }: {
     warm.current++;
   });
   return <group name="dynamic-events" visible={factor > 0}>
-    <instancedMesh ref={bodies} name="event-vehicles" args={[undefined, undefined, 12]} frustumCulled={false}>
+    <instancedMesh ref={bodies} name="event-vehicles" args={[undefined, undefined, 20]} frustumCulled={false}>
       <boxGeometry /><meshBasicMaterial color={map.train_color} transparent depthWrite={false} />
     </instancedMesh>
     <instancedMesh ref={trims} name="event-neon" args={[undefined, undefined, 18]} frustumCulled={false}>

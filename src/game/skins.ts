@@ -33,6 +33,7 @@ export interface SkinDef {
 
 // The characters. Names and prices live in the database (table skins).
 export const SKINS: Record<string, SkinDef> = {
+  "sentinela-da-pista": { id: "sentinela-da-pista", style: "robot", tagline: "Desbloqueie ao percorrer 2.000 m em disputas ranqueadas competitivas.", body: "#18322b", limbs: "#364942", head: "#a7b6a1", accent: "#d4ff53", shoes: "#1d241f" },
   ...Object.fromEntries(Object.entries(PROFILES).map(([id,p])=>[id,{id,style:"cosmic",body:p.base,limbs:id==="nove-caudas"?"#243957":p.base,head:id==="nove-caudas"?"#be7756":p.base,accent:p.color,shoes:p.color,tagline:p.name+" · "+p.rarity} satisfies SkinDef])),
   "tung-tung-sahur": { id: "tung-tung-sahur", style: "viral", tagline: "Madeira esculpida, olhos expressivos e taco na mão direita.", body: "#a86536", limbs: "#94542d", head: "#bd804d", accent: "#674025", shoes: "#704326" },
   "skibidi-toilet": { id: "skibidi-toilet", style: "viral", tagline: "Mecha de porcelana brilhante com juntas metálicas.", body: "#fffefa", limbs: "#cbd5df", head: "#dfa772", accent: "#778ca3", shoes: "#f8fafc" },

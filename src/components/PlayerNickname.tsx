@@ -4,6 +4,7 @@ import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { hybridRequest } from "@/lib/hybrid-backend";
+import { ProfileVisibility } from "./CommunityTools";
 
 export function PlayerNickname({ uid, name }: { uid: string; name: string }) {
   const cache = useQueryClient();
@@ -45,6 +46,7 @@ export function PlayerNickname({ uid, name }: { uid: string; name: string }) {
         {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
         <Button type="submit" variant="hero" disabled={busy}>{busy ? "Salvando…" : "Salvar apelido"}</Button>
       </form>
+      <ProfileVisibility uid={uid} enabled={open} />
     </DialogContent>
   </Dialog>;
 }

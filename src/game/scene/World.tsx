@@ -7,6 +7,7 @@ import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { LANES, type SimState } from "../sim/sim";
 import { MetroArchitecture } from "./MetroArchitecture";
+import { TrackTransitions } from "./TrackTransitions";
 import { buildingTextures, trackTexture } from "./textures";
 
 const TRACK_LEN = 280;
@@ -245,6 +246,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         />
       </instancedMesh>}
       {isMetro && <MetroArchitecture sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
+      {!isMetro && !isNatal && <TrackTransitions sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
 
       {/* Telhados triangulares nevados nas casas de Natal */}
       {isNatal && (
