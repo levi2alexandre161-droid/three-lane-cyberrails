@@ -1,8 +1,13 @@
-import { useEffect, useMemo } from "react";
-import { Shape } from "three";
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { Shape, type Group } from "three";
 import { hoverboardDeckTexture } from "./textures";
 
 export function RocketModel({ flying = false }: { flying?: boolean }) {
+  const exhaust = useRef<Group>(null);
+  useFrame(({ clock }) => {
+    if (exhaust.current) exhaust.current.scale.y = 1 + Math.sin(clock.elapsedTime * 21) * 0.12;
+  });
   return <group rotation-z={flying ? 0 : -0.28}>
     <mesh>
       <cylinderGeometry args={[0.14, 0.095, 0.54, 8]} />
@@ -20,10 +25,16 @@ export function RocketModel({ flying = false }: { flying?: boolean }) {
       <boxGeometry args={[0.09, 0.26, 0.12]} />
       <meshStandardMaterial color="#6259c7" />
     </mesh>)}
-    {flying && <mesh position-y={-0.62} rotation-z={Math.PI}>
-      <coneGeometry args={[0.11, 0.64, 8]} />
-      <meshBasicMaterial color="#fb9b35" transparent opacity={0.78} />
-    </mesh>}
+    {flying && <group ref={exhaust} position-y={-0.22}>
+      <mesh position-y={-0.36} rotation-z={Math.PI}>
+        <coneGeometry args={[0.115, 0.72, 8]} />
+        <meshBasicMaterial color="#ff822f" transparent opacity={0.84} depthWrite={false} />
+      </mesh>
+      <mesh position-y={-0.18} rotation-z={Math.PI}>
+        <coneGeometry args={[0.084, 0.36, 8]} />
+        <meshBasicMaterial color="#fff1a9" />
+      </mesh>
+    </group>}
   </group>;
 }
 

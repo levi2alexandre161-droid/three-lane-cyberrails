@@ -29,13 +29,13 @@ export function TrackTransitions({ sim, factor }: { sim: { current: SimState }; 
   });
   return <>
     <group ref={gate} visible={false}>
-      <mesh position={[0, 7.6, 0]} scale={[16, 0.6, 1.2]}>
+      <mesh position={[0, 9.6, 0]} scale={[16, 0.6, 1.2]}>
         <boxGeometry /><meshLambertMaterial color="#22233e" />
       </mesh>
-      {[-1, 1].map(side => <mesh key={side} position={[side * 8, 3.8, 0]} scale={[0.72, 7.6, 1.2]}>
+      {[-1, 1].map(side => <mesh key={side} position={[side * 8, 4.8, 0]} scale={[0.72, 9.6, 1.2]}>
         <boxGeometry /><meshLambertMaterial color="#22233e" />
       </mesh>)}
-      <mesh position={[0, 7.29, 0.65]} scale={[14, 0.18, 0.05]}>
+      <mesh position={[0, 9.29, 0.65]} scale={[14, 0.18, 0.05]}>
         <boxGeometry /><meshBasicMaterial ref={lights} color="#ac8aff" transparent />
       </mesh>
     </group>

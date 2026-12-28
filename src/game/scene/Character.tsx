@@ -48,6 +48,7 @@ export interface Motion {
   roll?: number;
   lean?: number;
   rocketPose?: boolean;
+  rocketTime?: number;
   boardPose?: boolean;
 }
 
@@ -196,9 +197,12 @@ export function Character({
     let lean = 0;
     let lift = 0;
     if (m.rocketPose) {
+      const flightTime = m.rocketTime ?? 0;
+      const sway = Math.sin(flightTime * 7);
+      const launchKick = Math.sin(Math.min(1, flightTime / 0.6) * Math.PI);
       la = ra = -Math.PI + 0.18;
-      ll = 0.31;
-      rl = -0.36;
+      ll = -0.22 + sway * 0.13 - launchKick * 0.62;
+      rl = -0.37 - sway * 0.13 - launchKick * 0.36;
     } else if (m.boardPose && (m.mode === "run" || m.mode === "idle")) {
       la = -0.55;
       ra = 0.47;

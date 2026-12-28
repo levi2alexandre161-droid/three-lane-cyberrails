@@ -306,7 +306,8 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         }
       } else if (coinMesh && ci < COINS) {
         dummy.position.set(x, e.y ?? COIN_Y + Math.sin(spin * 0.5 + e.id) * 0.06, e.z);
-        dummy.rotation.set(Math.PI / 2, 0, spin + e.id);
+        const angle = e.airborneCoin ? 0.72 * Math.sin(spin * 0.8 + e.id * 0.24) : spin + e.id;
+        dummy.rotation.set(Math.PI / 2, 0, angle);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
         coinMesh.setMatrixAt(ci++, dummy.matrix);

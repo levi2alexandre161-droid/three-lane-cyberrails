@@ -178,16 +178,36 @@ function Stepper({
       }
     }
     const showGear = !s.dead && (phase.current === "running" || phase.current === "paused");
+    const flight = s.solo?.rocketLaunch;
+    const flightTime = flight ? s.time - flight.at : 0;
+    const sinceRelease = s.time - (s.solo?.rocketUntil ?? 0);
     m.rocketPose = showGear && (s.solo?.rocketUntil ?? 0) > s.time;
+    m.rocketTime = flightTime;
     m.boardPose = showGear && !m.rocketPose && (s.solo?.boardUntil ?? 0) > s.time;
-    if (rocketGear.current) rocketGear.current.visible = m.rocketPose;
+    if (rocketGear.current) {
+      const releasing = showGear && !!flight && sinceRelease >= 0 && sinceRelease < 0.38;
+      rocketGear.current.visible = m.rocketPose || releasing;
+      if (m.rocketPose && flight) {
+        const grab = Math.min(1, flightTime / 0.3);
+        const remaining = (1 - grab) ** 3;
+        rocketGear.current.position.set((flight.x - s.x) * remaining,
+          (flight.y - s.y - 2.52) * remaining, (flight.z + 0.5) * remaining);
+        rocketGear.current.rotation.x = -remaining * 0.44;
+        rocketGear.current.scale.setScalar(1 - remaining * 0.31);
+      } else if (releasing) {
+        const release = sinceRelease / 0.38;
+        rocketGear.current.position.set(0, release * 1.1, -release * 4.6);
+        rocketGear.current.rotation.x = -release * 0.38;
+        rocketGear.current.scale.setScalar(1 - release * release * 0.65);
+      }
+    }
     if (boardGear.current) {
       boardGear.current.visible = m.boardPose;
       boardGear.current.rotation.z = (m.lean ?? 0) * 0.8;
     }
     if (rideRig.current) {
-      const target = m.rocketPose ? (m.lean ?? 0) * 2.25 + Math.sin(s.time * 8) * 0.024 : 0;
-      rideRig.current.rotation.z += (target - rideRig.current.rotation.z) * (1 - Math.exp(-22 * dt));
+      const target = m.rocketPose ? (m.lean ?? 0) * 2.05 + Math.sin(flightTime * 7) * 0.025 : 0;
+      rideRig.current.rotation.z += (target - rideRig.current.rotation.z) * (1 - Math.exp(-16 * dt));
     }
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
@@ -230,7 +250,7 @@ function Stepper({
     shake.current = cameraShake ? Math.max(0, shake.current - dt) : 0;
     const bump = Math.sin(clock.elapsedTime * 92) * shake.current * 0.35;
     camera.position.set(camX.current + bump, (portrait ? 4.9 : 4.2) + camLift.current, portrait ? 7.6 : 7);
-    LOOK.set(camX.current * 0.85, 1.5 + camLift.current, -9);
+    LOOK.set(camX.current * 0.85, 1.5 + camLift.current + (m.rocketPose ? Math.min(0.65, camLift.current * 0.16) : 0), -9);
     camera.lookAt(LOOK);
     if (launching) {
       const t = Math.min(1, (clock.elapsedTime - launch.start) / 0.8);

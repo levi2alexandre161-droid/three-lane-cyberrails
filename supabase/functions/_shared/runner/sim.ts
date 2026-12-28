@@ -49,6 +49,7 @@ export const TRAINING_LABELS = { nerdola: "Nerdola", rows: "Três fileiras", "ro
 export type TrainingMode = keyof typeof TRAINING_LABELS;
 const BOARD_DURATION = 12;
 const ROCKET_DURATION = 6;
+const ROCKET_HEIGHT = 5.4;
 
 export interface Entity {
   id: number;
@@ -71,6 +72,7 @@ export interface Entity {
   trainHeight?: number | undefined;
   signalGate?: boolean | undefined;
   jumpableBar?: boolean | undefined;
+  airborneCoin?: boolean | undefined;
 }
 
 export function trainHeight(entity: Entity) {
@@ -100,6 +102,7 @@ interface SoloState {
   boardUsed: boolean;
   boardUntil: number;
   rocketUntil: number;
+  rocketLaunch?: { at: number; x: number; y: number; z: number; height: number };
   nextRocketAt: number;
   shieldContact?: number | undefined;
   boardContact?: number | undefined;
@@ -312,6 +315,7 @@ function add(
   entity.trainHeight = undefined;
   entity.signalGate = undefined;
   entity.jumpableBar = undefined;
+  entity.airborneCoin = undefined;
   entity.y = entity.platform = entity.ramp = undefined;
   entity.contacted = entity.broken = entity.star = entity.wall = false;
   entity.carrier = undefined;
@@ -325,6 +329,32 @@ function accelerationFor(s: SimState) {
 
 function speedAt(s: SimState, time: number) {
   return Math.min(MAX_SPEED, BASE_SPEED + accelerationFor(s) * time) * s.speedMul;
+}
+
+function startRocket(s: SimState, solo: SoloState, pickup: Entity) {
+  pickup.broken = true;
+  solo.rocketUntil = s.time + ROCKET_DURATION;
+  solo.rocketLaunch = { at: s.time, x: LANES[pickup.lane]!, y: pickup.y ?? COIN_Y, z: pickup.z, height: s.y };
+  s.onTrain = false;
+  solo.roof = false;
+  solo.slope = 0;
+  s.slideT = 0;
+
+  // Each group fills just one of the three lanes. The first group is off the launch lane.
+  const order = s.lane === 0 ? [1, 2, 0] : s.lane === 1 ? [0, 1, 2] : [1, 0, 2];
+  const speedCapAt = (MAX_SPEED - BASE_SPEED) / SOLO_ACCEL;
+  for (let row = 0; row < 4; row++) {
+    const line = s.nextId;
+    const lane = order[row % order.length]!;
+    for (let i = 0; i < 5; i++) {
+      const after = 1.12 + row * 1.16 + i * 0.125;
+      const acceleratingFor = Math.max(0, Math.min(after, speedCapAt - s.time));
+      const distance = s.speed * after + SOLO_ACCEL * s.speedMul * acceleratingFor * (after - acceleratingFor / 2);
+      const coin = add(s, "coin", lane, -distance, COIN_R * 2, 0, line, 0);
+      coin.y = ROCKET_HEIGHT + 0.85;
+      coin.airborneCoin = true;
+    }
+  }
 }
 
 // Solve distance = v*t + a*t²/2, then coast at the map's speed cap.
@@ -987,7 +1017,11 @@ function advance(s: SimState, dt: number): void {
   s.x += Math.abs(dx) <= maxStep ? dx : Math.sign(dx) * maxStep;
   const flying = !!solo && solo.rocketUntil > s.time;
   if (flying) {
-    s.y = Math.min(5.4, s.y + dt * 12);
+    const launch = solo.rocketLaunch;
+    if (launch) {
+      const rise = Math.min(1, (s.time - launch.at) / 0.74);
+      s.y = launch.height + (ROCKET_HEIGHT - launch.height) * rise * rise * (3 - 2 * rise);
+    }
     s.vy = 0;
     s.onTrain = false;
     s.slideT = 0;
@@ -1046,14 +1080,11 @@ function advance(s: SimState, dt: number): void {
       solo.boardContact = undefined;
     for (const e of s.entities) {
       if (e.kind === "rocket") {
-        if (!e.broken && !distant(e) && hits(s, e)) {
-          e.broken = true;
-          solo.rocketUntil = s.time + ROCKET_DURATION;
-          s.onTrain = false;
-          solo.roof = false;
-          solo.slope = 0;
-          s.slideT = 0;
-        }
+        if (!flying && !e.broken && !distant(e) && hits(s, e)) startRocket(s, solo, e);
+        continue;
+      }
+      if (e.airborneCoin && solo.rocketUntil <= s.time) {
+        e.broken = true;
         continue;
       }
       if (e.signalGate) {
@@ -1091,12 +1122,13 @@ function advance(s: SimState, dt: number): void {
     if (e.broken || e.star || e.kind === "token" || e.kind === "rocket" || distant(e) || !hits(s, e)) continue;
     if (solo) {
       if (e.id === solo.shieldContact || e.id === solo.boardContact) continue;
-      if (solo.rocketUntil > s.time) {
+      const inFlight = solo.rocketUntil > s.time;
+      if (inFlight && !e.airborneCoin) {
         if (e.kind === "coin") e.broken = true;
         continue;
       }
       const shield = shieldTime(s) > 0;
-      const board = solo.boardUntil > s.time;
+      const board = !inFlight && solo.boardUntil > s.time;
       if (e.kind === "coin" && (shield || board)) {
         e.broken = true;
         if (shield) consumeShield(s, solo);

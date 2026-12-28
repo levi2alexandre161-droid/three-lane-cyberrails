@@ -398,10 +398,10 @@ describe("solo formations", () => {
     // Sample every physics tick: a shield can break and recycle a train within one 30 Hz frame.
     for (let i = 0; i < 7200; i++) {
       if (next !== s.nextId) {
-        const row = s.entities.filter((e) => e.id >= next);
+        const row = s.entities.filter((e) => e.id >= next && !e.airborneCoin);
         next = s.nextId;
-        group++;
-        occupied.set(group, new Set(row.filter((e) => e.kind !== "token" && e.kind !== "rocket").map((e) => e.lane)).size);
+        if (row.length) group++;
+        if (row.length) occupied.set(group, new Set(row.filter((e) => e.kind !== "token" && e.kind !== "rocket").map((e) => e.lane)).size);
         for (const e of row) groups.set(e.id, group);
         for (let lane = 0; lane < 3; lane++) {
           const coins = row.filter((e) => e.lane === lane && e.kind === "coin" && !e.carrier);
@@ -423,7 +423,7 @@ describe("solo formations", () => {
         }
       }
       for (const e of s.entities) {
-        if (e.kind === "rocket") continue;
+        if (e.kind === "rocket" || e.airborneCoin) continue;
         if (e.z + e.len / 2 + (e.ramp ?? 0) < -0.3 || e.z - e.len / 2 > 0.3) continue;
         const current = groups.get(e.id)!;
         if (previous && previous !== current) {

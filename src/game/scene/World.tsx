@@ -115,10 +115,10 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     for (let i = 0; i < GANTRIES; i++) {
       const at = i * GANTRY_GAP;
       for (const side of [-1, 1]) pillars.push({
-        at, position: [side * 4.6, 3.6, 0], scale: [0.3, 6.2, 0.3], color: "#ffffff",
+        at, position: [side * 4.6, 5, 0], scale: [0.3, 9, 0.3], color: "#ffffff",
       });
-      beams.push({ at, position: [0, 6.6, 0], scale: [9.5, 0.35, 0.35], color: "#ffffff" });
-      (i % 2 ? odd : even).push({ at, position: [0, 6.38, 0], scale: [9, 0.08, 0.12], color: "#ffffff" });
+      beams.push({ at, position: [0, 9.4, 0], scale: [9.5, 0.35, 0.35], color: "#ffffff" });
+      (i % 2 ? odd : even).push({ at, position: [0, 9.18, 0], scale: [9, 0.08, 0.12], color: "#ffffff" });
     }
     return { pillars, beams, even, odd };
   }, []);

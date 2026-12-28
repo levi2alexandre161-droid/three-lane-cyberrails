@@ -294,6 +294,40 @@ describe("solo event mechanics", () => {
     tick(s, 390);
     expect(s.y).toBe(0);
     expect(s.dead).toBe(false);
+    expect(s.entities.some(e => e.airborneCoin)).toBe(false);
+  });
+
+  it.each([0.7, 1, 1.6])("gives every sky row a dodge path at map speed %sx", speed => {
+    const s = createSoloSim(19, speed, false);
+    s.nextSpawnAt = Infinity;
+    put(s, "rocket", 0.8);
+    tick(s, 1);
+    const coins = s.entities.filter(e => e.airborneCoin);
+    expect(coins).toHaveLength(20);
+    for (let group = 0; group < 4; group++) {
+      const row = coins.slice(group * 5, group * 5 + 5);
+      expect(new Set(row.map(coin => coin.lane)).size).toBe(1);
+      expect(row.every(coin => coin.y! > TRAIN_H)).toBe(true);
+    }
+    while (!s.dead && s.time <= s.solo!.rocketUntil) {
+      const next = s.entities.find(e => e.airborneCoin && !e.broken && e.z <= 0.68);
+      if (next?.lane === s.lane && next.z >= -s.speed * 0.32)
+        applyAction(s, s.lane === 0 ? "right" : "left");
+      tick(s, 1);
+    }
+    expect(s.noCoinTime).toBeUndefined();
+    expect(s.dead).toBe(false);
+  });
+
+  it("registers a hit on a sky coin without ending the rocket flight", () => {
+    const s = course();
+    put(s, "rocket", 0.8);
+    tick(s, 1);
+    applyAction(s, "left");
+    tick(s, 90);
+    expect(s.noCoinTime).toBeDefined();
+    expect(s.solo!.rocketUntil).toBeGreaterThan(s.time);
+    expect(s.dead).toBe(false);
   });
 });
 

@@ -440,7 +440,7 @@ export function Game() {
         if (mounted || prev.event !== kind || prev.remaining !== remaining) {
           prev.event = kind;
           prev.remaining = remaining;
-          eventHud.current.textContent = kind === "rocket" ? `Foguete · ${remaining} s` : kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
+          eventHud.current.textContent = kind === "rocket" ? `Foguete · ${remaining} s · Desvie das moedas` : kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
         }
         const score = Math.floor(points);
         const tokenNotice = tokens > 0 && s.time - tokens * 20 < 2.5;
