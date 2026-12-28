@@ -135,9 +135,10 @@ try {
     stage = "ONLINE_SYNC";
     const sync = await call("online.sync", { session: sessionId, status: "lobby" });
     if (!sync.ok) throw Error("HTTP_" + sync.status);
-    const summary = await sync.json();
-    if (!(Number.isInteger(summary.total) && summary.total >= 1) || !Array.isArray(summary.invites))
-      throw Error("INVALID_ONLINE_SUMMARY");
+    const summary = await sync.json().catch(() => null);
+    if (!summary || !Array.isArray(summary.invites)) throw Error("INVALID_ONLINE_SUMMARY");
+    if (!Number.isInteger(summary.total)) throw Error("INVALID_ONLINE_COUNT");
+    if (summary.total < 1) throw Error("ONLINE_COUNT_MISSING");
     async function directory() {
       const response = await call("online.directory", { search: uid.slice(0, 24) });
       if (!response.ok) throw Error("HTTP_" + response.status);
@@ -196,7 +197,7 @@ try {
 
 } catch (e) {
   failed = true;
-  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE|INVALID_RANKED_(RESULT|RETRY|STATS)|INVALID_MATCH|INVALID_PROGRESSION|INVALID_TOURNAMENT|INVALID_REPLAY|INVALID_VISIBILITY|INVALID_PRESET|INVALID_RUN_HISTORY)$/.test(e.message)
+  const detail = /^(HTTP_[0-9]{3}|NONEMPTY_TEST_PROFILE|WRONG_DATABASE|WRONG_REWARD|WRONG_DUPLICATE_STATUS|WRONG_FINAL_BALANCE|INVALID_RANKED_(RESULT|RETRY|STATS)|INVALID_MATCH|INVALID_PROGRESSION|INVALID_TOURNAMENT|INVALID_REPLAY|INVALID_VISIBILITY|INVALID_PRESET|INVALID_RUN_HISTORY|INVALID_ONLINE_(SUMMARY|COUNT)|ONLINE_(COUNT_MISSING|PLAYER_MISSING|PLAYER_STILL_LISTED))$/.test(e.message)
     ? e.message : /^[0-9A-Z]{5}$/.test(e.code ?? "") ? "SQLSTATE_" + e.code : "CHECK_FAILED";
   console.error("::error::" + stage + " " + detail);
 } finally {

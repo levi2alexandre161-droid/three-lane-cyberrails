@@ -66,7 +66,7 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
 
   async function summary() {
     const [count] = await tx`select count(*)::int as total from cyberrails_game.ranking_cache c
-      where c.id >= ${presencePrefix} and c.id < 'online:presence;'
+      where starts_with(c.id, ${presencePrefix})
         and (c.original_fields->'expires'->>'integerValue')::bigint > ${now}
         and not exists (select 1 from cyberrails_game.game_suspensions s
           where s.id=c.original_fields->'uid'->>'stringValue')`;
@@ -77,9 +77,9 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
         c.original_fields->'match'->>'stringValue' as match,
         p.display_name as name
       from cyberrails_game.ranking_cache c join cyberrails_game.profiles p
-        on p.uid = case when c.id >= ${incoming} and c.id < ${incoming + "~"}
+        on p.uid = case when starts_with(c.id, ${incoming})
           then c.original_fields->'from'->>'stringValue' else c.original_fields->'to'->>'stringValue' end
-      where ((c.id >= ${incoming} and c.id < ${incoming + "~"}) or (c.id >= ${outgoing} and c.id < ${outgoing + "~"}))
+      where (starts_with(c.id, ${incoming}) or starts_with(c.id, ${outgoing}))
         and (c.original_fields->'expires'->>'integerValue')::bigint > ${now}
         and c.original_fields->'state'->>'stringValue' in ('pending','accepted')
         and not exists(select 1 from cyberrails_game.game_suspensions s where s.id=p.uid)
@@ -120,7 +120,7 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
         coalesce((p.original_fields->'competitive'->'mapValue'->'fields'->'points'->>'integerValue')::int,0) as points,
         c.original_fields->'status'->>'stringValue' as status
       from cyberrails_game.ranking_cache c join cyberrails_game.profiles p on p.uid=c.original_fields->'uid'->>'stringValue'
-      where c.id >= ${presencePrefix} and c.id < 'online:presence;'
+      where starts_with(c.id, ${presencePrefix})
         and (c.original_fields->'expires'->>'integerValue')::bigint > ${now}
         and position(lower(${needle}) in lower(p.display_name)) > 0
         and not exists(select 1 from cyberrails_game.game_suspensions s where s.id=p.uid)
@@ -175,7 +175,7 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
     409, "Já existe um convite recente entre vocês.");
     const targetPrefix = inbox(other);
     const [pending] = await tx`select count(*)::int as total from cyberrails_game.ranking_cache
-      where id >= ${targetPrefix} and id < ${targetPrefix + "~"}
+      where starts_with(id, ${targetPrefix})
         and original_fields->'state'->>'stringValue'='pending'
         and (original_fields->'expires'->>'integerValue')::bigint > ${now}`;
     requireThat(pending?.total < 8, 409, "Esse jogador já tem muitos convites pendentes.");
