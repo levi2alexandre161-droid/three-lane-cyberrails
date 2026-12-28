@@ -201,7 +201,7 @@ export function GameSettings({
             </select>
           </label>
           <label className="flex items-center justify-between gap-3 text-sm">
-            Indicador WASD no Solo
+            Mostrar indicador WASD no Solo
             <input type="checkbox" className="size-5 shrink-0 accent-brand"
               checked={value.showWasd !== false} onChange={event => update({ showWasd: event.currentTarget.checked })} />
           </label>

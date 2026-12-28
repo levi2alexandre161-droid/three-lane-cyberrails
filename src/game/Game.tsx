@@ -259,7 +259,6 @@ export function Game() {
   const [settings, setSettings] = useState(readPreferences);
   const [hudLayout, setHudLayout] = useState(() => readHudLayout(settings.clockPhoto));
   const [hudSelection, setHudSelection] = useState<HudSelection | null>(null);
-  const [keyboardUsed, setKeyboardUsed] = useState(false);
   const [pressedKeys, setPressedKeys] = useState<ReadonlySet<WasdCode>>(() => new Set());
   const reading = useRef(clockReading(0, false));
   const { unlock, hit, soundFrame, shadow, muted, toggleSound } = useGameAudio(
@@ -624,9 +623,9 @@ export function Game() {
         return;
       }
       const code = e.code as WasdCode;
-      if (!duel.code && e.isTrusted && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (KEYS[e.code] || e.code === "Enter") setKeyboardUsed(true);
-        if (wasdCodes.includes(code)) setPressedKeys(previous => new Set(previous).add(code));
+      if (wasdCodes.includes(code)) {
+        if (!e.isTrusted || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (!duel.code && !e.repeat) setPressedKeys(previous => new Set(previous).add(code));
       }
       if (e.code === "KeyP" || e.code === "Escape") {
         if (duel.code) return;
@@ -783,7 +782,7 @@ export function Game() {
 
       {!duel.code && (phase === "paused" || (phase === "running" && !creatorRun?.cleanHud)) &&
         <SoloHud layout={hudLayout} onSave={setHudLayout} selection={hudSelection} onSelect={setHudSelection}
-          showKeys={keyboardUsed && settings.showWasd !== false} pressed={pressedKeys} clock={timeEl} reading={reading}
+          showKeys={settings.showWasd !== false} pressed={pressedKeys} clock={timeEl} reading={reading}
           offset={settings.hudOffset ?? 0} large={settings.hudSize === "large"} paused={phase === "paused"} />}
 
       {phase === "running" && !creatorRun?.cleanHud && (
