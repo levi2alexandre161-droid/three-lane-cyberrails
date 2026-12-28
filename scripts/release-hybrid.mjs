@@ -46,8 +46,10 @@ const v11 = {
 };
 const onlineBase = "934cd84c550a6b16322e05a5a5e985cd94139bf5";
 const onlineChanges = new Set(["cyberrails-api/community.ts", "cyberrails-api/players-online.ts", "cyberrails-api/ranked.ts"]);
+const baselineSource = (path) => execFileSync("git", ["show", onlineBase + ":supabase/functions/" + path]);
+const hashSource = (source) => createHash("sha256").update(source).digest("hex");
 const versions = {
-  online_update: { version: 13, hash: v11["index.ts"] },
+  online_update: { version: 13 },
   audit_update: { version: 12, hash: v11["index.ts"] },
   ranked_update: { version: 11, hash: v11["index.ts"] },
   complete_update: { version: 8, hash: v8["index.ts"] },
@@ -121,12 +123,12 @@ try {
   assert(entries.length === 1, "UNEXPECTED_ACTIVE_PACKAGE");
   const part = entries[0][1];
   const source = typeof part === "string" ? part : await part.text();
-  const activeHash = createHash("sha256").update(source).digest("hex");
-  assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
+  const expectedHash = onlineUpdate ? hashSource(baselineSource("cyberrails-api/index.ts")) : expected.hash;
+  assert(hashSource(source) === expectedHash, "ACTIVE_PACKAGE_CHANGED");
 
   const onlineReference = onlineUpdate ? Object.fromEntries(
     edgeFiles.filter(path => path !== "cyberrails-api/players-online.ts").map(path => [path.split("/").at(-1),
-      createHash("sha256").update(execFileSync("git", ["show", onlineBase + ":supabase/functions/" + path])).digest("hex")]),
+      hashSource(baselineSource(path))]),
   ) : null;
   const reference = onlineReference ?? (auditUpdate ? v12 : rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null);
   if (reference) {
@@ -217,7 +219,7 @@ try {
     for (const path of files) {
       const file = new URL("../supabase/functions/" + path, import.meta.url);
       const sourceFile = onlineUpdate && !onlineChanges.has(path)
-        ? execFileSync("git", ["show", onlineBase + ":supabase/functions/" + path]) : readFileSync(file);
+        ? baselineSource(path) : readFileSync(file);
       payload.append("file", new Blob([sourceFile], { type: "application/typescript" }), path);
     }
     const response = await fetch(`https://api.supabase.com/v1/projects/${project}/functions/deploy?slug=cyberrails-api`, {
