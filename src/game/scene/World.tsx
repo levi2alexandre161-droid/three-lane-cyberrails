@@ -1,18 +1,19 @@
 import { Environment, Lightformer, Stars } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { BoxGeometry, DynamicDrawUsage, MeshLambertMaterial, type HemisphereLight, MeshStandardMaterial, Color, Object3D, type Group, type InstancedMesh } from "three";
+import { useEffect, useMemo, useRef } from "react";
+import { BoxGeometry, MeshLambertMaterial, type HemisphereLight, MeshStandardMaterial, Color, type Group } from "three";
 import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
 import { LANES, type SimState } from "../sim/sim";
 import { MetroArchitecture } from "./MetroArchitecture";
 import { TrackTransitions } from "./TrackTransitions";
-import { buildingTextures, trackTexture } from "./textures";
+import { masonryTexture, trackTexture } from "./textures";
+import { DistrictScenery } from "./DistrictScenery";
+import { SceneryInstances, type SceneryPiece } from "./SceneryInstances";
 
 const TRACK_LEN = 280;
 const TRACK_Z = -TRACK_LEN / 2 + 30;
-const BUILDINGS = 44;
 const GANTRIES = 7;
 const GANTRY_GAP = TRACK_LEN / GANTRIES;
 const SIDE_PROPS = 22;
@@ -30,45 +31,16 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     return t;
   }, [map.ground_color, isNatal, isDesert]);
 
-  const [bMap, bEmissive] = useMemo(
-    () => buildingTextures(isNatal ? "#f59e0b" : isDesert ? "#fbbf24" : isFuture ? "#00d5ff" : map.accent_color),
-    [map.accent_color, isNatal, isDesert, isFuture],
-  );
+  const paving = useMemo(() => {
+    const t = masonryTexture(isDesert ? "stone" : "paving");
+    t.repeat.set(2, TRACK_LEN / 5);
+    return t;
+  }, [isDesert]);
   useEffect(() => () => track.dispose(), [track]);
-  useEffect(
-    () => () => {
-      bMap.dispose();
-      bEmissive.dispose();
-    },
-    [bMap, bEmissive],
-  );
+  useEffect(() => () => paving.dispose(), [paving]);
 
-  const buildings = useRef<InstancedMesh>(null);
-  const roofs = useRef<InstancedMesh>(null);
-  const gantries = useRef<Group>(null);
   const propsGroup = useRef<Group>(null);
   const sleighRef = useRef<Group>(null);
-  const futureSigns = useRef<Group>(null);
-
-  const layout = useMemo(() => {
-    let seed = 42;
-    const r = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
-    return Array.from({ length: BUILDINGS }, (_, i) => {
-      const side = i % 2 === 0 ? -1 : 1;
-      const w = isDesert ? 10 + r() * 9 : isNatal ? 5.5 + r() * 3.5 : 5 + r() * 5;
-      const h = isDesert ? 9 + r() * 11 : isNatal ? 5.5 + r() * 5 : (isFuture ? 17 : 7) + r() * (isFuture ? 28 : 26);
-      return {
-        x: side * (isDesert ? 13 + w / 2 + r() * 8 : 9.5 + w / 2 + r() * 7),
-        z: (i / BUILDINGS) * TRACK_LEN + r() * 4,
-        w,
-        h,
-        d: isDesert ? w : isNatal ? 5.5 + r() * 3.5 : 5 + r() * 5,
-      };
-    });
-  }, [isNatal, isDesert, isFuture]);
 
   const propsLayout = useMemo(() => {
     let seed = 99;
@@ -86,31 +58,6 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       };
     });
   }, []);
-
-  // Size, orientation and lateral position are constant for a given map.
-  useLayoutEffect(() => {
-    const mesh = buildings.current;
-    if (!mesh) return;
-    const roof = roofs.current;
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    roof?.instanceMatrix.setUsage(DynamicDrawUsage);
-    const part = new Object3D();
-    for (let i = 0; i < layout.length; i++) {
-      const b = layout[i]!;
-      part.position.set(b.x, b.h / 2 - 0.5, 0);
-      part.rotation.y = isDesert ? Math.PI / 4 : 0;
-      part.scale.set(b.w, b.h, b.d);
-      part.updateMatrix();
-      mesh.setMatrixAt(i, part.matrix);
-      if (roof) {
-        part.position.y = b.h + 0.55;
-        part.rotation.y = Math.PI / 4;
-        part.scale.set(b.w * 0.85, 2.2, b.d * 0.85);
-        part.updateMatrix();
-        roof.setMatrixAt(i, part.matrix);
-      }
-    }
-  }, [layout, isDesert, quality]);
 
   const light = useRef<HemisphereLight>(null);
   const sky = useMemo(() => ({
@@ -130,27 +77,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     }
     const d = sim.current.distance;
     track.offset.y = -(d / 4) % 1;
-    const mesh = buildings.current;
-    const rMesh = roofs.current;
-    if (mesh) {
-      (mesh.material as MeshStandardMaterial).emissiveIntensity = (isDesert ? 0.35 : 1.3) *
-        (1 + (factor && !snow && eventClock.kind === "weather" ? eventClock.intensity * (0.3 + 0.25 * Math.sin(sim.current.time * 2)) : 0));
-      for (let i = 0; i < layout.length; i++) {
-        const b = layout[i]!;
-        const z = ((b.z + d) % TRACK_LEN) - TRACK_LEN + 30;
-        // Column-major Matrix4 translation Z.
-        const index = i * 16 + 14;
-        mesh.instanceMatrix.array[index] = z;
-        if (rMesh) rMesh.instanceMatrix.array[index] = z;
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (rMesh && isNatal) rMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    const gates = gantries.current?.children;
-    if (gates) for (let i = 0; i < gates.length; i++) {
-      gates[i]!.position.z = ((i * GANTRY_GAP + d) % TRACK_LEN) - TRACK_LEN + 30;
-    }
+    paving.offset.y = -(d / 5) % 1;
 
     if (isNatal || isDesert) {
       const props = propsGroup.current?.children;
@@ -162,11 +89,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         sleighRef.current.position.z = ((d * 1.15) % TRACK_LEN) - TRACK_LEN + 30;
       }
     }
-    if (isFuture && futureSigns.current) {
-      futureSigns.current.children.forEach((sign, i) => {
-        sign.position.z = ((i % 4 * 46 + d) % 184) - 184 + 18;
-      });
-    }
+
   });
 
   const accent = useMemo(() => new Color(map.accent_color), [map.accent_color]);
@@ -184,6 +107,21 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     };
   }, [isNatal, isDesert, accent, low]);
   useEffect(() => () => Object.values(portals).forEach((part) => part.dispose()), [portals]);
+  const gantries = useMemo(() => {
+    const pillars: SceneryPiece[] = [];
+    const beams: SceneryPiece[] = [];
+    const even: SceneryPiece[] = [];
+    const odd: SceneryPiece[] = [];
+    for (let i = 0; i < GANTRIES; i++) {
+      const at = i * GANTRY_GAP;
+      for (const side of [-1, 1]) pillars.push({
+        at, position: [side * 4.6, 3.6, 0], scale: [0.3, 6.2, 0.3], color: "#ffffff",
+      });
+      beams.push({ at, position: [0, 6.6, 0], scale: [9.5, 0.35, 0.35], color: "#ffffff" });
+      (i % 2 ? odd : even).push({ at, position: [0, 6.38, 0], scale: [9, 0.08, 0.12], color: "#ffffff" });
+    }
+    return { pillars, beams, even, odd };
+  }, []);
   return (
     <>
       <color attach="background" args={[map.sky_color]} />
@@ -207,19 +145,19 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         <group key={side}>
           <mesh position={[side * 7.5, 0.25, TRACK_Z]}>
             <boxGeometry args={[7, 0.5, TRACK_LEN]} />
-            <Surface color={isNatal ? "#e2e8f0" : isDesert ? "#eab308" : "#1b1736"} roughness={0.85} />
+            <Surface map={paving} color={isNatal ? "#e2e8f0" : isDesert ? "#bd935a" : isMetro ? "#728593" : "#758398"} roughness={0.85} />
           </mesh>
           <mesh position={[side * 4.05, 0.52, TRACK_Z]}>
             <boxGeometry args={[0.12, 0.04, TRACK_LEN]} />
             <Surface
               color={isNatal ? (side === -1 ? "#ef4444" : "#22c55e") : isDesert ? "#f97316" : accent}
               emissive={isNatal ? (side === -1 ? "#ef4444" : "#22c55e") : isDesert ? "#f97316" : accent}
-              emissiveIntensity={2.2}
+              emissiveIntensity={isNatal || isFuture ? 1.45 : 0.65}
             />
           </mesh>
           <mesh rotation-x={-Math.PI / 2} position={[side * 40, -0.4, TRACK_Z]}>
             <planeGeometry args={[60, TRACK_LEN]} />
-            <Surface color={isNatal ? "#cbd5e1" : isDesert ? "#ca8a04" : "#0c0a1c"} roughness={1} />
+            <Surface color={isNatal ? "#cbd5e1" : isDesert ? "#aa784e" : isFuture ? "#141d38" : "#293247"} roughness={1} />
           </mesh>
         </group>
       ))}
@@ -233,45 +171,17 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         )),
       )}
 
-      {/* Casas de Natal, Pirâmides do Deserto ou Prédios da Cidade */}
-      {!isMetro && <instancedMesh ref={buildings} args={[undefined, undefined, BUILDINGS]} frustumCulled={false}>
-        {isDesert ? <coneGeometry args={[0.75, 1, 4]} /> : <boxGeometry args={[1, 1, 1]} />}
-        <Surface
-          color={isNatal ? "#7c2d12" : isDesert ? "#f59e0b" : "#ffffff"}
-          map={isDesert ? null : bMap}
-          emissiveMap={isDesert ? null : bEmissive}
-          emissive={isNatal ? "#fde047" : isDesert ? "#78350f" : "#ffffff"}
-          emissiveIntensity={isDesert ? 0.35 : 1.3}
-          roughness={0.8}
-        />
-      </instancedMesh>}
-      {isMetro && <MetroArchitecture sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
+      {isMetro
+        ? <MetroArchitecture sim={sim} quality={quality} factor={quality === "Baixa" ? 0 : factor} />
+        : <DistrictScenery sim={sim} quality={quality} factor={factor} accent={map.accent_color} eventClock={eventClock}
+            theme={isNatal ? "natal" : isDesert ? "desert" : isFuture ? "future" : "station"} />}
       {!isMetro && !isNatal && <TrackTransitions sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
-
-      {/* Telhados triangulares nevados nas casas de Natal */}
-      {isNatal && (
-        <instancedMesh ref={roofs} args={[undefined, undefined, BUILDINGS]} frustumCulled={false}>
-          <coneGeometry args={[0.8, 1, 4]} />
-          <Surface color="#f8fafc" roughness={0.6} />
-        </instancedMesh>
-      )}
-
-      {/* Painéis holográficos dão identidade própria à Cidade Futurista. */}
-      {isFuture && <group ref={futureSigns}>
-        {[-1, 1].map((side) => [0, 1, 2, 3].map((i) => (
-          <group key={`${side}-${i}`} position={[side * 8.4, 5.1, -18 - i * 46]} rotation-y={side * Math.PI / 2}>
-            <mesh><boxGeometry args={[3.6, 2.2, 0.08]} /><meshBasicMaterial color="#173457" transparent opacity={0.72} /></mesh>
-            <mesh position={[0, 0, 0.06]}><boxGeometry args={[3.25, 0.12, 0.02]} /><meshBasicMaterial color="#32c7ff" /></mesh>
-            <mesh position={[0, -0.55, 0.06]}><boxGeometry args={[2.4, 0.12, 0.02]} /><meshBasicMaterial color="#e25bff" /></mesh>
-          </group>
-        )))}
-      </group>}
 
       {/* Objetos temáticos na borda da pista */}
       {(isNatal || isDesert) && (
         <group ref={propsGroup}>
           {propsLayout.map((p, idx) => (
-            <group key={idx} position={[p.x, 0.5, 0]} scale={p.scale}>
+            <group key={idx} position={[p.x, 0.5, 0]} scale={p.scale} visible={!low || idx % 2 === 0}>
               {isNatal && p.kind === 0 && (
                 <group>
                   <mesh position={[0, 0.45, 0]}><cylinderGeometry args={[0.18, 0.22, 0.9, 8]} /><Surface color="#5c3a21" /></mesh>
@@ -340,18 +250,12 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         </group>
       )}
 
-      {/* Portais sobre a pista */}
-      {!isMetro && <group ref={gantries}>
-        {Array.from({ length: GANTRIES }, (_, i) => (
-          <group key={i}>
-            {([-1, 1] as const).map((side) => (
-              <mesh key={side} position={[side * 4.6, 3.6, 0]} geometry={portals.box} material={portals.pillar} scale={[0.3, 6.2, 0.3]} />
-            ))}
-            <mesh position={[0, 6.6, 0]} geometry={portals.box} material={portals.beam} scale={[9.5, 0.35, 0.35]} />
-            <mesh position={[0, 6.38, 0]} geometry={portals.box} material={i % 2 ? portals.odd : portals.even} scale={[9, 0.08, 0.12]} />
-          </group>
-        ))}
-      </group>}
+      {!isMetro && <>
+        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.pillars} geometry={portals.box} material={portals.pillar} />
+        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.beams} geometry={portals.box} material={portals.beam} />
+        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.even} geometry={portals.box} material={portals.even} />
+        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.odd} geometry={portals.box} material={portals.odd} />
+      </>}
     </>
   );
 }

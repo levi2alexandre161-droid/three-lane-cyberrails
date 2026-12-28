@@ -22,7 +22,7 @@ import {
   LOW_PLATFORM_H,
   type SimState,
 } from "../sim/sim";
-import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainFrontTextures, trainSideTextures } from "./textures";
+import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainEndTextures, trainRoofTexture, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
@@ -46,7 +46,7 @@ starShape.closePath();
 const bevel = { depth: 0.1, bevelThickness: 0.025, bevelSize: 0.025, bevelSegments: 1 };
 
 // Draws sim entities from fixed pools: nothing is created or destroyed while playing.
-export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { current: SimState }; map: MapRow; low: boolean; factor: number; obstacleMarkers?: boolean }) {
+export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: { sim: { current: SimState }; map: MapRow; low: boolean; detailed: boolean; factor: number; obstacleMarkers?: boolean }) {
   const warnings = useRef<Group>(null);
   const dangerMarks = useRef<InstancedMesh>(null);
   const ramps = useRef<InstancedMesh>(null);
@@ -60,20 +60,25 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
 
   const natal = map.name.trim().toLowerCase() === "natal";
   const tex = useMemo(() => {
-    const [side, sideE] = trainSideTextures(natal);
-    const [front, frontE] = trainFrontTextures(natal);
+    const train = [0, 1, 2].map(variant => ({
+      side: trainSideTextures(natal, variant),
+      front: trainEndTextures(natal, variant),
+      rear: trainEndTextures(natal, variant, true),
+    }));
     return {
       glow: starGlowTexture(),
-      side,
-      sideE,
-      front,
-      frontE,
+      train,
+      roof: trainRoofTexture(natal),
       hazard: hazardTexture(),
       ramp: rampTexture(natal),
       blue: rampTexture(false, true),
     };
   }, [natal]);
-  useEffect(() => () => Object.values(tex).forEach((t) => t.dispose()), [tex]);
+  useEffect(() => () => {
+    const { train, ...shared } = tex;
+    Object.values(shared).forEach(texture => texture.dispose());
+    for (const livery of train) Object.values(livery).flat().forEach(texture => texture.dispose());
+  }, [tex]);
 
   const surface = useMemo(() => (options: MeshStandardMaterialParameters) => {
     if (!low) return new MeshStandardMaterial(options);
@@ -103,19 +108,20 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
   // One set of faces per paint, shared by every train of that variant.
   const parts = useMemo(() => {
     const paint = natal ? ["#ff1435", "#00884b", "#d50e2a"] : [map.train_color, map.accent_color, "#d4a017"];
-    const faces = paint.map((color) => {
-      const side = surface({ color, map: tex.side, emissiveMap: tex.sideE,
-        emissive: "#fff", emissiveIntensity: 1.2, metalness: 0.5, roughness: 0.35 });
-      const end = surface({ color, map: tex.front, emissiveMap: tex.frontE,
-        emissive: "#fff", emissiveIntensity: 1.6, metalness: 0.4, roughness: 0.35 });
-      const roof = surface({ color, metalness: 0.6, roughness: 0.4 });
-      const top = natal ? surface({ color: "#f6fbff", roughness: 1, emissive: "#788ea6" }) : roof;
-      return [side, side, top, roof, end, end];
+    const faces = paint.map((color, variant) => {
+      const textures = tex.train[variant]!;
+      const face = ([map, emissiveMap]: typeof textures.side, emissiveIntensity: number) =>
+        surface({ color, map, emissiveMap, emissive: "#fff", emissiveIntensity, metalness: 0.22, roughness: 0.48 });
+      const side = face(textures.side, 0.83);
+      const under = surface({ color: "#465568", metalness: 0.36, roughness: 0.55 });
+      const top = surface({ map: tex.roof, roughness: 0.68, metalness: 0.18 });
+      return [side, side, top, under, face(textures.front, 1.05), face(textures.rear, 0.95)];
     });
     return {
       faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
-      light: new MeshBasicMaterial({ color: "#fff7d6" }),
+      light: new MeshBasicMaterial({ color: "#fff1c8" }),
+      skirt: surface({ color: "#718296", metalness: 0.25, roughness: 0.48 }),
       whitePlatform: surface({ color: "#f5f6fa", metalness: 0.12, roughness: 0.42 }),
       under: surface({ color: "#0d0b1c", roughness: 0.9 }),
       post: surface({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
@@ -148,8 +154,8 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
       bodies: parts.faces.map(faces => batch(faces, TRAINS)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
-      fascia: batch(holiday?.gold ?? parts.arrow, TRAINS * 2),
-      headlights: batch(parts.light, TRAINS * 2, parts.lamp),
+      fascia: batch(holiday?.gold ?? parts.skirt, TRAINS * 6),
+      headlights: batch(parts.light, TRAINS * 2),
       posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
       hurdle: batch(holiday?.present ?? parts.hazard, BARRIERS),
       trim: batch(holiday?.ribbon ?? parts.stripe, BARRIERS, holiday ? parts.sign : parts.box),
@@ -196,12 +202,14 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
         const roof = trainHeight(e);
         place(body, m, x, y + roof / 2 + 0.15, e.z, 1.95, roof - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
-        if (e.variant % 3 !== 0 || natal) {
-          const nose = e.z + e.len / 2 - 0.035;
-          const height = e.variant % 3 === 2 ? y + 0.88 : y + roof * 0.78;
-          place(pool.fascia, m, x, height, nose, 1.96, 0.095, 0.09);
-          if (natal || e.variant % 3 === 2)
-            place(pool.fascia, m, x, height + 0.28, nose, 1.78, 0.04, 0.1);
+        if (!low && e.z + e.len / 2 > -68) {
+          for (const end of [-1, 1]) {
+            const endZ = e.z + end * (e.len / 2 - 0.1);
+            place(pool.fascia, m, x, y + 0.4, endZ, 1.62, 0.13, 0.19);
+            if (detailed) place(pool.fascia, m, x, y + roof - 0.16, endZ, 1.76, 0.08, 0.19);
+          }
+          if (detailed) for (const side of [-1, 1])
+            place(pool.fascia, m, x + side * 0.91, y + 0.49, e.z, 0.11, 0.075, e.len * 0.96);
         }
         if (marks && e.z + e.len / 2 > -52 && e.z + e.len / 2 < 1) {
           place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.64, 0.11, 0.05);
@@ -210,8 +218,8 @@ export function Entities({ sim, map, low, factor, obstacleMarkers }: { sim: { cu
         if (e.vz > 0) {
           const front = e.z + e.len / 2;
           if (front < 0) approaching |= 1 << e.lane;
-          place(pool.headlights, m, x - 0.62, y + 0.95, front + 0.02);
-          place(pool.headlights, m, x + 0.62, y + 0.95, front + 0.02);
+          if (front > -68) for (const side of [-1, 1])
+            place(pool.headlights, m, x + side * 0.64, y + 0.3 + (roof - 0.3) * 0.33, front + 0.004, 0.2, 0.115, 0.008);
         }
         if (e.ramp && ramps.current) {
           const height = TRAIN_H;

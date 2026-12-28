@@ -1,4 +1,4 @@
-import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
+import { CanvasTexture, NearestFilter, RepeatWrapping, SRGBColorSpace } from "three";
 import { rankColor } from "../rank";
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -23,14 +23,16 @@ export function trackTexture(ground: string): CanvasTexture {
   const [c, g] = canvas(512, 256);
   g.fillStyle = ground;
   g.fillRect(0, 0, 512, 256);
+  let seed = 41;
+  const noise = () => (seed = seed * 48271 % 2147483647) / 2147483647;
   for (let i = 0; i < 2600; i++) {
-    const v = Math.random();
+    const v = noise();
     g.fillStyle = v > 0.5 ? `rgba(255,255,255,${0.03 + v * 0.05})` : `rgba(0,0,0,${0.1 + v * 0.2})`;
     g.fillRect(
-      Math.random() * 512,
-      Math.random() * 256,
-      1 + Math.random() * 3,
-      1 + Math.random() * 3,
+      Math.floor(noise() * 128) * 4,
+      Math.floor(noise() * 64) * 4,
+      2 + Math.floor(noise() * 4),
+      2 + Math.floor(noise() * 4),
     );
   }
   const laneW = (2.3 / 8) * 512;
@@ -43,109 +45,203 @@ export function trackTexture(ground: string): CanvasTexture {
       g.fillRect(cx - 56, s * 64 + 20, 112, 22);
       g.fillStyle = "rgba(255,255,255,0.07)";
       g.fillRect(cx - 56, s * 64 + 20, 112, 3);
+      g.fillStyle = "#9b998a";
+      for (const x of [cx - 37, cx + 32]) g.fillRect(x, s * 64 + 23, 5, 12);
     }
   }
-  return finish(c);
+  return pixelTexture(c);
 }
 
-// Train side: tinted body with a row of lit windows. Returns [colour map, emissive map].
-export function trainSideTextures(natal = false): [CanvasTexture, CanvasTexture] {
-  const [c, g] = canvas(512, 128);
-  const [e, eg] = canvas(512, 128);
-  g.fillStyle = "#e5e7eb";
-  g.fillRect(0, 0, 512, 128);
-  g.fillStyle = "#9ca3af";
-  g.fillRect(0, 96, 512, 32);
-  g.fillStyle = "#f9fafb";
-  g.fillRect(0, 84, 512, 6);
-  eg.fillStyle = "#000";
-  eg.fillRect(0, 0, 512, 128);
-  eg.fillStyle = "#6d5cff";
-  eg.fillRect(0, 84, 512, 6);
-  for (let i = 0; i < 4; i++) {
-    const x = i * 128;
-    g.fillStyle = "#111827";
-    g.fillRect(x + 12, 26, 60, 42);
-    g.fillRect(x + 84, 20, 32, 88);
-    eg.fillStyle = Math.random() > 0.3 ? "#ffe9a8" : "#7dd3fc";
-    eg.fillRect(x + 16, 30, 52, 34);
-    eg.fillStyle = "#3b3470";
-    eg.fillRect(x + 88, 26, 24, 36);
-  }
-  if (natal) {
-    eg.fillStyle = "#ffbf34";
-    eg.fillRect(0, 84, 512, 6);
-    eg.fillStyle = "#eaf7ff";
-    eg.fillRect(0, 0, 512, 4);
-    for (let i = 0; i < 40; i++) {
-      eg.fillStyle = ["#ff2135", "#ffc933", "#11ed88", "#fffbe4"][i % 4]!;
-      eg.beginPath();
-      eg.arc(6 + i * 12.8, 9 + 7 * Math.abs(Math.sin(i * Math.PI / 10)), 3.7, 0, Math.PI * 2);
-      eg.fill();
+function pixelTexture(c: HTMLCanvasElement): CanvasTexture {
+  const texture = finish(c);
+  texture.magFilter = NearestFilter;
+  return texture;
+}
+
+export function masonryTexture(style: "brick" | "stone" | "tile" | "paving") {
+  const [c, g] = canvas(64, 64);
+  const tile = style === "tile";
+  const paving = style === "paving";
+  const width = tile || paving ? 16 : 32;
+  const height = style === "brick" ? 8 : 16;
+  g.fillStyle = tile ? "#788996" : "#737373";
+  g.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += height) {
+    for (let x = -width; x < 64; x += width) {
+      const left = x + (!tile && y % (height * 2) ? width / 2 : 0);
+      const shade = 172 + (Math.abs((x * 11 + y * 13) ^ (x + y * 7)) % 53);
+      g.fillStyle = `rgb(${shade},${shade},${shade})`;
+      g.fillRect(left + 1, y + 1, width - 1, height - 1);
+      g.fillStyle = "#ffffff38";
+      g.fillRect(left + 1, y + 1, width - 1, 1);
+      g.fillStyle = "#00000024";
+      g.fillRect(left + 2, y + height - 1, width - 2, 1);
+      if (!tile) g.fillRect(left + 4, y + 4, 3, 2);
     }
   }
-  return [finish(c), finish(e)];
+  return pixelTexture(c);
 }
 
-// Train front: windshield, destination strip and headlights.
-export function trainFrontTextures(natal = false): [CanvasTexture, CanvasTexture] {
-  const [c, g] = canvas(256, 256);
-  const [e, eg] = canvas(256, 256);
-  g.fillStyle = "#e5e7eb";
-  g.fillRect(0, 0, 256, 256);
-  g.fillStyle = "#0b1020";
-  g.fillRect(28, 44, 200, 96);
-  g.fillStyle = "#111827";
-  g.fillRect(60, 14, 136, 22);
-  g.fillStyle = "#6b7280";
-  g.fillRect(0, 206, 256, 50);
-  eg.fillStyle = "#000";
-  eg.fillRect(0, 0, 256, 256);
-  eg.fillStyle = "#1e3a8a";
-  eg.fillRect(32, 48, 192, 88);
-  eg.fillStyle = "#fbbf24";
-  eg.fillRect(64, 17, 128, 16);
-  for (const x of [52, 204]) {
-    eg.fillStyle = "#ffffff";
-    eg.beginPath();
-    eg.arc(x, 176, 20, 0, Math.PI * 2);
-    eg.fill();
-    g.fillStyle = "#fff";
-    g.beginPath();
-    g.arc(x, 176, 22, 0, Math.PI * 2);
-    g.fill();
-  }
-  if (natal) {
-    eg.fillStyle = "#eaf7ff";
-    eg.fillRect(0, 0, 256, 9);
-    eg.fillStyle = "#ffbd34";
-    eg.fillRect(0, 208, 256, 5);
-    starPath(eg, 128, 174, 28);
-    eg.fill();
-  }
-  return [finish(c), finish(e)];
-}
-
-// Building facade with randomly lit windows. Returns [colour map, emissive map].
-export function buildingTextures(accent: string): [CanvasTexture, CanvasTexture] {
-  const [c, g] = canvas(128, 256);
-  const [e, eg] = canvas(128, 256);
-  g.fillStyle = "#17142e";
-  g.fillRect(0, 0, 128, 256);
-  eg.fillStyle = "#000";
-  eg.fillRect(0, 0, 128, 256);
-  const lit = ["#fbbf24", "#60a5fa", accent, "#c4b5fd"];
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 6; x++) {
-      g.fillStyle = "#0b0a1a";
-      g.fillRect(x * 21 + 5, y * 16 + 4, 13, 9);
-      if (Math.random() > 0.55) {
-        eg.fillStyle = lit[Math.floor(Math.random() * lit.length)] ?? accent;
-        eg.fillRect(x * 21 + 5, y * 16 + 4, 13, 9);
+export function facadeTextures(kind: "tower" | "shop") {
+  const [color, g] = canvas(64, 128);
+  const [light, e] = canvas(64, 128);
+  const tower = kind === "tower";
+  g.fillStyle = tower ? "#8598ae" : "#e3d8ca";
+  g.fillRect(0, 0, 64, 128);
+  e.fillStyle = "#000";
+  e.fillRect(0, 0, 64, 128);
+  for (let y = 0; y < 128; y += 16) {
+    g.fillStyle = "#343d4c";
+    g.fillRect(0, y + 14, 64, 2);
+    for (let x = 0; x < 64; x += 16) {
+      g.fillStyle = "#212f42";
+      g.fillRect(x + 2, y + 2, 12, 11);
+      g.fillStyle = "#819bb4";
+      g.fillRect(x + 3, y + 3, 10, 1);
+      g.fillRect(x + 3, y + 3, 1, 8);
+      g.fillStyle = "#0f1929";
+      g.fillRect(x + 8, y + 4, 1, 9);
+      const index = (x * 3 + y * 17) / 16;
+      if (index % 7 >= 2 && index % 9 !== 1) {
+        e.fillStyle = (index % 3 === 0) ? "#ffc271" : tower ? "#53b6f6" : "#ffe6a1";
+        e.fillRect(x + 4, y + 5, 4, 6);
+        e.fillRect(x + 9, y + 5, 3, 6);
       }
     }
   }
-  return [finish(c), finish(e)];
+  return [pixelTexture(color), pixelTexture(light)] as const;
+}
+
+export function scenerySign(text: string, ink: string, background = "#15263c") {
+  const [c, g] = canvas(128, 32);
+  g.fillStyle = background;
+  g.fillRect(0, 0, 128, 32);
+  g.fillStyle = ink;
+  g.fillRect(0, 0, 128, 2);
+  g.fillRect(0, 30, 128, 2);
+  g.fillRect(5, 12, 8, 8);
+  g.font = "bold 15px monospace";
+  g.textAlign = "center";
+  g.fillText(text, 70, 21, 103);
+  return pixelTexture(c);
+}
+
+// Windows, recessed doors and paint breaks share one pixel atlas per livery.
+export function trainSideTextures(natal: boolean, variant: number): [CanvasTexture, CanvasTexture] {
+  const [c, g] = canvas(256, 64);
+  const [e, eg] = canvas(256, 64);
+  g.fillStyle = "#d7dce4";
+  g.fillRect(0, 0, 256, 64);
+  eg.fillStyle = "#000";
+  eg.fillRect(0, 0, 256, 64);
+  g.fillStyle = "#757d91";
+  g.fillRect(0, 51, 256, 13);
+  g.fillStyle = "#f9f5ed";
+  g.fillRect(0, 4, 256, 3);
+  g.fillRect(0, 44, 256, 4);
+  eg.fillStyle = natal ? "#fdc981" : "#4ea9b8";
+  eg.fillRect(0, 45, 256, 2);
+  for (let x = 0; x < 256; x += 64) {
+    g.fillStyle = "#555e70";
+    g.fillRect(x + 45, 11, 15, 42);
+    g.fillStyle = "#a6afbf";
+    g.fillRect(x + 46, 12, 6, 39);
+    g.fillRect(x + 53, 12, 6, 39);
+    g.fillStyle = "#132238";
+    g.fillRect(x + 47, 15, 4, 15);
+    g.fillRect(x + 54, 15, 4, 15);
+    // Locomotive has an equipment grille where passenger stock has a window.
+    if (variant === 1 && x >= 64 && x <= 128) {
+      g.fillStyle = "#283544";
+      g.fillRect(x + 8, 14, 31, 24);
+      g.fillStyle = "#838fa2";
+      for (let y = 17; y < 37; y += 4) g.fillRect(x + 10, y, 27, 1);
+    } else {
+      g.fillRect(x + 5, 13, 34, 25);
+      g.fillStyle = "#8294ab";
+      g.fillRect(x + 7, 15, 30, 1);
+      g.fillRect(x + 21, 15, 2, 22);
+      eg.fillStyle = x % 128 === 0 ? "#c58e52" : "#4684a3";
+      eg.fillRect(x + 8, 18, 12, 16);
+      eg.fillRect(x + 24, 18, 12, 16);
+    }
+    g.fillStyle = "#e2e7f0";
+    g.fillRect(x + 4, 56, 2, 2);
+    g.fillRect(x + 38, 56, 2, 2);
+    if (natal) for (let i = 0; i < 6; i++) {
+      eg.fillStyle = ["#f94e59", "#ffd388", "#6bffc2"][i % 3]!;
+      eg.fillRect(x + 6 + i * 9, 5 + (i % 2) * 2, 2, 2);
+    }
+  }
+  return [pixelTexture(c), pixelTexture(e)];
+}
+
+export function trainEndTextures(natal: boolean, variant: number, rear = false): [CanvasTexture, CanvasTexture] {
+  const [c, g] = canvas(64, 80);
+  const [e, eg] = canvas(64, 80);
+  g.fillStyle = "#d4dbe4";
+  g.fillRect(0, 0, 64, 80);
+  eg.fillStyle = "#000";
+  eg.fillRect(0, 0, 64, 80);
+  g.fillStyle = "#252e40";
+  g.fillRect(0, 63, 64, 17);
+  g.fillStyle = "#a3abb9";
+  g.fillRect(0, 7, 64, 3);
+  if (rear || variant === 2) {
+    g.fillStyle = "#39445a";
+    g.fillRect(20, 12, 24, 47);
+    g.fillStyle = "#a8b6ca";
+    g.fillRect(23, 15, 18, 40);
+    g.fillStyle = "#172438";
+    g.fillRect(26, 20, 12, 19);
+    eg.fillStyle = "#376278";
+    eg.fillRect(28, 22, 8, 14);
+  } else {
+    g.fillStyle = "#132039";
+    g.fillRect(6, 16, 52, 28);
+    g.fillRect(10, 13, 44, 34);
+    g.fillStyle = "#64839d";
+    g.fillRect(10, 18, 44, 2);
+    g.fillRect(31, 19, 2, 24);
+    g.fillStyle = "#263c53";
+    g.fillRect(11, 35, 18, 4);
+    g.fillRect(35, 35, 18, 4);
+    eg.fillStyle = "#315c81";
+    eg.fillRect(11, 20, 17, 16);
+    eg.fillRect(36, 20, 17, 16);
+  }
+  g.fillStyle = "#172233";
+  g.fillRect(19, 3, 26, 7);
+  eg.fillStyle = natal ? "#f8cd73" : "#9cdbdf";
+  for (let x = 22; x < 42; x += 4) eg.fillRect(x, 5, 2, 3);
+  for (const x of [7, 49]) {
+    g.fillStyle = "#121d2d";
+    g.fillRect(x - 2, 49, 12, 10);
+    eg.fillStyle = rear ? "#ec3838" : "#ffe2aa";
+    eg.fillRect(x, 51, 8, 5);
+  }
+  for (let x = 12; x < 53; x += 5) {
+    g.fillStyle = x % 2 ? "#536577" : "#798894";
+    g.fillRect(x, 67, 3, 7);
+  }
+  return [pixelTexture(c), pixelTexture(e)];
+}
+
+export function trainRoofTexture(natal: boolean) {
+  const [c, g] = canvas(64, 128);
+  g.fillStyle = natal ? "#e1effa" : "#8a98a8";
+  g.fillRect(0, 0, 64, 128);
+  g.fillStyle = natal ? "#abbcd0" : "#4a596c";
+  for (const x of [2, 60]) g.fillRect(x, 0, 2, 128);
+  for (let y = 0; y < 128; y += 32) {
+    g.fillStyle = "#4a596c";
+    g.fillRect(17, y + 3, 30, 15);
+    g.fillStyle = "#a4b0bc";
+    for (let x = 19; x < 46; x += 4) g.fillRect(x, y + 5, 2, 11);
+    g.fillStyle = "#435467";
+    g.fillRect(5, y + 29, 54, 1);
+  }
+  return pixelTexture(c);
 }
 
 export function hazardTexture(): CanvasTexture {

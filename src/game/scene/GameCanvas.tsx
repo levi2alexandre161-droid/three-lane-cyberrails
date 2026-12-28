@@ -368,7 +368,7 @@ export default function GameCanvas(
         <Stepper {...props} hideCosmetics={!!hideCosmetics} cameraShake={!!props.settings.cameraShake} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
-        <Entities sim={props.sim} map={props.map} low={low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
+        <Entities sim={props.sim} map={props.map} low={low} detailed={quality === "Alta" && !low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} ai={props.ghost.ai ?? false} />}
