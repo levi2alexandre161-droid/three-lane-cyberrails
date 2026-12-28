@@ -369,7 +369,7 @@ export function Game() {
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
     sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, training === "off", christmas && !practice.current);
-    if (sim.current.solo) sim.current.solo.lateralVelocity = 0;
+    if (sim.current.solo) sim.current.solo.trackVariations = true;
     if (training !== "off" && sim.current.solo) {
       sim.current.solo.training = training;
       sim.current.nextSpawnAt = 0;

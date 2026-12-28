@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { multiplierFor, rewardFor } from "@/game/sim/reward";
-import { applyAction, createSim, createSoloSim, JUMP_V, LANES, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
+import { applyAction, createSim, createSoloSim, JUMP_V, LANES, LANE_SWITCH_SPEED, SPAWN_Z, step, TRAIN_MARGIN } from "@/game/sim/sim";
 
 describe("reward", () => {
   it("grows the multiplier the longer the run lasts", () => {
@@ -17,15 +17,32 @@ describe("reward", () => {
 });
 
 describe("sim", () => {
-  it("eases lane changes and grants a lateral combo without increasing Solo forward speed", () => {
+  it("reverses lane movement on the first tick, including during a slide", () => {
+    const s = createSoloSim(110, 1, false);
+    s.solo!.trackVariations = true;
+    s.nextSpawnAt = Infinity;
+    applyAction(s, "slide");
+    applyAction(s, "right");
+    const frame = 1 / 60;
+    step(s, frame);
+    expect(s.x).toBeCloseTo(LANE_SWITCH_SPEED * frame);
+    step(s, frame);
+    const before = s.x;
+    applyAction(s, "left");
+    step(s, frame);
+    expect(s.x).toBeCloseTo(before - LANE_SWITCH_SPEED * frame);
+    expect(s.slideT).toBeGreaterThan(0);
+  });
+
+  it("grants a lateral combo without increasing Solo forward speed", () => {
     const s = createSoloSim(110, 1, false), reference = createSoloSim(110, 1, false);
-    s.solo!.lateralVelocity = 0;
+    s.solo!.trackVariations = true;
     s.nextSpawnAt = reference.nextSpawnAt = 1e9;
     applyAction(s, "left");
     applyAction(reference, "left");
     step(s, 1 / 60);
     step(reference, 1 / 60);
-    expect(Math.abs(s.x)).toBeLessThan(Math.abs(reference.x));
+    expect(s.x).toBe(reference.x);
     applyAction(s, "jump");
     step(s, 1 / 60);
     step(reference, 1 / 60);
