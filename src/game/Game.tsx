@@ -42,7 +42,7 @@ import { NewsDialog } from "./NewsDialog";
 import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
 import { SoloHud, wasdCodes, type WasdCode } from "./SoloHud";
-import { clockReading, readHudLayout, type HudSelection } from "./solo-hud-layout";
+import { clockReading, clockWidthFactor, readHudLayout, type HudSelection } from "./solo-hud-layout";
 import { MovementTutorial } from "./MovementTutorial";
 import { PlayerNickname } from "@/components/PlayerNickname";
 import { SuggestionBox } from "@/components/CommunityTools";
@@ -480,7 +480,10 @@ export function Game() {
           const before = reading.current;
           reading.current = next;
           if (clock) {
-            if (mounted || before.seconds !== next.seconds) clock.firstElementChild!.textContent = next.seconds;
+            if (mounted || before.whole !== next.whole) clock.firstElementChild!.textContent = next.whole;
+            if (mounted || before.whole.length !== next.whole.length) {
+              clock.style.setProperty("--clock-width-factor", String(clockWidthFactor(next.whole)));
+            }
             if (mounted || before.decimal !== next.decimal) clock.lastElementChild!.textContent = next.decimal;
             if (mounted || before.state !== next.state) clock.dataset["state"] = next.state;
           }
@@ -1041,7 +1044,7 @@ export function Game() {
               <Pause className="size-4" /> Corrida pausada
             </div>
             <h2 className="mt-2 font-display text-4xl font-bold tabular-nums">
-              {formatTime((sim.current.noCoinTime ?? sim.current.time) * 1000)}
+              {reading.current.whole}<small className="text-[.66em]">{reading.current.decimal}</small>
             </h2>
             <div className="mt-5 grid gap-2 [&>button]:min-h-11 [&>button]:transition-transform [&>button]:active:scale-95">
               {practice.current && promoter && Object.entries(SOLO_EVENTS).map(([kind, title]) =>

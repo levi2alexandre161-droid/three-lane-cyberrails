@@ -596,6 +596,7 @@
   position: relative;
   color: var(--clock-ink);
   font-family: ui-monospace, monospace;
+  font-size: min(calc(var(--clock-height) * .7), calc(var(--clock-width) * var(--clock-width-factor)));
   font-weight: 800;
   line-height: 1;
   text-shadow: 0 1px 3px #050a13, 0 0 4px #050a13;

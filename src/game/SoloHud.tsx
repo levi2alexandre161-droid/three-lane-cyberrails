@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import {
-  clamp, clockColors, clockReading, defaultLayout, hudBox, hudParts, hudRect, saveHudLayout,
+  clamp, clockColors, clockReading, clockWidthFactor, defaultLayout, hudBox, hudParts, hudRect, saveHudLayout,
   type HudLayout, type HudPart, type HudSelection, type Rect,
 } from "./solo-hud-layout";
 import { exportClockImage, importClockPhoto } from "./solo-hud-photo";
@@ -218,8 +218,9 @@ export function SoloHud({ layout, onSave, selection, onSelect, showKeys, pressed
                 }} />
               </div>}
               <span ref={clock} data-testid="hud-time" data-state={reading.current.state}
-                style={{ fontSize: Math.min(rect.height * 0.7, rect.width * 0.17) }}
-                className="solo-time-value"><span>{reading.current.seconds}</span><small>{reading.current.decimal}</small></span>
+                style={{ "--clock-width": `${rect.width}px`, "--clock-height": `${rect.height}px`,
+                  "--clock-width-factor": clockWidthFactor(reading.current.whole) } as CSSProperties}
+                className="solo-time-value"><span>{reading.current.whole}</span><small>{reading.current.decimal}</small></span>
             </> : wasdCodes.map(code => <kbd key={code} data-pressed={pressed.has(code) ? "true" : undefined}
               style={{ fontSize: Math.min(rect.height * 0.18, rect.width * 0.12) }}>{code.at(-1)}</kbd>)}
             {selected && mode === "resize" && <>

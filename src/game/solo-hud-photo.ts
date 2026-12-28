@@ -1,4 +1,4 @@
-import { clockColors, type HudLayout, type clockReading, type Size } from "./solo-hud-layout";
+import { clockColors, clockWidthFactor, type HudLayout, type clockReading, type Size } from "./solo-hud-layout";
 
 export async function importClockPhoto(file: File): Promise<string> {
   if (file.size > 8_000_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -45,21 +45,21 @@ export async function exportClockImage(layout: HudLayout, size: Size, reading: R
     ctx.fillStyle = "rgba(5, 10, 19, .45)";
     ctx.fillRect(0, 0, width, height);
   }
-  const fontSize = Math.min(height * 0.7, width * 1.25 / (reading.seconds.length + 2.3));
+  const fontSize = Math.min(height * 0.7, width * clockWidthFactor(reading.whole));
   const decimals = `700 ${fontSize * 0.66}px monospace`;
   ctx.font = decimals;
   const decimalWidth = ctx.measureText(reading.decimal).width;
   const seconds = `800 ${fontSize}px monospace`;
   ctx.font = seconds;
-  const secondsWidth = ctx.measureText(reading.seconds).width;
+  const secondsWidth = ctx.measureText(reading.whole).width;
   const x = (width - secondsWidth - decimalWidth) / 2;
   const y = height / 2 + fontSize * 0.32;
   ctx.lineWidth = 3;
   ctx.lineJoin = "round";
   ctx.strokeStyle = "#050a13";
   ctx.fillStyle = clockColors[reading.state];
-  ctx.strokeText(reading.seconds, x, y);
-  ctx.fillText(reading.seconds, x, y);
+  ctx.strokeText(reading.whole, x, y);
+  ctx.fillText(reading.whole, x, y);
   ctx.font = decimals;
   ctx.strokeText(reading.decimal, x + secondsWidth, y);
   ctx.fillText(reading.decimal, x + secondsWidth, y);

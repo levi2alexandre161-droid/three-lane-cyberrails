@@ -4,9 +4,21 @@ import { clockReading, defaultLayout, hudBox, hudRect, readHudLayout, saveHudLay
 afterEach(() => localStorage.clear());
 
 test("clock separates decimals from seconds and gives stopped time priority", () => {
-  expect(clockReading(0, false)).toEqual({ seconds: "0", decimal: ".00", state: "ready" });
-  expect(clockReading(54.389, false)).toEqual({ seconds: "54", decimal: ".38", state: "live" });
-  expect(clockReading(54.38, true)).toEqual({ seconds: "54", decimal: ".38", state: "frozen" });
+  expect(clockReading(0, false)).toEqual({ whole: "0", decimal: ".00", state: "ready" });
+  expect(clockReading(54.389, false)).toEqual({ whole: "54", decimal: ".38", state: "live" });
+  expect(clockReading(54.38, true)).toEqual({ whole: "54", decimal: ".38", state: "frozen" });
+});
+
+test.each([
+  [59.99, "59", ".99"],
+  [60, "01:00", ".00"],
+  [80.2, "01:20", ".20"],
+  [3599.99, "59:59", ".99"],
+  [3600, "1:00:00", ".00"],
+  [3725.06, "1:02:05", ".06"],
+  [360005.01, "100:00:05", ".01"],
+])("clock formats elapsed time across boundaries (%s seconds)", (duration, whole, decimal) => {
+  expect(clockReading(duration, true)).toEqual({ whole, decimal, state: "frozen" });
 });
 
 test("saved stretched layouts remain on screen after rotation", () => {

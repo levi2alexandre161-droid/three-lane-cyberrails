@@ -29,11 +29,22 @@ export function clamp(value: number, min: number, max: number) {
 
 export function clockReading(seconds: number, frozen: boolean) {
   const hundredths = Math.floor(seconds * 100 + 1e-6);
+  const totalSeconds = Math.floor(hundredths / 100);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const remainingSeconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const whole = hours ? `${hours}:${pad(minutes)}:${pad(remainingSeconds)}`
+    : minutes ? `${pad(minutes)}:${pad(remainingSeconds)}` : String(remainingSeconds);
   return {
-    seconds: String(Math.floor(hundredths / 100)),
+    whole,
     decimal: "." + String(hundredths % 100).padStart(2, "0"),
     state: frozen ? "frozen" as const : seconds > 0 ? "live" as const : "ready" as const,
   };
+}
+
+export function clockWidthFactor(whole: string) {
+  return Math.min(0.17, 1.25 / (whole.length + 2.3));
 }
 
 export function readHudLayout(legacyPhoto?: string): HudLayout {
