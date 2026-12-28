@@ -1,7 +1,7 @@
 import { Environment, Lightformer } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { BoxGeometry, ConeGeometry, CylinderGeometry, MeshLambertMaterial, OctahedronGeometry, SphereGeometry, type HemisphereLight, MeshStandardMaterial, Color, type Group } from "three";
+import { BoxGeometry, ConeGeometry, CylinderGeometry, MeshLambertMaterial, OctahedronGeometry, SphereGeometry, type HemisphereLight, Color, type Group } from "three";
 import type { EventClock } from "../sim/dynamicEvents";
 import type { MapRow } from "@/lib/data";
 import type { Preferences } from "../Settings";
@@ -10,11 +10,10 @@ import { MetroArchitecture } from "./MetroArchitecture";
 import { TrackTransitions } from "./TrackTransitions";
 import { TrackSurface } from "./TrackSurface";
 import { trackAnchorZ, TRACK_PERIOD as TRACK_LEN } from "./track-space";
-import { DistrictScenery } from "./DistrictScenery";
+import { DistrictScenery, type DistrictTheme } from "./DistrictScenery";
+import { TrackLandmarks } from "./TrackLandmarks";
 import { SceneryInstances, type SceneryPiece } from "./SceneryInstances";
 
-const GANTRIES = 7;
-const GANTRY_GAP = TRACK_LEN / GANTRIES;
 const SIDE_PROPS = 22;
 
 function WaysideProps({ sim, natal, low }: { sim: { current: SimState }; natal: boolean; low: boolean }) {
@@ -83,12 +82,13 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
   const isDesert = !isNatal && /deserto|egito|piramide|pirâmide|areia/i.test(map.name);
   const isMetro = /metrô subterrâneo/i.test(map.name);
   const isFuture = /cidade futurista/i.test(map.name);
+  const district: DistrictTheme = isNatal ? "natal" : isDesert ? "desert" : isFuture ? "future" : "station";
 
   const sleighRef = useRef<Group>(null);
 
   const light = useRef<HemisphereLight>(null);
   const sky = useMemo(() => {
-    const daylight = isMetro ? "#879ba3" : isNatal ? "#a9d6ef" : isDesert ? "#f1c99e" : isFuture ? "#87c8f4" : "#a3d9f3";
+    const daylight = isMetro ? "#879ba3" : isNatal ? "#86b8dd" : isDesert ? "#edb27d" : isFuture ? "#64b8f5" : "#aedeea";
     const horizon = isMetro ? "#7d959c" : isNatal ? "#c4dcec" : isDesert ? "#e5c5a7" : isFuture ? "#c0ddf0" : "#c9e2ea";
     return {
       normal: new Color(map.sky_color).lerp(new Color(daylight), isMetro ? 0.68 : 0.88),
@@ -112,36 +112,8 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
     }
   });
 
-  const accent = useMemo(() => new Color(map.accent_color), [map.accent_color]);
   const low = quality === "Baixa";
   const Surface = low ? "meshLambertMaterial" : "meshStandardMaterial";
-  const portals = useMemo(() => {
-    const metal = (color: string) => low ? new MeshLambertMaterial({ color }) : new MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.4 });
-    const neon = (color: string | Color) => new (low ? MeshLambertMaterial : MeshStandardMaterial)({ color, emissive: color, emissiveIntensity: 3 });
-    return {
-      box: new BoxGeometry(),
-      pillar: metal(isNatal ? "#14532d" : isDesert ? "#a76d49" : "#628092"),
-      beam: metal(isNatal ? "#7f1d1d" : isDesert ? "#b88260" : "#a3bac8"),
-      odd: neon(isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#3b82f6"),
-      even: neon(isNatal ? "#22c55e" : isDesert ? "#f59e0b" : accent),
-    };
-  }, [isNatal, isDesert, accent, low]);
-  useEffect(() => () => Object.values(portals).forEach((part) => part.dispose()), [portals]);
-  const gantries = useMemo(() => {
-    const pillars: SceneryPiece[] = [];
-    const beams: SceneryPiece[] = [];
-    const even: SceneryPiece[] = [];
-    const odd: SceneryPiece[] = [];
-    for (let i = 0; i < GANTRIES; i++) {
-      const at = i * GANTRY_GAP;
-      for (const side of [-1, 1]) pillars.push({
-        at, position: [side * 4.6, 5, 0], scale: [0.3, 9, 0.3], color: "#ffffff",
-      });
-      beams.push({ at, position: [0, 9.4, 0], scale: [9.5, 0.35, 0.35], color: "#ffffff" });
-      (i % 2 ? odd : even).push({ at, position: [0, 9.18, 0], scale: [9, 0.08, 0.12], color: "#ffffff" });
-    }
-    return { pillars, beams, even, odd };
-  }, []);
   return (
     <>
       <color attach="background" args={[sky.normal]} />
@@ -160,7 +132,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       {isMetro
         ? <MetroArchitecture sim={sim} quality={quality} factor={quality === "Baixa" ? 0 : factor} />
         : <DistrictScenery sim={sim} quality={quality} factor={factor} accent={map.accent_color} eventClock={eventClock}
-            theme={isNatal ? "natal" : isDesert ? "desert" : isFuture ? "future" : "station"} />}
+            theme={district} />}
       {!isMetro && !isNatal && <TrackTransitions sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
 
       {(isNatal || isDesert) && <WaysideProps sim={sim} natal={isNatal} low={low} />}
@@ -185,12 +157,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         </group>
       )}
 
-      {!isMetro && <>
-        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.pillars} geometry={portals.box} material={portals.pillar} />
-        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.beams} geometry={portals.box} material={portals.beam} />
-        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.even} geometry={portals.box} material={portals.even} />
-        <SceneryInstances distance={sim} period={TRACK_LEN} pieces={gantries.odd} geometry={portals.box} material={portals.odd} />
-      </>}
+      {!isMetro && <TrackLandmarks sim={sim} theme={district} />}
     </>
   );
 }

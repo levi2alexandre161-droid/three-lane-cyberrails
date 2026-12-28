@@ -21,8 +21,22 @@ const paints = {
 const roofColors = ["#854733", "#4b5065", "#626e64", "#653f52"];
 const leaves = ["#4b9764", "#419276", "#77a955"];
 
-const parts = ["stone", "structure", "glass", "shop", "roof", "rock", "trunk", "light", "sign", "fan"] as const;
+const parts = ["dune", "stone", "structure", "glass", "shop", "roof", "rock", "trunk", "light", "sign", "fan"] as const;
 type PieceKind = (typeof parts)[number];
+
+function duneGeometry() {
+  const dune = new PlaneGeometry(1, 1, 16, 12).rotateX(-Math.PI / 2);
+  const vertices = dune.getAttribute("position");
+  for (let index = 0; index < vertices.count; index++) {
+    const x = vertices.getX(index) + 0.5;
+    const z = vertices.getZ(index) + 0.5;
+    const ridge = 0.38 + 0.08 * Math.sin(z * 2 * Math.PI);
+    const slope = x < ridge ? x / ridge : (1 - x) / (1 - ridge);
+    vertices.setY(index, slope ** 1.4 * Math.sin(Math.PI * z) ** 1.3);
+  }
+  dune.computeVertexNormals();
+  return dune;
+}
 
 function districtLayout(theme: DistrictTheme, quality: Preferences["quality"], accent: string) {
   const result = Object.fromEntries(parts.map((part) => [part, []])) as unknown as Record<PieceKind, SceneryPiece[]>;
@@ -65,21 +79,40 @@ function districtLayout(theme: DistrictTheme, quality: Preferences["quality"], a
         if (!low && i % 2 === 0) add("sign", facade - 0.34, 5.7 + i % 4, 1.5, 4.4, 1.12, 1, "#ffffff", { yaw });
       } else if (desert) {
         const h = 2.8 + random() * 4.8;
-        add("stone", x, h * 0.5, 0, depth, h, length, paint);
-        add("stone", x + depth * 0.12, h + 0.78, 0, depth * 0.7, 1.56, length * 0.87, "#d6af78");
-        add("structure", x, h + 0.1, 0, depth + 0.35, 0.25, length + 0.35, "#e4ba80");
-        for (const z of [-length * 0.34, 0, length * 0.34]) {
-          add("stone", facade - 0.13, h / 2, z, 0.6, h, 0.46, "#c69460");
-          if (z !== 0) add("structure", facade - 0.09, h * 0.67, z * 0.72, 0.08, 0.72, 1.1, "#624535");
+        if (i % 3 === 1) {
+          add("dune", 18.6, 0, 0, 15, 5.1, 22, "#d99052", { yaw: side < 0 ? Math.PI : 0 });
+          add("dune", 27, 0, -5, 25, 7 + random() * 2, 31, "#e1ab68", { yaw: 0.18 * side });
+        } else {
+          add("stone", x, h * 0.5, 0, depth, h, length, paint);
+          add("stone", x + depth * 0.12, h + 0.78, 0, depth * 0.7, 1.56, length * 0.87, "#d6af78");
+          add("structure", x, h + 0.1, 0, depth + 0.35, 0.25, length + 0.35, "#e4ba80");
+          for (const z of [-length * 0.34, 0, length * 0.34]) {
+            add("stone", facade - 0.13, h / 2, z, 0.6, h, 0.46, "#c69460");
+            if (z !== 0) add("structure", facade - 0.09, h * 0.67, z * 0.72, 0.08, 0.72, 1.1, "#624535");
+          }
+          add("structure", facade - 0.04, 1.22, 0, 0.08, 1.48, 1.45, "#573e32");
+          add("structure", facade - 0.48, 2.04, 0, 1.18, 0.29, 2.35, "#d9b17b");
         }
-        add("structure", facade - 0.04, 1.22, 0, 0.08, 1.48, 1.45, "#573e32");
-        add("structure", facade - 0.48, 2.04, 0, 1.18, 0.29, 2.35, "#d9b17b");
         const far = 36 + random() * 14;
         add("rock", far, 1.3, -3, 24 + random() * 13, 7 + random() * 12, 27, "#bf895b", { yaw: random() });
         add("rock", far + 17, 2.4, 8, 37, 13 + random() * 10, 35, "#9a654d");
         if (i % 3 === 0) {
           add("roof", far - 10, 1.6, 3, 14, 11, 14, "#ba8a56", { yaw: Math.PI / 4 });
           add("stone", far - 10, 0.65, 3, 14, 1.3, 14, "#ac7a49");
+        }
+      } else if (!natal && i % 4 === 2) {
+        add("stone", 11.7, 0.32, 1, 6.8, 0.64, 11.7, "#b4a381");
+        add("structure", 11.7, 0.67, 1, 6.18, 0.12, 11.1, "#61a779");
+        for (const z of [-2.7, 4.6]) {
+          add("trunk", 10.2, 1.94, z, 0.36, 2.55, 0.36, "#77523c");
+          add("rock", 10.2, 3.7, z, 3.1, 2.75, 3.1, "#56985b", { sway: 0.038 });
+          add("rock", 11.1, 3.56, z + 0.3, 1.65, 1.8, 1.65, "#9aba68");
+        }
+        add("structure", 11.7, 3.25, 1.2, 3.6, 0.24, 3.35, "#905833");
+        add("roof", 11.7, 3.3, 1.2, 4.1, 1.48, 3.8, "#b3674d");
+        for (const z of [-0.15, 2.55]) {
+          add("structure", 10.25, 1.95, z, 0.22, 2.52, 0.22, "#76563d");
+          add("structure", 13.15, 1.95, z, 0.22, 2.52, 0.22, "#76563d");
         }
       } else {
         const h = shop ? 5.6 : 3.4 + random() * (natal ? 3.5 : 5.2);
@@ -182,6 +215,7 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
     pyramid.translate(0, 0.5, 0);
     const box = new BoxGeometry();
     const rock = new IcosahedronGeometry(0.58);
+    const dune = theme === "desert" ? duneGeometry() : box;
     const trunk = new CylinderGeometry(0.43, 0.5, 1, 6);
     const signFace = new PlaneGeometry();
     const masonry = masonryTexture(theme === "desert" ? "stone" : "brick");
@@ -195,9 +229,9 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
     const store = new MeshLambertMaterial({ map: shop, emissiveMap: shopGlow, emissive: "#ffe8c8", emissiveIntensity: 0.4 });
     const light = new MeshBasicMaterial();
     const signage = new MeshBasicMaterial({ map: sign });
-    const geometry = { stone: box, structure: box, glass: box, shop: box, roof: theme === "desert" ? pyramid : gable,
+    const geometry = { dune, stone: box, structure: box, glass: box, shop: box, roof: theme === "desert" ? pyramid : gable,
       rock, trunk, light: box, sign: signFace, fan: box };
-    const material = { stone: wall, structure: neutral, glass: glow, shop: store, roof: neutral, rock: neutral,
+    const material = { dune: neutral, stone: wall, structure: neutral, glass: glow, shop: store, roof: neutral, rock: neutral,
       trunk: neutral, light, sign: signage, fan: neutral };
     return { geometry, material, dispose() {
       for (const item of new Set([...Object.values(geometry), ...Object.values(material), ...[

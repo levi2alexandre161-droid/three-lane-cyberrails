@@ -222,7 +222,7 @@ export function trainEndTextures(natal: boolean, variant: number, rear = false):
   g.fillRect(0, 63, 64, 17);
   g.fillStyle = "#a3abb9";
   g.fillRect(0, 7, 64, 3);
-  if (rear || variant === 2) {
+  if (rear) {
     g.fillStyle = "#39445a";
     g.fillRect(20, 12, 24, 47);
     g.fillStyle = "#a8b6ca";
@@ -231,6 +231,28 @@ export function trainEndTextures(natal: boolean, variant: number, rear = false):
     g.fillRect(26, 20, 12, 19);
     eg.fillStyle = "#376278";
     eg.fillRect(28, 22, 8, 14);
+  } else if (variant === 1) {
+    g.fillStyle = "#1a3248";
+    g.fillRect(7, 17, 50, 24);
+    g.fillRect(11, 13, 42, 29);
+    g.fillStyle = "#87a9c0";
+    g.fillRect(12, 16, 40, 2);
+    eg.fillStyle = "#47879d";
+    eg.fillRect(11, 20, 42, 15);
+    eg.fillStyle = "#87fff1";
+    eg.fillRect(4, 43, 56, 2);
+  } else if (variant === 2) {
+    g.fillStyle = "#243148";
+    for (const x of [7, 34]) {
+      g.fillRect(x, 17, 23, 23);
+      g.fillRect(x + 2, 14, 19, 28);
+      eg.fillStyle = "#528398";
+      eg.fillRect(x + 3, 20, 17, 11);
+    }
+    g.fillStyle = "#657184";
+    g.fillRect(20, 45, 24, 13);
+    g.fillStyle = "#222e40";
+    for (let y = 47; y < 57; y += 3) g.fillRect(23, y, 18, 1);
   } else {
     g.fillStyle = "#132039";
     g.fillRect(6, 16, 52, 28);

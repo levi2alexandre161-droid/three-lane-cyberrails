@@ -29,14 +29,20 @@ const BARRIERS = BARRIER_POOL;
 const BARS = BARRIER_POOL;
 const COINS = 512;
 
-function trainShell() {
-  const geometry = new BoxGeometry(1, 1, 1, 12, 10, 1);
+function trainShell(variant: number, low: boolean) {
+  const geometry = new BoxGeometry(1, 1, 1, low ? 3 : 8, low ? 6 : 10, 1);
+  const shoulderTaper = [-0.025, 0.06, 0.025][variant]!;
+  const frontTaper = [0.005, 0.045, 0.018][variant]!;
   const vertices = geometry.getAttribute("position");
   for (let i = 0; i < vertices.count; i++) {
     const y = vertices.getY(i);
     const bevel = Math.max(0, Math.abs(y) - 0.34) / 0.16;
-    vertices.setX(i, vertices.getX(i) * (1 - bevel * 0.1));
-    vertices.setZ(i, vertices.getZ(i) * (1 - bevel * 0.015));
+    const x = vertices.getX(i);
+    const z = vertices.getZ(i);
+    // Taper the upper body and ends while retaining the flat roof's footprint.
+    const shoulder = y > 0 ? Math.sin(Math.PI * bevel) : 0;
+    vertices.setX(i, x * (Math.min(1, 1 - bevel * (low ? 0 : 0.10) - shoulder * shoulderTaper)));
+    vertices.setZ(i, z * (1 - bevel * (low ? 0 : 0.015) - shoulder * frontTaper * (z > 0 ? 1 : 0.4)));
   }
   geometry.computeVertexNormals();
   return geometry;
@@ -135,7 +141,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       return [side, side, top, under, face(textures.front, 1.05), face(textures.rear, 0.95)];
     });
     return {
-      faces, shell: trainShell(), box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
+      faces, shells: faces.map((_, variant) => trainShell(variant, low)), box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff1c8" }),
       skirt: surface({ color: "#718296", metalness: 0.25, roughness: 0.48 }),
@@ -152,7 +158,8 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     };
   }, [tex, natal, low, map.train_color, map.accent_color, surface]);
   useEffect(() => () => {
-    const { faces, ...shared } = parts;
+    const { faces, shells, ...shared } = parts;
+    shells.forEach(geometry => geometry.dispose());
     Object.values(shared).forEach((resource) => resource.dispose());
     new Set(faces.flat()).forEach((material) => material.dispose());
   }, [parts]);
@@ -169,7 +176,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     }
     return {
       all, matrix: new Matrix4(),
-      bodies: parts.faces.map(faces => batch(faces, TRAINS, low ? parts.box : parts.shell)),
+      bodies: parts.faces.map((faces, variant) => batch(faces, TRAINS, parts.shells[variant]!)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
       tires: batch(parts.under, TRAINS * 8, parts.wheel),
