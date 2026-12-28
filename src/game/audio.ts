@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trainHeight, type DeathCause, type SimState } from "./sim/sim";
+import type { SceneSound } from "./scene/cinematic-timing";
 import type { Preferences } from "./Settings";
 
 // Soft electric piano over a descending bass, eight bars at 80 BPM.
@@ -39,9 +40,51 @@ function createAudio() {
   const context = new AudioContext();
   const music = context.createGain();
   const effects = context.createGain();
+  const animation = context.createGain();
+  animation.connect(effects);
   music.gain.value = 0;
   music.connect(context.destination);
   effects.connect(context.destination);
+  let sprayBuffer: AudioBuffer | undefined;
+  let runningSpray: AudioBufferSourceNode | undefined;
+  let sprayGain: GainNode | undefined;
+  function stopSpray() {
+    if (!runningSpray || !sprayGain) return;
+    const now = context.currentTime;
+    sprayGain.gain.setTargetAtTime(0, now, 0.012);
+    runningSpray.stop(now + 0.055);
+    runningSpray = undefined;
+    sprayGain = undefined;
+  }
+  function spray() {
+    if (runningSpray || effects.gain.value === 0 || animation.gain.value === 0 || context.state !== "running") return;
+    if (!sprayBuffer) {
+      sprayBuffer = context.createBuffer(1, Math.floor(context.sampleRate * 0.7), context.sampleRate);
+      const samples = sprayBuffer.getChannelData(0);
+      let seed = 931;
+      let previous = 0;
+      for (let i = 0; i < samples.length; i++) {
+        seed = seed * 16807 % 2147483647;
+        previous = previous * 0.18 + (seed / 1073741823.5 - 1) * 0.82;
+        samples[i] = previous;
+      }
+    }
+    const source = context.createBufferSource();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    source.buffer = sprayBuffer;
+    source.loop = true;
+    filter.type = "bandpass";
+    filter.frequency.value = 2850;
+    filter.Q.value = 0.58;
+    gain.gain.value = 0;
+    gain.gain.setTargetAtTime(0.24, context.currentTime, 0.045);
+    source.connect(filter).connect(gain).connect(animation);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+    source.start();
+    runningSpray = source;
+    sprayGain = gain;
+  }
   let beat = 0;
   let next = 0;
   let timer: number | undefined;
@@ -74,6 +117,8 @@ function createAudio() {
       running = running && !muted;
       music.gain.setTargetAtTime(running ? settings.music / 100 : 0, context.currentTime, 0.025);
       effects.gain.value = muted ? 0 : settings.effects / 100;
+      animation.gain.value = (settings.cinematicVolume ?? 65) / 100;
+      if (muted) stopSpray();
       dangerAudio = !!settings.dangerAudio;
       if (running && settings.music && timer === undefined) {
         next = context.currentTime;
@@ -124,6 +169,17 @@ function createAudio() {
         }
       }
     },
+    scene(cue: SceneSound) {
+      if (cue === "spray-stop") { stopSpray(); return; }
+      if (cue === "spray-start") { spray(); return; }
+      if (effects.gain.value === 0 || animation.gain.value === 0 || context.state !== "running") return;
+      const now = context.currentTime;
+      if (cue === "step") tone(animation, now, 147, 0.085, 0.09, 0.007, 65, "triangle");
+      else {
+        tone(animation, now, 232, 0.15, 0.12, 0.012, 113, "triangle");
+        tone(animation, now + 0.15, 265, 0.12, 0.064, 0.016, 125, "triangle");
+      }
+    },
     shadow() {
       const now = context.currentTime;
       tone(effects, now, 110, 0.78, 0.17, 0.28, 196);
@@ -144,6 +200,7 @@ function createAudio() {
     },
     dispose() {
       window.clearInterval(timer);
+      stopSpray();
       void context.close();
     },
   };
@@ -190,5 +247,6 @@ export function useGameAudio(running: boolean, settings: Preferences) {
   const hit = useCallback((cause: DeathCause) => audio.current?.hit(cause), []);
   const soundFrame = useCallback((s: SimState, solo: boolean) => audio.current?.frame(s, solo), []);
   const shadow = useCallback(() => audio.current?.shadow(), []);
-  return { unlock, hit, soundFrame, shadow, muted, toggleSound };
+  const scene = useCallback((cue: SceneSound) => audio.current?.scene(cue), []);
+  return { unlock, hit, soundFrame, shadow, scene, muted, toggleSound };
 }

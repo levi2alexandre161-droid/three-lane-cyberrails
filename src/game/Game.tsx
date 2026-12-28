@@ -261,13 +261,10 @@ export function Game() {
   const [hudSelection, setHudSelection] = useState<HudSelection | null>(null);
   const [pressedKeys, setPressedKeys] = useState<ReadonlySet<WasdCode>>(() => new Set());
   const reading = useRef(clockReading(0, false));
-  const { unlock, hit, soundFrame, shadow, muted, toggleSound } = useGameAudio(
+  const { unlock, hit, soundFrame, scene: cinematicSound, muted, toggleSound } = useGameAudio(
     phase === "running",
     settings,
   );
-  useEffect(() => {
-    if (phase === "sinking") shadow();
-  }, [phase, shadow]);
   const fps = useRef<HTMLSpanElement>(null);
   const settingsButton = <GameSettings value={settings} onChange={setSettings} />;
   const [result, setResult] = useState<Result | null>(null);
@@ -281,6 +278,7 @@ export function Game() {
 
   const setPhase = useCallback((p: Phase) => {
     if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
+    if (phaseRef.current === "launch" && p !== "launch") cinematicSound("spray-stop");
     if (p === "menu") {
       practice.current = false;
       setRunGear(null);
@@ -289,7 +287,14 @@ export function Game() {
     if (p !== "running" && p !== "paused") setHudSelection(null);
     phaseRef.current = p;
     setPhaseState(p);
-  }, [unlock]);
+  }, [unlock, cinematicSound]);
+
+  const finishIntro = useCallback(() => {
+    if (phaseRef.current === "launch") setPhase(document.hidden ? "paused" : "running");
+  }, [setPhase]);
+  const finishDefeat = useCallback(() => {
+    if (phaseRef.current === "defeat") setPhase("over");
+  }, [setPhase]);
 
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
@@ -348,7 +353,7 @@ export function Game() {
   }
 
   const start = useCallback(async () => {
-    if (preparingRef.current || duel.code || phaseRef.current === "launch" || (online && suspended)) return;
+    if (preparingRef.current || duel.code || phaseRef.current === "launch" || phaseRef.current === "defeat" || (online && suspended)) return;
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
     practice.current = training !== "off" || testGear !== null;
@@ -398,8 +403,7 @@ export function Game() {
     setResult(null);
     reading.current = clockReading(0, false);
     setHudSelection(null);
-    const animate = phaseRef.current === "menu" &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const animate = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
   }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, training]);
 
@@ -523,40 +527,43 @@ export function Game() {
         saved: user ? "saving" : "guest",
         newRecord: false,
       };
-      setResult(base);
-      setPhase(duel.code || base.cause === "coin" || finished ? "over" : "sinking");
+      const showDefeat = !duel.code && !finished && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const updateResult = (next: Result) => {
+        if (sim.current === s) setResult(next);
+      };
+      updateResult(base);
+      setPhase(showDefeat ? "defeat" : "over");
       if (!finished && base.cause !== "finished") hit(base.cause);
-      if (!duel.code && base.cause === "coin") shadow();
       if (practice.current) {
-        setResult({ ...base, reward: 0, saved: "practice" });
+        updateResult({ ...base, reward: 0, saved: "practice" });
         return;
       }
       const run = solo.current;
       if (!duel.code && run && (run.local || (!hybridEnabled && !navigator.onLine))) {
         const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
-        setResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
+        updateResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
       }
       if (!user) return;
       void runId.current.then(async (id) => {
-        if (!id || run?.local) return setResult({ ...base, saved: "failed" });
+        if (!id || run?.local) return updateResult({ ...base, saved: "failed" });
         const pending = { id, ms, tokens: base.tokens, stars: base.stars,
           noRank: !!creatorRun?.noRank && isCreator(user), collected: base.collected,
           survivalMs: Math.max(ms, Math.floor(s.time * 1000)) };
         const durable = hybridEnabled && !duel.code && queueRun(user.id, pending);
         if (!navigator.onLine) {
-          return setResult({ ...base, pendingId: id, saved: durable ? "queued" : "failed" });
+          return updateResult({ ...base, pendingId: id, saved: durable ? "queued" : "failed" });
         }
         const request = hybridEnabled && !duel.code
           ? sendPendingRun(user.id, pending)
           : finishRun(user.id, id, pending.ms, pending.tokens, pending.stars, pending.noRank, pending.collected, pending.survivalMs);
         const response = await request.then(data => ({ data }), (error: unknown) => ({ error }));
         if ("error" in response) {
-          return setResult({ ...base, pendingId: id, saved: durable && canRetryRun(response.error) ? "queued" : "failed" });
+          return updateResult({ ...base, pendingId: id, saved: durable && canRetryRun(response.error) ? "queued" : "failed" });
         }
         const { data } = response;
-        setResult({
+        updateResult({
           ...base,
           ms: data.duration_ms,
           reward: data.reward,
@@ -569,7 +576,7 @@ export function Game() {
         if (data.new_record) void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
       });
     },
-    [user, queryClient, setPhase, hit, shadow, duel.publish, duel.code, duel.settle, creatorRun],
+    [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle, creatorRun],
   );
 
   useEffect(() => {
@@ -633,6 +640,15 @@ export function Game() {
         if (!e.isTrusted || e.ctrlKey || e.altKey || e.metaKey) return;
         if (!duel.code && !e.repeat) setPressedKeys(previous => new Set(previous).add(code));
       }
+      if (phaseRef.current === "launch" || phaseRef.current === "defeat") {
+        if (!e.repeat && ["Escape", "Enter", "Space"].includes(e.code) &&
+            !((e.code === "Space" || e.code === "Enter") && target?.closest("button"))) {
+          e.preventDefault();
+          if (phaseRef.current === "launch") finishIntro();
+          else finishDefeat();
+        }
+        return;
+      }
       if (e.code === "KeyP" || e.code === "Escape") {
         if (duel.code) return;
         if (phaseRef.current === "running") setPhase("paused");
@@ -672,7 +688,10 @@ export function Game() {
     };
     const release = () => setPressedKeys(previous => previous.size ? new Set() : previous);
     const hidden = () => {
-      if (document.hidden) release();
+      if (document.hidden) {
+        release();
+        cinematicSound("spray-stop");
+      }
       if (document.hidden && phaseRef.current === "running") {
         if (duel.code) { sim.current.dead = true; sim.current.cause = "obstacle"; onDeath(sim.current); }
         else setPhase("paused");
@@ -688,7 +707,7 @@ export function Game() {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start, duel.code, onDeath, hudSelection]);
+  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound]);
 
   const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold, !!hudSelection);
 
@@ -722,9 +741,10 @@ export function Game() {
         phase={phaseRef}
         actions={actions}
         onFrame={onFrame}
-        onLaunched={() => setPhase(document.hidden ? "paused" : "running")}
+        onLaunched={finishIntro}
         onDeath={onDeath}
-        onSunk={phase === "sinking" ? () => setPhase("over") : undefined}
+        onSunk={undefined}
+        {...(!duel.code ? { cinematic: { sound: cinematicSound, onDefeatEnd: finishDefeat, trainColor: map.train_color } } : {})}
         skinId={skinId}
         star={gear ? gear.star??null : profile?.equipped_star??null}
         cape={cape}
@@ -733,6 +753,14 @@ export function Game() {
         map={map}
         {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin, title: opponentTitle ?? null } } : {})}
       />
+
+      {(phase === "launch" || phase === "defeat") && (
+        <Button type="button" variant="secondary"
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-20 min-h-11"
+          onClick={phase === "launch" ? finishIntro : finishDefeat}>
+          {phase === "launch" ? "Pular abertura" : "Pular animação"}
+        </Button>
+      )}
 
       {settings.showFps && !(creatorRun?.cleanHud && phase === "running") && (
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />

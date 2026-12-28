@@ -32,10 +32,13 @@ import { AnimeEvents } from "./AnimeEvents";
 import type { GlobalAnimeEvent } from "../../../supabase/functions/_shared/anime-events";
 import { DesertStorm } from "./DesertStorm";
 import { nextFrameDeadline, planPresentation, willPresent } from "./presentation";
+import { CinematicSet } from "./CinematicSet";
+import { RailPatrol } from "./RailPatrol";
+import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, samplePaint, smooth, sprayAngle, type SceneSound } from "./cinematic-timing";
 import type { Insignia } from "@/lib/insignias";
 
 
-export type Phase = "menu" | "launch" | "running" | "paused" | "sinking" | "over";
+export type Phase = "menu" | "launch" | "running" | "paused" | "defeat" | "sinking" | "over";
 
 interface Shared {
   sim: { current: SimState };
@@ -45,10 +48,28 @@ interface Shared {
   onLaunched: () => void;
   onDeath: (s: SimState) => void;
   onSunk: (() => void) | undefined;
+  cinematic?: { sound: (cue: SceneSound) => void; onDefeatEnd: () => void; trainColor: string };
   rankedStep?: (delta: number, actions: Action[]) => void;
 }
 
 const LOOK = new Vector3();
+// Find a camera-side space clear of the train that ended the run.
+function defeatMark(state: SimState, mark: Vector3) {
+  const nearbyLanes = [...LANES].sort((left, right) => Math.abs(left - state.x) - Math.abs(right - state.x));
+  for (const z of [1.8, 3.4, 5.2, 7.2, 9.3, 11.6]) {
+    for (const x of nearbyLanes) {
+      const blocked = state.entities.some(entity => {
+        if (entity.broken || !["train", "bar", "barrier"].includes(entity.kind)) return false;
+        if (Math.abs((LANES[entity.lane] ?? 0) - x) > 1.48) return false;
+        const half = entity.kind === "train" ? entity.len / 2 : 0.3;
+        return entity.z + half + (entity.ramp ?? 0) >= z - 0.68 && entity.z - half <= z + 2.2;
+      });
+      if (!blocked) return mark.set(x, 0, z);
+    }
+  }
+  return mark.set(state.x < 0 ? -4.7 : 4.7, 0.5, 3.4);
+}
+
 // The single stepper: input, simulation, player pose and camera, in that order.
 function Stepper({
   sim,
@@ -58,6 +79,7 @@ function Stepper({
   onLaunched,
   onDeath,
   onSunk,
+  cinematic,
   skinId,
   star, cape, cosmeticFactor,
   trail,
@@ -87,6 +109,9 @@ function Stepper({
     start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
   }), []);
   const deathTime = useRef(0);
+  const scene = useRef({ phase: "menu" as Phase, started: 0, spray: false, step: -1 });
+  const sceneTime = useRef(0);
+  const sceneView = useMemo(() => ({ position: new Vector3(), look: new Vector3(), mark: new Vector3() }), []);
   const effects = useMemo(() => createEffectPool(factor), [factor]);
   const { camera, size } = useThree();
 
@@ -221,7 +246,72 @@ function Stepper({
       }
     }
 
+    const cut = scene.current;
+    if (cut.phase !== phase.current) {
+      cut.phase = phase.current;
+      cut.started = clock.elapsedTime;
+      cut.spray = false;
+      cut.step = -1;
+      if (cut.phase === "defeat") defeatMark(s, sceneView.mark);
+    }
     const portrait = size.width < size.height;
+    if (cinematic && (cut.phase === "launch" || cut.phase === "defeat")) {
+      const time = sceneTime.current = clock.elapsedTime - cut.started;
+      if (cut.phase === "launch") {
+        const walk = smooth(progress(time, 0, PAINT_START));
+        const leave = smooth(progress(time, PAINT_END, INTRO_END));
+        const point = samplePaint(time);
+        const arm = sprayAngle(point.y);
+        const painting = time >= PAINT_START && time < PAINT_END;
+        const spray = painting && point.spraying;
+        if (spray !== cut.spray) {
+          cut.spray = spray;
+          cinematic.sound(spray ? "spray-start" : "spray-stop");
+        }
+        const beat = Math.floor(time * 4.2);
+        if ((time < 0.94 || leave > 0.35) && beat !== cut.step) {
+          cinematic.sound("step");
+          cut.step = beat;
+        }
+        m.cinematic = { kind: "intro", arm: arm * walk * (1 - leave), painting };
+        m.mode = "run";
+        m.speed = time < PAINT_START || leave > 0 ? 3.2 : 0.32;
+        if (player.current) {
+          const paintX = PAINT_PANEL.x - 0.20 - Math.sin(arm) * 0.53;
+          const stageZ = -0.35 + (point.z - 0.40 + 0.35) * walk;
+          player.current.position.set((-0.25 + (paintX + 0.25) * walk) * (1 - leave), 0, stageZ * (1 - leave));
+          player.current.rotation.y = (-0.12 - (Math.PI / 2 - 0.12) * walk) * (1 - leave);
+        }
+        sceneView.position.set(-4.55, 2.57, 1.88).lerp(
+          LOOK.set(0, portrait ? 4.9 : 4.2, portrait ? 7.6 : 7), leave);
+        sceneView.look.set(0.9, 1.4, -2.25).lerp(LOOK.set(0, 1.5, -9), leave);
+        camera.position.copy(sceneView.position);
+        camera.lookAt(sceneView.look);
+        camX.current = 0;
+        camLift.current = 0;
+        if (time >= INTRO_END) onLaunched();
+      } else {
+        const settle = smooth(progress(time, 0, 0.48));
+        const mark = sceneView.mark;
+        m.cinematic = { kind: "defeat", elapsed: time };
+        m.mode = "idle";
+        if (player.current) {
+          player.current.position.set(s.x, s.y, 0).lerp(mark, settle);
+          player.current.rotation.y = (Math.PI - 0.07) * settle;
+        }
+        sceneView.position.set(s.x - 0.4, 3.3 + s.y, 7.2).lerp(
+          LOOK.set(mark.x - 0.12, mark.y + 2.39, mark.z + 4.55), settle);
+        sceneView.look.set(s.x, 1.12 + s.y, 0.43).lerp(LOOK.set(mark.x, mark.y + 0.98, mark.z + 0.25), settle);
+        camera.position.copy(sceneView.position);
+        camera.lookAt(sceneView.look);
+        if (time >= DEFEAT_END) cinematic.onDefeatEnd();
+      }
+      return;
+    }
+    if (m.cinematic) {
+      delete m.cinematic;
+      if (player.current) player.current.rotation.y = 0;
+    }
     if (phase.current === "menu") {
       camLift.current = 0;
       menuTime.current += dt;
@@ -278,7 +368,7 @@ function Stepper({
         <group ref={boardGear} visible={false}><HoverboardModel /></group>
         <group ref={rideRig}>
           <group ref={rocketGear} visible={false}><RocketHarness /></group>
-          <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} />
+          <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} withCinematics={!!cinematic} />
         </group>
         {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>
@@ -306,6 +396,10 @@ function Stepper({
           <meshBasicMaterial color="#000" transparent opacity={0.45} />
         </mesh>
       </group>
+      {cinematic && <>
+        <CinematicSet phase={phase} elapsed={sceneTime} effects={factor} trainColor={cinematic.trainColor} />
+        <RailPatrol sim={sim} phase={phase} elapsed={sceneTime} defeatPosition={sceneView.mark} sound={cinematic.sound} />
+      </>}
       {onSunk && (
         <ShadowHands player={player} sim={sim} start={deathTime.current} onComplete={onSunk} />
       )}

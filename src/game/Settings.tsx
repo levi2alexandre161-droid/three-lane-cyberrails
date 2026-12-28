@@ -13,6 +13,7 @@ export interface Preferences {
   showFps: boolean;
   music: number;
   effects: number;
+  cinematicVolume?: number;
   swipeThreshold?: number;
   particles?: number;
   hideCosmetics?: boolean;
@@ -63,6 +64,7 @@ export function readPreferences(): Preferences {
         hudOffset: Number.isInteger(data.hudOffset) && data.hudOffset >= 0 && data.hudOffset <= 80 ? data.hudOffset : 0,
         hudFullscreenSide: data.hudFullscreenSide === "left" ? "left" : "right",
         cameraShake: data.cameraShake === true,
+        cinematicVolume: Number.isFinite(data.cinematicVolume) ? Math.max(0, Math.min(100, data.cinematicVolume)) : 65,
         showWasd: data.showWasd !== false,
         ...(typeof data.clockPhoto === "string" && data.clockPhoto.length <= 100_000 &&
           /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.clockPhoto) ? { clockPhoto: data.clockPhoto } : {}),
@@ -244,6 +246,11 @@ export function GameSettings({
             </label>
           ))}
         </div>
+        <label className="grid gap-1 text-sm">
+          Volume das animações · {value.cinematicVolume ?? 65}%
+          <input type="range" min={0} max={100} value={value.cinematicVolume ?? 65}
+            onChange={event => update({ cinematicVolume: event.currentTarget.valueAsNumber })} />
+        </label>
       </DialogContent>
     </Dialog>
   );

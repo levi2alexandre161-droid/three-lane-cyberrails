@@ -41,6 +41,9 @@ const hairColor = (id: string) =>
 const TUFTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (i / 11) * Math.PI * 2 + 0.3);
 const SPIKES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (i / 9) * Math.PI * 2 + 0.2);
 
+import { SprayCan, TearfulFace } from "./CinematicCharacter";
+import { progress, smooth } from "./cinematic-timing";
+
 export interface Motion {
   mode: "idle" | "run" | "air" | "slide" | "dead";
   speed: number;
@@ -50,6 +53,7 @@ export interface Motion {
   rocketPose?: boolean;
   rocketTime?: number;
   boardPose?: boolean;
+  cinematic?: { kind: "intro"; arm: number; painting: boolean } | { kind: "defeat"; elapsed: number };
 }
 
 // Light procedural character: every skin has its own silhouette (cap, antenna, katana, helmet, crown).
@@ -59,7 +63,7 @@ export function Character({
   rank,
   starId,
   capeId = null,
-  effects = 1, cosmeticFactor=effects, hideSkinEffects = false,
+  effects = 1, cosmeticFactor=effects, hideSkinEffects = false, withCinematics = false,
 }: {
   skinId: string;
   motion: { current: Motion };
@@ -69,6 +73,7 @@ export function Character({
   capeId?: string | null;
   effects?: number; cosmeticFactor?:number;
   hideSkinEffects?: boolean;
+  withCinematics?: boolean;
 }) {
   const skin = getSkin(skinId);
   const root = useRef<Group>(null);
@@ -196,6 +201,8 @@ export function Character({
     let rl = 0;
     let lean = 0;
     let lift = 0;
+    let leftAngle = 0;
+    let rightAngle = 0;
     if (m.rocketPose) {
       const flightTime = m.rocketTime ?? 0;
       const sway = Math.sin(flightTime * 7);
@@ -245,6 +252,30 @@ export function Character({
       ra = -la;
       lift = Math.sin(t.current) * 0.015;
     }
+    if (m.cinematic?.kind === "intro") {
+      ra = m.cinematic.arm;
+      if (m.cinematic.painting) {
+        la = 0.36;
+        ll *= 0.18;
+        rl *= 0.18;
+        lean = -0.07;
+        lift *= 0.24;
+      }
+    } else if (m.cinematic?.kind === "defeat") {
+      const time = m.cinematic.elapsed;
+      const kneel = smooth(progress(time, 0.06, 0.38));
+      const sob = Math.sin(time * 19) * 0.07 * kneel;
+      la = (1.8 + sob) * kneel;
+      ra = (2.05 - sob) * kneel;
+      leftAngle = 0.34 * kneel;
+      rightAngle = -0.34 * kneel;
+      ll = 1.13 * kneel;
+      rl = 1.27 * kneel;
+      lean = (0.27 + sob) * kneel;
+      lift = (-0.38 + sob * 0.16) * kneel;
+    }
+    if (armL.current) armL.current.rotation.z += (leftAngle - armL.current.rotation.z) * k;
+    if (armR.current) armR.current.rotation.z += (rightAngle - armR.current.rotation.z) * k;
     const lerp = (g: Group | null, target: number) => {
       if (g) g.rotation.x += (target - g.rotation.x) * k;
     };
@@ -334,6 +365,7 @@ export function Character({
             metalness={skin.style === "robot" || mage ? 0.7 : 0}
           />
         </mesh>
+        {withCinematics && <TearfulFace motion={motion} effects={effects} panelDepth={skin.style === "robot" ? 0.205 : 0.236} />}
         {/* arms */}
         {([-1, 1] as const).map((side) => (
           <group
@@ -341,6 +373,7 @@ export function Character({
             ref={side === -1 ? armL : armR}
             position={[side * (blocky ? 0.425 : 0.36), 1.38, 0]}
           >
+            {withCinematics && side === 1 && <SprayCan motion={motion} />}
             {cosmic && <CosmeticLimbPaint skin={cosmic} part="arm"/>}
             {viral && <ViralOutfit skin={skin} part="arm" side={side} />}
             {street ? (
