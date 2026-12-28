@@ -41,6 +41,8 @@ import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
+import { SoloHud, wasdCodes, type WasdCode } from "./SoloHud";
+import { clockReading, readHudLayout, type HudSelection } from "./solo-hud-layout";
 import { MovementTutorial } from "./MovementTutorial";
 import { PlayerNickname } from "@/components/PlayerNickname";
 import { SuggestionBox } from "@/components/CommunityTools";
@@ -255,6 +257,11 @@ export function Game() {
   const trail = gear ? gear.trail : profile?.equipped_trail ?? null;
   const cape = gear ? gear.cape ?? null : profile?.equipped_cape ?? null;
   const [settings, setSettings] = useState(readPreferences);
+  const [hudLayout, setHudLayout] = useState(() => readHudLayout(settings.clockPhoto));
+  const [hudSelection, setHudSelection] = useState<HudSelection | null>(null);
+  const [keyboardUsed, setKeyboardUsed] = useState(false);
+  const [pressedKeys, setPressedKeys] = useState<ReadonlySet<WasdCode>>(() => new Set());
+  const reading = useRef(clockReading(0, false));
   const { unlock, hit, soundFrame, shadow, muted, toggleSound } = useGameAudio(
     phase === "running",
     settings,
@@ -280,6 +287,7 @@ export function Game() {
       setRunGear(null);
       sim.current = createSim(1);
     }
+    if (p !== "running" && p !== "paused") setHudSelection(null);
     phaseRef.current = p;
     setPhaseState(p);
   }, [unlock]);
@@ -389,6 +397,8 @@ export function Game() {
     }
     actions.current.length = 0;
     setResult(null);
+    reading.current = clockReading(0, false);
+    setHudSelection(null);
     const animate = phaseRef.current === "menu" &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
@@ -396,7 +406,7 @@ export function Game() {
 
   const boardControl = useRef<HTMLButtonElement>(null);
   const hud = useRef({
-    clock: null as HTMLSpanElement | null, tenth: -1, minute: -1, multiplier: -1, reward: -1,
+    clock: null as HTMLSpanElement | null, tick: -1, frozen: false, multiplier: -1, reward: -1,
     event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false, combo: false,
   });
   const onFrame = useCallback(
@@ -456,26 +466,23 @@ export function Game() {
           tokenHud.current.textContent = `❄ ${tokens}${earned}${stars ? " · ★ " + stars : ""}${shield ? " · 🛡 " + shield + "s" : ""} · ${score} ${score === 1 ? "pt" : "pts"}${combo ? " · Impulso lateral" : ""}`;
         }
       }
-      const tenth = Math.floor(ms / 100);
-      const changed = mounted || prev.tenth !== tenth;
-      if (changed && (clock || duelTimeEl.current)) {
-        prev.tenth = tenth;
-        const text = formatTime(ms);
-        if (duelTimeEl.current) duelTimeEl.current.textContent = text;
-        if (clock) clock.textContent = text;
-      }
-      if (clock && changed && !duel.code) {
-        const minute = Math.floor(ms / 60000);
-        if (mounted || prev.minute !== minute) {
-          prev.minute = minute;
-          clock.dataset["minute"] = String(minute);
-          clock.dataset["tier"] = ["white", "cyan", "gold", "violet", "fire"][minute] ?? "rainbow";
-          if (minute >= 5) {
-            clock.style.setProperty("--cycle", (3 + (minute % 4) * 0.6) + "s");
-            clock.style.setProperty("--direction", minute % 2 ? "normal" : "reverse");
-          }
-          if (minute && settings.visuals !== "Baixo" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            clock.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.1)" }, { transform: "scale(1)" }], 380);
+      const frozen = s.noCoinTime !== undefined;
+      const tick = Math.floor(ms / (duel.code ? 100 : 10));
+      if (mounted || prev.tick !== tick || prev.frozen !== frozen) {
+        prev.tick = tick;
+        prev.frozen = frozen;
+        if (duel.code) {
+          const time = formatTime(ms);
+          if (duelTimeEl.current) duelTimeEl.current.textContent = time;
+          if (clock) clock.textContent = time;
+        } else {
+          const next = clockReading(ms / 1000, frozen);
+          const before = reading.current;
+          reading.current = next;
+          if (clock) {
+            if (mounted || before.seconds !== next.seconds) clock.firstElementChild!.textContent = next.seconds;
+            if (mounted || before.decimal !== next.decimal) clock.lastElementChild!.textContent = next.decimal;
+            if (mounted || before.state !== next.state) clock.dataset["state"] = next.state;
           }
         }
       }
@@ -490,7 +497,7 @@ export function Game() {
         rewardEl.current.textContent = String(reward);
       }
     },
-    [duel.publish, duel.code, soundFrame, user, queryClient, settings.visuals],
+    [duel.publish, duel.code, soundFrame, user, queryClient],
   );
 
   const onDeath = useCallback(
@@ -608,7 +615,16 @@ export function Game() {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (hudSelection) {
+        if (KEYS[e.code] && !(e.code === "Space" && target?.closest("button"))) e.preventDefault();
+        return;
+      }
+      const code = e.code as WasdCode;
+      if (!duel.code && e.isTrusted && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (KEYS[e.code] || e.code === "Enter") setKeyboardUsed(true);
+        if (wasdCodes.includes(code)) setPressedKeys(previous => new Set(previous).add(code));
+      }
       if (e.code === "KeyP" || e.code === "Escape") {
         if (duel.code) return;
         if (phaseRef.current === "running") setPhase("paused");
@@ -636,21 +652,37 @@ export function Game() {
         start();
       }
     };
+    const up = (event: KeyboardEvent) => {
+      const code = event.code as WasdCode;
+      if (!wasdCodes.includes(code)) return;
+      setPressedKeys(previous => {
+        if (!previous.has(code)) return previous;
+        const next = new Set(previous);
+        next.delete(code);
+        return next;
+      });
+    };
+    const release = () => setPressedKeys(previous => previous.size ? new Set() : previous);
     const hidden = () => {
+      if (document.hidden) release();
       if (document.hidden && phaseRef.current === "running") {
         if (duel.code) { sim.current.dead = true; sim.current.cause = "obstacle"; onDeath(sim.current); }
         else setPhase("paused");
       }
     };
     window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", release);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start, duel.code, onDeath]);
+  }, [setPhase, start, duel.code, onDeath, hudSelection]);
 
-  const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold);
+  const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold, !!hudSelection);
 
   const selectMap = async (id: string) => {
     if (!user) { setGuestMapId(id); return; }
@@ -705,22 +737,12 @@ export function Game() {
           ? "pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-5"
           : "solo-hud pointer-events-none absolute inset-x-0 top-0 grid items-start px-3 sm:px-5"
         }>
-          <div className={duel.code ? "clear-panel px-4 py-2" : "solo-clock-wrap"}>
-            <div className={duel.code ? "text-[10px] font-semibold uppercase tracking-widest text-muted-foreground" : "sr-only"}>
-              Tempo
-            </div>
-            <span
-              ref={timeEl}
-              data-visuals={settings.visuals}
-              data-testid="hud-time"
-              className={duel.code
-                ? "font-display text-3xl font-bold tabular-nums sm:text-4xl"
-                : "solo-clock font-display font-bold tabular-nums"}
-            >
+          {duel.code && <div className="clear-panel px-4 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Tempo</div>
+            <span ref={timeEl} data-testid="hud-time" className="font-display text-3xl font-bold tabular-nums sm:text-4xl">
               00:00.0
             </span>
-            {!duel.code && settings.clockPhoto && <img className="solo-clock-photo" src={settings.clockPhoto} alt="" />}
-          </div>
+          </div>}
           <div className={duel.code ? "flex items-start gap-2" : "contents"}>
             <div className={duel.code ? "clear-panel px-4 py-2 text-right" : "solo-stats"}>
               <div className={duel.code ? "text-[10px] font-semibold uppercase tracking-widest text-muted-foreground" : "sr-only"}>
@@ -755,6 +777,11 @@ export function Game() {
           </div>
         </div>
       )}
+
+      {!duel.code && (phase === "paused" || (phase === "running" && !creatorRun?.cleanHud)) &&
+        <SoloHud layout={hudLayout} onSave={setHudLayout} selection={hudSelection} onSelect={setHudSelection}
+          showKeys={keyboardUsed && settings.showWasd !== false} pressed={pressedKeys} clock={timeEl} reading={reading}
+          offset={settings.hudOffset ?? 0} large={settings.hudSize === "large"} paused={phase === "paused"} />}
 
       {phase === "running" && !creatorRun?.cleanHud && (
         <div style={duel.code ? undefined : { marginTop: settings.hudOffset ?? 0 }}
@@ -1029,6 +1056,7 @@ export function Game() {
                 <RotateCcw /> Reiniciar
               </Button>
               {creatorRun && <Button variant="secondary" size="lg" onClick={() => { sim.current.dead = true; onDeath(sim.current, true); }}>Encerrar e salvar corrida</Button>}
+              <Button variant="secondary" size="lg" onClick={() => setHudSelection("clock")}>Editar cronômetro e WASD</Button>
               {settingsButton}
               <Button variant="ghost" size="lg" onClick={() => setPhase("menu")}>
                 <Home /> Menu Principal

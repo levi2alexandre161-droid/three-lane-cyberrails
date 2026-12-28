@@ -1,5 +1,4 @@
 import { Settings, Volume2, Monitor } from "lucide-react";
-import { useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -26,6 +25,7 @@ export interface Preferences {
   hudOffset?: number;
   hudFullscreenSide?: "right" | "left";
   cameraShake?: boolean;
+  showWasd?: boolean;
   clockPhoto?: string;
 }
 const key = "cyberrails.settings.v1";
@@ -63,6 +63,7 @@ export function readPreferences(): Preferences {
         hudOffset: Number.isInteger(data.hudOffset) && data.hudOffset >= 0 && data.hudOffset <= 80 ? data.hudOffset : 0,
         hudFullscreenSide: data.hudFullscreenSide === "left" ? "left" : "right",
         cameraShake: data.cameraShake === true,
+        showWasd: data.showWasd !== false,
         ...(typeof data.clockPhoto === "string" && data.clockPhoto.length <= 100_000 &&
           /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.clockPhoto) ? { clockPhoto: data.clockPhoto } : {}),
       };
@@ -79,7 +80,6 @@ export function GameSettings({
   value: Preferences;
   onChange: (next: Preferences) => void;
 }) {
-  const [photoError, setPhotoError] = useState("");
   function update(change: Partial<Preferences>) {
     const next = { ...value, ...change };
     onChange(next);
@@ -88,23 +88,6 @@ export function GameSettings({
     } catch {
       /* Keep session settings. */
     }
-  }
-  async function savePhoto(file: File) {
-    setPhotoError("");
-    try {
-      if (file.size > 8_000_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type))
-        throw new Error("Escolha uma imagem JPEG, PNG ou WebP de até 8 MB.");
-      const image = await createImageBitmap(file);
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 128;
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Não foi possível preparar a foto.");
-        const size = Math.min(image.width, image.height);
-        context.drawImage(image, (image.width - size) / 2, (image.height - size) / 2, size, size, 0, 0, 128, 128);
-        update({ clockPhoto: canvas.toDataURL("image/jpeg", 0.82) });
-      } finally { image.close(); }
-    } catch (error) { setPhotoError(error instanceof Error ? error.message : "Não foi possível carregar a foto."); }
   }
   return (
     <Dialog>
@@ -217,13 +200,11 @@ export function GameSettings({
               <option value="right">Direita</option><option value="left">Esquerda</option>
             </select>
           </label>
-          <label className="grid gap-1 text-sm">
-            Foto do cronômetro Solo
-            <input type="file" accept="image/jpeg,image/png,image/webp"
-              onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void savePhoto(file); }} />
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Indicador WASD no Solo
+            <input type="checkbox" className="size-5 shrink-0 accent-brand"
+              checked={value.showWasd !== false} onChange={event => update({ showWasd: event.currentTarget.checked })} />
           </label>
-          {value.clockPhoto && <Button type="button" size="sm" variant="secondary" onClick={() => update({ clockPhoto: "" })}>Remover foto</Button>}
-          {photoError && <p role="alert" className="text-xs text-destructive">{photoError}</p>}
           <label className="grid gap-1 text-sm">
             Tamanho do HUD Solo
             <select className="rounded border bg-background p-2" value={value.hudSize ?? "normal"}

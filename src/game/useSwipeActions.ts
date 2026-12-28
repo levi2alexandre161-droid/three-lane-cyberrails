@@ -6,12 +6,15 @@ export function useSwipeActions(
   actions: { current: Action[] },
   onTouch?: () => void,
   threshold = 26,
+  blocked = false,
 ) {
   const gesture = useRef<{ x: number; y: number; id: number; last?: Action } | null>(null);
 
+  if (blocked) gesture.current = null;
+
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
     const swipe = gesture.current;
-    if (!swipe || swipe.id !== event.pointerId || phase.current !== "running") return;
+    if (blocked || !swipe || swipe.id !== event.pointerId || phase.current !== "running") return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
     const horizontal = Math.abs(dx) > Math.abs(dy);
@@ -38,10 +41,10 @@ export function useSwipeActions(
 
   return {
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
-      if (phase.current !== "running" || gesture.current || event.button !== 0) return;
+      if (blocked || phase.current !== "running" || gesture.current || event.button !== 0) return;
       if (
         event.target instanceof Element &&
-        event.target.closest("button, a, input, select, textarea")
+        event.target.closest("button, a, input, select, textarea, [data-hud-control]")
       )
         return;
       gesture.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
