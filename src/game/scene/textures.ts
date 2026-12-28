@@ -117,28 +117,29 @@ export function masonryTexture(style: "brick" | "stone" | "tile" | "paving") {
   return pixelTexture(c);
 }
 
-export function facadeTextures(kind: "tower" | "shop") {
+export function facadeTextures(kind: "tower" | "shop", silver = false) {
   const [color, g] = canvas(64, 128);
   const [light, e] = canvas(64, 128);
   const tower = kind === "tower";
-  g.fillStyle = tower ? "#8598ae" : "#e3d8ca";
+  g.fillStyle = silver ? "#dbe7ed" : tower ? "#8598ae" : "#e3d8ca";
   g.fillRect(0, 0, 64, 128);
   e.fillStyle = "#000";
   e.fillRect(0, 0, 64, 128);
   for (let y = 0; y < 128; y += 16) {
-    g.fillStyle = "#343d4c";
+    g.fillStyle = silver ? "#acbfd0" : "#343d4c";
     g.fillRect(0, y + 14, 64, 2);
     for (let x = 0; x < 64; x += 16) {
-      g.fillStyle = "#212f42";
+      g.fillStyle = silver ? "#2c4e73" : "#212f42";
       g.fillRect(x + 2, y + 2, 12, 11);
-      g.fillStyle = "#819bb4";
+      g.fillStyle = silver ? "#e2eff5" : "#819bb4";
       g.fillRect(x + 3, y + 3, 10, 1);
       g.fillRect(x + 3, y + 3, 1, 8);
       g.fillStyle = "#0f1929";
       g.fillRect(x + 8, y + 4, 1, 9);
       const index = (x * 3 + y * 17) / 16;
       if (index % 7 >= 2 && index % 9 !== 1) {
-        e.fillStyle = (index % 3 === 0) ? "#ffc271" : tower ? "#53b6f6" : "#ffe6a1";
+        e.fillStyle = silver ? ["#8bd7f5", "#8fedcf", "#d998eb"][index % 3]!
+          : index % 3 === 0 ? "#ffc271" : tower ? "#53b6f6" : "#ffe6a1";
         e.fillRect(x + 4, y + 5, 4, 6);
         e.fillRect(x + 9, y + 5, 3, 6);
       }
@@ -282,6 +283,26 @@ export function trainEndTextures(natal: boolean, variant: number, rear = false):
     g.fillRect(x, 67, 3, 7);
   }
   return [pixelTexture(c), pixelTexture(e)];
+}
+
+// A baked contact shadow keeps the train grounded without a shadow-map pass.
+export function trainContactTexture(): CanvasTexture {
+  const [c, g] = canvas(32, 64);
+  const image = g.createImageData(c.width, c.height);
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const side = Math.abs((x + 0.5) * 2 / c.width - 1);
+      const end = Math.abs((y + 0.5) * 2 / c.height - 1);
+      const fade = Math.min((1 - side) * 3.4, (1 - end) * 4.6, 1);
+      const index = (y * c.width + x) * 4;
+      image.data[index] = 255;
+      image.data[index + 1] = 255;
+      image.data[index + 2] = 255;
+      image.data[index + 3] = Math.round(fade * fade * 255);
+    }
+  }
+  g.putImageData(image, 0, 0);
+  return new CanvasTexture(c);
 }
 
 export function trainRoofTexture(natal: boolean) {

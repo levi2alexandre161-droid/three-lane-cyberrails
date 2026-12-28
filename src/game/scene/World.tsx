@@ -11,6 +11,7 @@ import { TrackTransitions } from "./TrackTransitions";
 import { TrackSurface } from "./TrackSurface";
 import { trackAnchorZ, TRACK_PERIOD as TRACK_LEN } from "./track-space";
 import { DistrictScenery, type DistrictTheme } from "./DistrictScenery";
+import { DistrictSky } from "./DistrictSky";
 import { TrackLandmarks } from "./TrackLandmarks";
 import { SceneryInstances, type SceneryPiece } from "./SceneryInstances";
 
@@ -88,8 +89,8 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
 
   const light = useRef<HemisphereLight>(null);
   const sky = useMemo(() => {
-    const daylight = isMetro ? "#879ba3" : isNatal ? "#86b8dd" : isDesert ? "#edb27d" : isFuture ? "#64b8f5" : "#aedeea";
-    const horizon = isMetro ? "#7d959c" : isNatal ? "#c4dcec" : isDesert ? "#e5c5a7" : isFuture ? "#c0ddf0" : "#c9e2ea";
+    const daylight = isMetro ? "#879ba3" : isNatal ? "#739dc4" : isDesert ? "#edb27d" : isFuture ? "#64b8f5" : "#aedeea";
+    const horizon = isMetro ? "#7d959c" : isNatal ? "#a3bbd1" : isDesert ? "#e5c5a7" : isFuture ? "#c0ddf0" : "#c9e2ea";
     return {
       normal: new Color(map.sky_color).lerp(new Color(daylight), isMetro ? 0.68 : 0.88),
       fog: new Color(map.fog_color).lerp(new Color(horizon), 0.87),
@@ -117,10 +118,11 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
   return (
     <>
       <color attach="background" args={[sky.normal]} />
+      {!isMetro && <DistrictSky theme={district} horizon={sky.normal} storm={sky.storm} blend={blend} />}
       <fog attach="fog" args={[sky.fog, 44, quality === "Alta" ? 150 : quality === "Média" ? 125 : 100]} />
       <hemisphereLight ref={light} args={[sky.ambient, isDesert ? "#c48564" : "#718197", 1.2]} />
-      <directionalLight position={[6, 14, 8]} intensity={isMetro ? 1.15 : 2.05} color={isDesert ? "#ffdfb6" : "#fff5e8"} />
-      <directionalLight position={[-8, 6, -12]} intensity={0.38} color={isDesert ? "#ffdfa8" : "#b7e9ff"} />
+      <directionalLight position={[6, 14, 8]} intensity={isMetro ? 1.15 : isNatal ? 1.34 : 2.05} color={isDesert ? "#ffdfb6" : isNatal ? "#d4e9ff" : "#fff5e8"} />
+      <directionalLight position={[-8, 6, -12]} intensity={0.38} color={isDesert ? "#ffdfa8" : isNatal ? "#ffc28f" : "#b7e9ff"} />
       {quality !== "Baixa" && <Environment>
         <Lightformer intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} color="#e0f2fe" />
         <Lightformer intensity={1.5} color={isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#60a5fa"} position={[-6, 2, -2]} rotation-y={Math.PI / 2} scale={[20, 2, 1]} />

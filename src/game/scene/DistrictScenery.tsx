@@ -21,7 +21,7 @@ const paints = {
 const roofColors = ["#854733", "#4b5065", "#626e64", "#653f52"];
 const leaves = ["#4b9764", "#419276", "#77a955"];
 
-const parts = ["dune", "stone", "structure", "glass", "shop", "roof", "rock", "trunk", "light", "sign", "fan"] as const;
+const parts = ["dune", "stone", "structure", "glass", "shop", "roof", "hipRoof", "rock", "trunk", "light", "sign", "fan"] as const;
 type PieceKind = (typeof parts)[number];
 
 function duneGeometry() {
@@ -118,7 +118,8 @@ function districtLayout(theme: DistrictTheme, quality: Preferences["quality"], a
         const h = shop ? 5.6 : 3.4 + random() * (natal ? 3.5 : 5.2);
         add("stone", x, h / 2, 0, depth, h, length, paint);
         add("structure", x, 0.53, 0, depth + 0.3, 0.5, length + 0.28, "#586072");
-        add("roof", x, h, 0, depth + 0.9, 1.55 + random() * 1.8, length + 0.9,
+        const roof = i % 3 === 1 || (!natal && i % 3 === 0) ? "hipRoof" : "roof";
+        add(roof, x, h, 0, depth + 0.9, 1.55 + random() * 1.8, length + 0.9,
           natal ? "#e6eff8" : roofColors[i % roofColors.length]!);
         add("structure", x + depth * 0.23, h + 1.3, -1.8, 0.65, 2.6, 0.68, "#965f54");
         add("structure", x + depth * 0.23, h + 2.59, -1.8, 0.8, 0.2, 0.8, "#454551");
@@ -214,12 +215,20 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
     const pyramid = new ConeGeometry(0.706, 1, 4);
     pyramid.translate(0, 0.5, 0);
     const box = new BoxGeometry();
+    const hipRoof = new BoxGeometry().translate(0, 0.5, 0);
+    const roofVertices = hipRoof.getAttribute("position");
+    for (let index = 0; index < roofVertices.count; index++) {
+      if (roofVertices.getY(index) === 0) continue;
+      roofVertices.setX(index, roofVertices.getX(index) * 0.16);
+      roofVertices.setZ(index, roofVertices.getZ(index) * 0.60);
+    }
+    hipRoof.computeVertexNormals();
     const rock = new IcosahedronGeometry(0.58);
     const dune = theme === "desert" ? duneGeometry() : box;
     const trunk = new CylinderGeometry(0.43, 0.5, 1, 6);
     const signFace = new PlaneGeometry();
     const masonry = masonryTexture(theme === "desert" ? "stone" : "brick");
-    const [tower, towerGlow] = facadeTextures("tower");
+    const [tower, towerGlow] = facadeTextures("tower", theme === "future");
     const [shop, shopGlow] = facadeTextures("shop");
     const sign = scenerySign(theme === "future" ? "NEXO // 09" : theme === "natal" ? "VILA DE NATAL" : "MERCEARIA",
       theme === "future" ? "#8debff" : "#f5d29a");
@@ -230,8 +239,8 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
     const light = new MeshBasicMaterial();
     const signage = new MeshBasicMaterial({ map: sign });
     const geometry = { dune, stone: box, structure: box, glass: box, shop: box, roof: theme === "desert" ? pyramid : gable,
-      rock, trunk, light: box, sign: signFace, fan: box };
-    const material = { dune: neutral, stone: wall, structure: neutral, glass: glow, shop: store, roof: neutral, rock: neutral,
+      hipRoof, rock, trunk, light: box, sign: signFace, fan: box };
+    const material = { dune: neutral, stone: wall, structure: neutral, glass: glow, shop: store, roof: neutral, hipRoof: neutral, rock: neutral,
       trunk: neutral, light, sign: signage, fan: neutral };
     return { geometry, material, dispose() {
       for (const item of new Set([...Object.values(geometry), ...Object.values(material), ...[
@@ -247,6 +256,7 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
       ? factor * eventClock.intensity * (0.3 + 0.25 * Math.sin(sim.current.time * 2)) : 0;
     resources.material.glass.emissiveIntensity = 0.57 + pulse * 0.08 + weather;
     resources.material.shop.emissiveIntensity = 0.42 - pulse * 0.06;
+    resources.material.sign.color.setScalar(0.91 + pulse * 0.07);
   });
 
   return <>{parts.map((part) => layout[part].length > 0 &&

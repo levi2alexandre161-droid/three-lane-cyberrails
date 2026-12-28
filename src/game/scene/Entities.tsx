@@ -22,7 +22,7 @@ import {
   LOW_PLATFORM_H,
   type SimState,
 } from "../sim/sim";
-import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainEndTextures, trainRoofTexture, trainSideTextures } from "./textures";
+import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainContactTexture, trainEndTextures, trainRoofTexture, trainSideTextures } from "./textures";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
@@ -87,6 +87,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     return {
       glow: starGlowTexture(),
       train,
+      contact: trainContactTexture(),
       roof: trainRoofTexture(natal),
       hazard: hazardTexture(),
       ramp: rampTexture(natal),
@@ -147,6 +148,10 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       skirt: surface({ color: "#718296", metalness: 0.25, roughness: 0.48 }),
       whitePlatform: surface({ color: "#f5f6fa", metalness: 0.12, roughness: 0.42 }),
       under: surface({ color: "#2e3a46", roughness: 0.9 }),
+      contactPlane: new PlaneGeometry().rotateX(-Math.PI / 2),
+      contactShadow: new MeshBasicMaterial({
+        map: tex.contact, color: "#161b26", transparent: true, depthWrite: false, opacity: 0.44,
+      }),
       wheel: new CylinderGeometry(0.5, 0.5, 1, low ? 6 : 10).rotateZ(Math.PI / 2),
       post: surface({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
       hazard: surface({ map: tex.hazard, emissiveMap: tex.hazard,
@@ -177,6 +182,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     return {
       all, matrix: new Matrix4(),
       bodies: parts.faces.map((faces, variant) => batch(faces, TRAINS, parts.shells[variant]!)),
+      contact: batch(parts.contactShadow, TRAINS, parts.contactPlane),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
       tires: batch(parts.under, TRAINS * 8, parts.wheel),
@@ -229,6 +235,9 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         const roof = trainHeight(e);
         place(body, m, x, y + roof / 2 + 0.15, e.z, 1.95, roof - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
+        if (e.z + e.len / 2 > -65) {
+          place(pool.contact, m, x, 0.016, e.z, 2.32, 1, e.len + 0.75);
+        }
         if (e.z + e.len / 2 > -64 && e.z - e.len / 2 < 16) {
           for (const end of [-1, 1]) for (const side of [-1, 1]) {
             for (let axle = 0; axle < (low ? 1 : 2); axle++) {
