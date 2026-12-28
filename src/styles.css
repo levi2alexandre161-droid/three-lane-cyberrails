@@ -130,7 +130,7 @@
   --sidebar-ring: var(--ring);
 }
 
-:root:not([data-theme="dark"]) {
+:root[data-theme="light"] {
   color-scheme: light;
   --background: oklch(0.965 0.019 221);
   --foreground: oklch(0.255 0.049 245);
@@ -606,21 +606,21 @@
   to { background-color: rgb(2 6 23 / .85); color: rgb(248 250 252); transform: scale(1); }
 }
 
-:root:not([data-theme="dark"]) .rail-menu {
+:root[data-theme="light"] .rail-menu {
   background: linear-gradient(oklch(0.968 0.021 220 / .96), transparent 26%, transparent 64%, oklch(0.935 0.034 225 / .96));
 }
-:root:not([data-theme="dark"]) .rail-header { text-shadow: none; }
-:root:not([data-theme="dark"]) .rail-menu :is(.credit,.account),
-:root:not([data-theme="dark"]) .clean-game .rail-side > :is(button,a),
-:root:not([data-theme="dark"]) .rail-dock > div > button,
-:root:not([data-theme="dark"]) .menu-map select {
+:root[data-theme="light"] .rail-header { text-shadow: none; }
+:root[data-theme="light"] .rail-menu :is(.credit,.account),
+:root[data-theme="light"] .clean-game .rail-side > :is(button,a),
+:root[data-theme="light"] .rail-dock > div > button,
+:root[data-theme="light"] .menu-map select {
   background: color-mix(in oklab, var(--card) 94%, var(--accent));
   color: var(--foreground);
   border-color: var(--border);
   box-shadow: 0 3px 12px oklch(0.38 0.09 224 / .13);
 }
-:root:not([data-theme="dark"]) :is(.rail-menu .credit strong,.rail-left svg:not(.text-gold),.rail-right svg) { color: var(--azure); }
-:root:not([data-theme="dark"]) :is(.site-shell,.rail-menu,[role="dialog"]) :is(.text-cyan-100,.text-cyan-200,.text-cyan-300,.text-sky-200,.text-slate-300) { color: var(--azure); }
-:root:not([data-theme="dark"]) :is(.site-shell,[role="dialog"]) :is(.text-slate-100,.text-slate-200,.text-white) { color: var(--foreground); }
-:root:not([data-theme="dark"]) :is(.site-shell,[role="dialog"]) :is(.bg-slate-950,.bg-slate-900) { background-color: var(--surface); }
+:root[data-theme="light"] :is(.rail-menu .credit strong,.rail-left svg:not(.text-gold),.rail-right svg) { color: var(--azure); }
+:root[data-theme="light"] :is(.site-shell,.rail-menu,[role="dialog"]) :is(.text-cyan-100,.text-cyan-200,.text-cyan-300,.text-sky-200,.text-slate-300) { color: var(--azure); }
+:root[data-theme="light"] :is(.site-shell,[role="dialog"]) :is(.text-slate-100,.text-slate-200,.text-white) { color: var(--foreground); }
+:root[data-theme="light"] :is(.site-shell,[role="dialog"]) :is(.bg-slate-950,.bg-slate-900) { background-color: var(--surface); }
 .shop-preview { background: radial-gradient(ellipse at center, var(--accent), var(--surface) 82%); }

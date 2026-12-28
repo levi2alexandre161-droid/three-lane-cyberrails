@@ -2,12 +2,12 @@ import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "./ui/button";
 
-const key = "cyberrails.theme";
+const key = "cyberrails.theme.v2";
 const change = "cyberrails:theme";
 type Theme = "light" | "dark";
 
 function current(): Theme {
-  return document.documentElement.dataset["theme"] === "dark" ? "dark" : "light";
+  return document.documentElement.dataset["theme"] === "light" ? "light" : "dark";
 }
 
 function subscribe(callback: () => void) {
@@ -15,8 +15,8 @@ function subscribe(callback: () => void) {
   return () => window.removeEventListener(change, callback);
 }
 
-// Read before the first paint so a saved dark theme does not flash white.
-export const themeBootstrap = `try{const t=localStorage.getItem(${JSON.stringify(key)});if(t==="dark")document.documentElement.dataset.theme=t}catch{}`;
+// Apply an explicitly selected light theme before the first paint.
+export const themeBootstrap = `try{if(localStorage.getItem(${JSON.stringify(key)})==="light")document.documentElement.dataset.theme="light"}catch{}`;
 
 function choose(theme: Theme) {
   document.documentElement.dataset["theme"] = theme;
@@ -25,7 +25,7 @@ function choose(theme: Theme) {
 }
 
 export function ThemeToggle({ iconOnly = false }: { iconOnly?: boolean }) {
-  const dark = useSyncExternalStore(subscribe, current, () => "light") === "dark";
+  const dark = useSyncExternalStore(subscribe, current, () => "dark") === "dark";
   const label = dark ? "Usar tema claro" : "Usar tema escuro";
   return <Button type="button" variant="secondary" size={iconOnly ? "icon" : "default"}
     aria-label={label} title={label} onClick={() => choose(dark ? "light" : "dark")}>

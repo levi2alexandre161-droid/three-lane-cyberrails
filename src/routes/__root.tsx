@@ -90,7 +90,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         name: "description",
         content: "CYBER RAILS: jogo runner 3D com trens em movimento, personagens e ranking.",
       },
-      { name: "theme-color", content: "#e7f5fa" },
+      { name: "theme-color", content: "#0b0920" },
       { property: "og:title", content: "CYBER RAILS" },
       {
         property: "og:description",
