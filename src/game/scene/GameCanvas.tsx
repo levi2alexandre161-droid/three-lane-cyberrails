@@ -33,7 +33,7 @@ import type { GlobalAnimeEvent } from "../../../supabase/functions/_shared/anime
 import { DesertStorm } from "./DesertStorm";
 import { nextFrameDeadline, planPresentation, willPresent } from "./presentation";
 import { CinematicSet } from "./CinematicSet";
-import { RailPatrol } from "./RailPatrol";
+import { DOG_RIGHT_OFFSET, RailPatrol } from "./RailPatrol";
 import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, samplePaint, smooth, sprayAngle, type SceneSound } from "./cinematic-timing";
 import type { Insignia } from "@/lib/insignias";
 
@@ -53,21 +53,22 @@ interface Shared {
 }
 
 const LOOK = new Vector3();
-// Find a camera-side space clear of the train that ended the run.
+// Stage the defeat behind the obstacle, keeping the player on the same track.
 function defeatMark(state: SimState, mark: Vector3) {
-  const nearbyLanes = [...LANES].sort((left, right) => Math.abs(left - state.x) - Math.abs(right - state.x));
-  for (const z of [1.8, 3.4, 5.2, 7.2, 9.3, 11.6]) {
-    for (const x of nearbyLanes) {
-      const blocked = state.entities.some(entity => {
-        if (entity.broken || !["train", "bar", "barrier"].includes(entity.kind)) return false;
-        if (Math.abs((LANES[entity.lane] ?? 0) - x) > 1.48) return false;
-        const half = entity.kind === "train" ? entity.len / 2 : 0.3;
-        return entity.z + half + (entity.ramp ?? 0) >= z - 0.68 && entity.z - half <= z + 2.2;
-      });
-      if (!blocked) return mark.set(x, 0, z);
-    }
+  const blocked: { start: number; end: number }[] = [];
+  for (const entity of state.entities) {
+    if (entity.broken || (entity.kind !== "train" && entity.kind !== "bar" && entity.kind !== "barrier")) continue;
+    const laneX = LANES[entity.lane] ?? 0;
+    if (laneX < state.x - 1.48 || laneX > state.x + DOG_RIGHT_OFFSET + 1.22) continue;
+    const half = entity.kind === "train" ? entity.len / 2 : 0.3;
+    blocked.push({ start: entity.z - half - 2.4, end: entity.z + half + (entity.ramp ?? 0) + 0.68 });
   }
-  return mark.set(state.x < 0 ? -4.7 : 4.7, 0.5, 3.4);
+  let z = 1.8;
+  for (const span of blocked.sort((a, b) => a.start - b.start)) {
+    if (span.start > z) break;
+    if (span.end >= z) z = span.end + 0.02;
+  }
+  return mark.set(state.x, 0, z);
 }
 
 // The single stepper: input, simulation, player pose and camera, in that order.
@@ -297,11 +298,11 @@ function Stepper({
         m.mode = "idle";
         if (player.current) {
           player.current.position.set(s.x, s.y, 0).lerp(mark, settle);
-          player.current.rotation.y = (Math.PI - 0.07) * settle;
+          player.current.rotation.y = (Math.PI - 0.71) * settle;
         }
         sceneView.position.set(s.x - 0.4, 3.3 + s.y, 7.2).lerp(
-          LOOK.set(mark.x - 0.12, mark.y + 2.39, mark.z + 4.55), settle);
-        sceneView.look.set(s.x, 1.12 + s.y, 0.43).lerp(LOOK.set(mark.x, mark.y + 0.98, mark.z + 0.25), settle);
+          LOOK.set(mark.x - 3.32, mark.y + 2.18, mark.z + 3.78), settle);
+        sceneView.look.set(s.x, 1.12 + s.y, 0.43).lerp(LOOK.set(mark.x + 0.36, mark.y + 0.99, mark.z + 0.62), settle);
         camera.position.copy(sceneView.position);
         camera.lookAt(sceneView.look);
         if (time >= DEFEAT_END) cinematic.onDefeatEnd();

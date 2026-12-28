@@ -41,7 +41,7 @@ const hairColor = (id: string) =>
 const TUFTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (i / 11) * Math.PI * 2 + 0.3);
 const SPIKES = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (i / 9) * Math.PI * 2 + 0.2);
 
-import { SprayCan, TearfulFace } from "./CinematicCharacter";
+import { ClosedFist, FaceTears, SprayCan } from "./CinematicCharacter";
 import { progress, smooth } from "./cinematic-timing";
 
 export interface Motion {
@@ -100,6 +100,8 @@ export function Character({
   const viral = skin.style === "viral";
   const blocky = hoodie || street || gamer || jester || santa || baller || dona || seasonal || christmas || !!cosmic || viral;
   const mage = skin.style === "mage";
+  const fistColor = jester ? FUR : skin.id === "frosty" ? "#4a362b" : mage ? MAGE_BLUE
+    : skin.style === "robot" || skin.style === "ninja" ? skin.limbs : skin.head;
   const tex = useMemo(
     () =>
       hoodie
@@ -203,6 +205,8 @@ export function Character({
     let lift = 0;
     let leftAngle = 0;
     let rightAngle = 0;
+    let turn = 0;
+    let sway = 0;
     if (m.rocketPose) {
       const flightTime = m.rocketTime ?? 0;
       const sway = Math.sin(flightTime * 7);
@@ -263,16 +267,20 @@ export function Character({
       }
     } else if (m.cinematic?.kind === "defeat") {
       const time = m.cinematic.elapsed;
-      const kneel = smooth(progress(time, 0.06, 0.38));
-      const sob = Math.sin(time * 19) * 0.07 * kneel;
-      la = (1.8 + sob) * kneel;
-      ra = (2.05 - sob) * kneel;
-      leftAngle = 0.34 * kneel;
-      rightAngle = -0.34 * kneel;
-      ll = 1.13 * kneel;
+      const kneel = smooth(progress(time, 0.06, 0.44));
+      const rub = Math.sin(time * 13);
+      const rock = Math.sin(time * 5.6);
+      const inward = blocky ? 0.43 : 0.32;
+      la = (1.96 + rub * 0.145) * kneel;
+      ra = (1.96 - rub * 0.145) * kneel;
+      leftAngle = (inward + rub * 0.07) * kneel;
+      rightAngle = (-inward + rub * 0.07) * kneel;
+      ll = 1.12 * kneel;
       rl = 1.27 * kneel;
-      lean = (0.27 + sob) * kneel;
-      lift = (-0.38 + sob * 0.16) * kneel;
+      lean = (0.22 + Math.sin(time * 21) * 0.05) * kneel;
+      lift = (-0.43 + Math.abs(rock) * 0.027) * kneel;
+      turn = rock * 0.24 * kneel;
+      sway = rock * 0.115 * kneel;
     }
     if (armL.current) armL.current.rotation.z += (leftAngle - armL.current.rotation.z) * k;
     if (armR.current) armR.current.rotation.z += (rightAngle - armR.current.rotation.z) * k;
@@ -285,7 +293,8 @@ export function Character({
     lerp(legR.current, rl);
     if (root.current) {
       const lateral = !m.rocketPose && (m.mode === "run" || m.mode === "air") ? m.lean ?? 0 : 0;
-      root.current.rotation.z += (lateral - root.current.rotation.z) * k;
+      root.current.rotation.y += (turn - root.current.rotation.y) * k;
+      root.current.rotation.z += (lateral + sway - root.current.rotation.z) * k;
       if (m.mode === "slide" && m.roll !== undefined) {
         const angle = -m.roll * Math.PI * 2;
         const tuck = Math.sin(m.roll * Math.PI);
@@ -365,7 +374,7 @@ export function Character({
             metalness={skin.style === "robot" || mage ? 0.7 : 0}
           />
         </mesh>
-        {withCinematics && <TearfulFace motion={motion} effects={effects} panelDepth={skin.style === "robot" ? 0.205 : 0.236} />}
+        {withCinematics && <FaceTears motion={motion} effects={effects} skin={skin} />}
         {/* arms */}
         {([-1, 1] as const).map((side) => (
           <group
@@ -374,6 +383,7 @@ export function Character({
             position={[side * (blocky ? 0.425 : 0.36), 1.38, 0]}
           >
             {withCinematics && side === 1 && <SprayCan motion={motion} />}
+            {withCinematics && <ClosedFist motion={motion} color={fistColor} blocky={blocky} />}
             {cosmic && <CosmeticLimbPaint skin={cosmic} part="arm"/>}
             {viral && <ViralOutfit skin={skin} part="arm" side={side} />}
             {street ? (
@@ -1120,6 +1130,16 @@ export function Character({
         )}
         {skin.style === "runner" && (
           <>
+            {([-1, 1] as const).map(side => (
+              <mesh key={side} position={[side * 0.082, 1.721, -0.212]} scale={[1, 1.27, 0.68]}>
+                <sphereGeometry args={[0.021, 8, 6]} />
+                {black}
+              </mesh>
+            ))}
+            <mesh position={[0, 1.648, -0.225]} scale={[1, 0.32, 0.34]}>
+              <sphereGeometry args={[0.043, 8, 6]} />
+              <meshStandardMaterial color="#805346" roughness={0.8} />
+            </mesh>
             <mesh position={[0, 1.8, 0]}>
               <sphereGeometry args={[0.245, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2]} />
               {glow}
@@ -1182,6 +1202,12 @@ export function Character({
               <boxGeometry args={[0.26, 0.05, 0.02]} />
               <meshStandardMaterial color="#f2c9a0" />
             </mesh>
+            {([-1, 1] as const).map(side => (
+              <mesh key={side} position={[side * 0.083, 1.702, -0.229]} scale={[1, 1.1, 0.45]}>
+                <sphereGeometry args={[0.016, 8, 6]} />
+                {black}
+              </mesh>
+            ))}
             <mesh position={[0.02, 1.3, 0.28]} rotation={[0, 0, 0.75]} castShadow>
               <boxGeometry args={[0.05, 1.05, 0.04]} />
               <meshStandardMaterial color="#cbd5e1" metalness={0.9} roughness={0.2} />
