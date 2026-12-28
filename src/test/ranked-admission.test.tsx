@@ -134,10 +134,18 @@ it("aceita o deslize no toque após soltar o dedo e pisca apenas a tecla WASD ut
   }
   finger("pointerdown", 30, 55);
   finger("pointermove", 90, 55);
-  finger("pointerup", 140, 55);
+  finger("pointermove", 103, 55);
+  finger("pointermove", 99, 55);
   expect(input.actions?.current).toEqual(["jump", "right"]);
+  finger("pointermove", 89, 55);
+  expect(input.actions?.current).toEqual(["jump", "right", "left"]);
+  finger("pointermove", 76, 55);
+  finger("pointermove", 90, 55);
+  expect(input.actions?.current).toEqual(["jump", "right", "left", "right"]);
+  finger("pointerup", 140, 55);
+  expect(input.actions?.current).toEqual(["jump", "right", "left", "right"]);
   expect(screen.queryByText("W")).not.toBeInTheDocument();
   finger("pointerdown", 30, 55);
   finger("pointerup", 30, 100);
-  expect(input.actions?.current).toEqual(["jump", "right", "slide"]);
+  expect(input.actions?.current).toEqual(["jump", "right", "left", "right", "slide"]);
 });

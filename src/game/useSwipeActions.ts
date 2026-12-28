@@ -14,12 +14,19 @@ export function useSwipeActions(
     if (!swipe || swipe.id !== event.pointerId || phase.current !== "running") return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < threshold) return;
-    const action: Action =
-      Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide";
+    const horizontal = Math.abs(dx) > Math.abs(dy);
+    const action: Action = horizontal ? (dx < 0 ? "left" : "right") : dy < 0 ? "jump" : "slide";
+    if (swipe.last === action && horizontal) {
+      // Follow the farthest point so a reversal never pays for the rest of the previous swipe.
+      swipe.x = event.clientX;
+      swipe.y = event.clientY;
+      return;
+    }
+    const distance = horizontal ? Math.abs(dx) : Math.abs(dy);
+    const minimum = horizontal && swipe.last ? Math.max(8, threshold * 0.5) : threshold;
+    if (distance < minimum) return;
     swipe.x = event.clientX;
     swipe.y = event.clientY;
-    // A straight swipe is one command. Turning or lifting the finger starts another.
     if (swipe.last === action) return;
     swipe.last = action;
     actions.current.push(action);

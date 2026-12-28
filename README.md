@@ -108,7 +108,7 @@ Entregar primeiro o jogo 3D jog√°vel com trens realmente se movimentando, colis√
 
 This project was built with [Lovable](https://lovable.dev).
 
-**Live app**: https://ruby-rail-dash.lovable.app
+**Live app**: https://three-lane-cyberrails.lovable.app
 
 ## Build with Lovable
 
