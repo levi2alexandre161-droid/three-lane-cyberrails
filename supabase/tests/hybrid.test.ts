@@ -573,6 +573,30 @@ Deno.test(
       assert.ok(baseline.owned_skins.every((id:string)=>reloaded.owned_skins.includes(id)));
       await call("b","inventory.equip",{kind:"cape",id:null});
       await call("b","inventory.equip",{kind:"skin",id:"corredor"});
+      const holidayUser = "holiday-check";
+      await call(holidayUser, "profile.ensure");
+      await sql`update cyberrails_game.profiles set christmas_tokens=200 where uid=${holidayUser}`;
+      const end = Date.parse("2026-12-28T00:00:00-03:00");
+      const clock = Date.now;
+      try {
+        Date.now = () => end - 1;
+        for (const [kind, id] of [["holiday.skin", "frosty"], ["holiday.cape", "rena"], ["holiday.badge", "floco"]])
+          await call(holidayUser, "shop.purchase", { kind, id });
+        const purchased = (await call(holidayUser, "profile.get")).profile;
+        assert.equal(purchased.christmas_tokens, 80);
+        Date.now = () => end;
+        for (const [kind, id] of [["holiday.skin", "elfo"], ["holiday.cape", "glacial"], ["holiday.badge", "estrela"], ["exchange", "small"]])
+          await call(holidayUser, "shop.purchase", { kind, id }, 409);
+        for (const [kind, id] of [["skin", "frosty"], ["cape", "rena"], ["badge", "floco"], ["trail", "natal"]])
+          await call(holidayUser, "inventory.equip", { kind, id });
+        const equipped = (await call(holidayUser, "profile.get")).profile;
+        assert.deepEqual([equipped.equipped_skin, equipped.equipped_cape, equipped.equipped_badge, equipped.equipped_trail],
+          ["frosty", "rena", "floco", "natal"]);
+        assert.equal(equipped.christmas_tokens, purchased.christmas_tokens);
+        assert.equal(equipped.coins, purchased.coins);
+      } finally {
+        Date.now = clock;
+      }
       const pending = await call("b", "run.start");
       const before = await call("b", "profile.get");
       await own("admin.suspend", { uid: "b", suspended: true });

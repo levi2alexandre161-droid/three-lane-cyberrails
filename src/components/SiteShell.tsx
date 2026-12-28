@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useMe } from "@/lib/data";
 import { CoinIcon, PlayerName } from "./Badges";
 import { Logo } from "./Logo";
+import { ThemeToggle } from "./ThemeToggle";
 
 const linkClass =
   "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
@@ -24,7 +25,7 @@ export function SiteShell({
 }) {
   const { me } = useMe();
   return (
-    <div className={clean ? "clean-game min-h-screen" : "min-h-screen"}>
+    <div className={clean ? "site-shell clean-game min-h-screen" : "site-shell min-h-screen"}>
       <header
         className={`sticky top-0 z-20 border-b border-border ${clean ? "bg-background/90" : "bg-background/80 backdrop-blur-md"}`}
       >
@@ -32,6 +33,7 @@ export function SiteShell({
           <Link to="/" aria-label="CYBER RAILS — início">
             <Logo />
           </Link>
+          <div className="flex items-center gap-2">
           {me ? (
             <div className="flex min-w-0 items-center gap-3">
               <PlayerName
@@ -53,6 +55,8 @@ export function SiteShell({
               Entrar
             </Link>
           )}
+          <ThemeToggle iconOnly />
+          </div>
         </div>
         <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-3 pb-2">
           <Link to="/" className={linkClass}>

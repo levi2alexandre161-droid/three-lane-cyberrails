@@ -16,6 +16,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { offlineMessage, useOnline } from "../lib/offline";
 import { AuthProvider } from "../lib/auth";
 import { OnlinePresence } from "../game/online/OnlinePresence";
+import { themeBootstrap } from "../components/ThemeToggle";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -89,7 +90,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         name: "description",
         content: "CYBER RAILS: jogo runner 3D com trens em movimento, personagens e ranking.",
       },
-      { name: "theme-color", content: "#0b0920" },
+      { name: "theme-color", content: "#e7f5fa" },
       { property: "og:title", content: "CYBER RAILS" },
       {
         property: "og:description",
@@ -116,8 +117,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
         <HeadContent />
       </head>
       <body>
@@ -151,7 +153,7 @@ function RootComponent() {
           ) : <Outlet />}
         </OnlinePresence>
       </AuthProvider>
-      <Toaster theme="dark" position="top-center" richColors />
+      <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );
 }

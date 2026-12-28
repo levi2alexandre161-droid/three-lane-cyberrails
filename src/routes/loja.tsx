@@ -19,7 +19,7 @@ import { AppearancePresets } from "@/components/AppearancePresets";
 import { attempt, buyHolidayItem, buySkin, equipBadge, equipCape, equipSkin, equipTrail, purchaseExtra } from "@/lib/api";
 import { skinsQuery, useMe } from "@/lib/data";
 import { ChristmasCountdown } from "@/game/ChristmasCountdown";
-import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
+import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, CHRISTMAS_START, christmasOpen } from "@/game/christmas";
 import { availableSkin } from "@/game/catalog";
 import { CREATOR_UID } from "@/game/creator";
 import { insigniaCatalog, insigniaGrants, ownerInsignia } from "@/lib/insignias";
@@ -124,6 +124,7 @@ function Shop() {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+  const open = christmasOpen(now);
   const profile = me?.profile;
   const uid = user?.id;
   const { data: equippedTitle } = usePlayerInsignia(uid);
@@ -158,19 +159,32 @@ function Shop() {
     owned: !("price" in trail) || profile?.owned_trails.includes(trail.id) === true,
     equipped: profile?.equipped_trail === trail.id,
   }));
+  const natalSkins = skins.filter(item => CHRISTMAS_SKINS.some(skin => skin.id === item.id));
+  const badgesWithOwnership: Item[] = [
+    ...(uid === CREATOR_UID ? [ownerInsignia] : []),
+    ...CHRISTMAS_BADGES,
+    ...badges.filter(item => !item.archived && grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
+  ].map(item => ({
+    id: item.id, name: item.name, kind: "badge", icon: item.icon, rarity: "Rara",
+    price: "tokens" in item ? Number(item.tokens) : 0, tokens: "tokens" in item,
+    detail: "Equipe um título por vez. Ele aparece acima do personagem na corrida e junto ao nome no Top Global.",
+    owned: item.id === "dono" || grants.includes(item.id) || profile?.owned_holiday_badges?.includes(item.id) === true,
+    equipped: equippedTitle?.id === item.id,
+  }));
+  const natalBadges = badgesWithOwnership.filter(item => item.tokens);
   const itemsByGroup: Record<Group, Item[]> = {
-    Skins: skins.filter(item => !CHRISTMAS_SKINS.some(skin => skin.id === item.id)),
+    Skins: skins.filter(item => !natalSkins.includes(item) || item.owned),
     Natal: [
-      ...skins.filter(item => CHRISTMAS_SKINS.some(skin => skin.id === item.id)),
-      ...Object.entries(CHRISTMAS_OFFERS).filter(([id]) =>
+      ...[...natalSkins, ...capes, ...natalBadges].filter(item => open || item.owned),
+      ...(open ? Object.entries(CHRISTMAS_OFFERS).filter(([id]) =>
         id !== "frost" && id !== "blizzard" || id === "frost" && !profile?.owned_skins.includes(id)
         || id === "blizzard" && !profile?.owned_trails.includes(id),
       ).map(([id, offer]): Item => ({
         id, name: offer.name, kind: "exchange", icon: "❄", rarity: "Rara", tokens: true,
         price: offer.tokens, detail: "Troca disponível durante o Evento de Natal.",
-      })),
+      })) : []),
     ],
-    Capas: [...capes,...Object.entries(newCapes).map(([id,name]):Item=>({
+    Capas: [...capes.filter(item => item.owned),...Object.entries(newCapes).map(([id,name]):Item=>({
       id, name, kind:"cape", rarity:"Épica", icon:"", exclusive:true, price:0,
       detail: id === IMPERIAL_DRAGON_CAPE
         ? "Dragão dourado e nuvens bordadas em tecido preto, com chamas vermelhas e douradas."
@@ -180,17 +194,7 @@ function Shop() {
     }))],
     Estrelas:Object.entries(stars).map(([id,name]):Item=>({id,name,kind:"star",rarity:"Rara",detail:"Estrelas em órbita • efeito visual independente do ranking.",icon:"",exclusive:true,price:0,owned:profile?.owned_stars?.includes(id)===true,equipped:profile?.equipped_star===id})),
     Trilhas: trails,
-    Insígnias: [
-      ...(uid === CREATOR_UID ? [ownerInsignia] : []),
-      ...CHRISTMAS_BADGES,
-      ...badges.filter(item => !item.archived && grants.includes(item.id) && !CHRISTMAS_BADGES.some(badge => badge.id === item.id)),
-    ].map(item => ({
-      id: item.id, name: item.name, kind: "badge", icon: item.icon, rarity: "Rara",
-      price: "tokens" in item ? Number(item.tokens) : 0, tokens: "tokens" in item,
-      detail: "Equipe um título por vez. Ele aparece acima do personagem na corrida e junto ao nome no Top Global.",
-      owned: item.id === "dono" || grants.includes(item.id) || profile?.owned_holiday_badges?.includes(item.id) === true,
-      equipped: equippedTitle?.id === item.id,
-    })),
+    Insígnias: badgesWithOwnership.filter(item => !item.tokens || item.owned),
   };
   const visibleItems = group === "Insígnias" && badgeCollection
     ? itemsByGroup.Insígnias.filter(item => item.owned)
@@ -206,13 +210,12 @@ function Shop() {
     }
     return { skinId: equippedSkin, ...(item.kind === "exchange" ? { coins: item.id === "large" ? 5 as const : 3 as const } : {}) };
   };
-  const pending = group === "Insígnias" ? undefined : visibleItems.map(gearFor).find(gear => {
+  const pending = group === "Insígnias" ? undefined : visibleItems.filter(item => item.kind !== "badge").map(gearFor).find(gear => {
     const key = previewKey(gear);
     return captures[key] !== false && !thumbnailCache.has(key);
   });
-  const open = christmasOpen(now);
   const act = async (item: Item) => {
-    if (!uid || busy) return;
+    if (!uid || busy || (!item.owned && item.tokens && !christmasOpen(Date.now()))) return;
     setBusy(true);
     const { error } = await attempt(async () => {
       if (item.kind === "exchange") return purchaseExtra(uid, { exchange: item.id as ChristmasOffer });
@@ -257,7 +260,7 @@ function Shop() {
       ? "clear-panel flex min-h-28 flex-col items-start gap-1 rounded-xl border border-cyan-400/20 p-3 text-left transition-transform active:scale-95"
       : `clear-panel flex size-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border ${selected ? "border-cyan-300 ring-1 ring-cyan-300/60" : "border-cyan-400/25"}`}
     onClick={() => setPick(item)}>
-    {group === "Insígnias" ? <span className="text-xl text-cyan-200" aria-hidden="true">{badge?.symbol?<InsigniaIcon item={badge}/>:item.icon}</span>
+    {item.kind === "badge" ? <span className="text-3xl text-azure" aria-hidden="true">{badge?.symbol?<InsigniaIcon item={badge}/>:item.icon}</span>
       : url ? <img src={url} alt="" width={128} height={128} draggable={false} className="size-full object-contain" />
         : <span className="px-1 text-xs text-muted-foreground">{thumbnailUnavailable || captures[key] === false ? "Prévia indisponível" : "Carregando prévia…"}</span>}
     {group === "Insígnias" && <>{!badge?.symbol&&<span className="text-sm font-bold leading-tight">{item.name}</span>}
@@ -266,10 +269,10 @@ function Shop() {
   </button>;
   });
   return (
-    <SiteShell title="Loja" wide clean>
-      <div className="sticky top-0 z-10 rounded-xl border border-cyan-400/25 bg-slate-950/95 p-3">
+    <SiteShell title={group === "Natal" && !showPresets ? "Loja de Natal" : "Loja"} wide clean>
+      <div className="sticky top-0 z-10 rounded-xl border border-border bg-card p-3 shadow-sm">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span className="text-xs text-cyan-100"><ChristmasCountdown /></span>
+          <span className="text-xs text-muted-foreground">Saldo da conta</span>
           <span className="flex items-center gap-2 text-gold">
             <CoinIcon className="size-4" /> {profile?.coins.toLocaleString("pt-BR") ?? 0}
             <span className="text-cyan-100">❄ {profile?.christmas_tokens ?? 0}</span>
@@ -277,7 +280,7 @@ function Shop() {
         </div>
         <nav className="flex flex-wrap gap-1" aria-label="Categorias da loja">
           {groups.map(tab => <Button key={tab} size="sm" variant={group === tab ? "hero" : "secondary"}
-            aria-pressed={!showPresets && group === tab} onClick={() => { setGroup(tab); setPick(null); setShowPresets(false); }}>{tab}</Button>)}
+            aria-pressed={!showPresets && group === tab} onClick={() => { setGroup(tab); setPick(null); setShowPresets(false); }}>{tab === "Natal" ? "Loja de Natal" : tab}</Button>)}
           {hybridEnabled && uid && <Button variant={showPresets ? "hero" : "secondary"} size="sm"
             aria-pressed={showPresets} onClick={() => { setShowPresets(true); setPick(null); }}>Combinações</Button>}
         </nav>
@@ -285,10 +288,17 @@ function Shop() {
       {showPresets && uid ? <AppearancePresets key={uid} uid={uid} current={{
         skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: profile?.equipped_trail ?? null, star: profile?.equipped_star ?? null,
       }} /> : <>
+      {group === "Natal" && <section aria-label="Temporada de Natal" className="clear-panel mt-3 p-4">
+        {open ? <ChristmasCountdown /> : <p className="font-semibold">{now < CHRISTMAS_START ? "Loja de Natal ainda fechada" : "Vendas de Natal encerradas"}</p>}
+        {!open && <p className="mt-1 text-sm text-muted-foreground">
+          {visibleItems.length ? "Seus itens adquiridos continuam disponíveis para equipar." : "Nenhum item de Natal adquirido nesta conta."}
+        </p>}
+      </section>}
       <ShopThumbnails gear={pending} onReady={onThumbnail} onFailure={() => setThumbnailUnavailable(true)} />
       {chosen && group !== "Insígnias" && <section aria-label="Vitrine" className="clear-panel mt-3 overflow-hidden rounded-xl border border-cyan-400/25 sm:grid sm:grid-cols-[3fr_2fr]">
-        <div className="h-48 bg-[radial-gradient(ellipse_at_center,#23335d,#080c1e_75%)] sm:h-64" data-testid="skin-preview">
-          <SkinPreview {...gearFor(chosen)} />
+        <div className="shop-preview grid h-48 place-items-center sm:h-64" data-testid="skin-preview">
+          {chosen.kind === "badge" ? <span className="text-7xl text-azure" aria-hidden="true">{chosen.icon}</span>
+            : <SkinPreview {...gearFor(chosen)} />}
         </div>
         <div className="flex flex-col justify-center gap-2 p-3 sm:p-5">
           <h2 className="font-display text-lg font-semibold">{chosen.name}</h2>
@@ -305,7 +315,7 @@ function Shop() {
         {badgeCollection && cards.length === 0 && <p className="text-sm">Nenhuma insígnia na coleção.</p>}
         <div className="grid grid-cols-2 gap-2">{cards}</div>
       </div>
-        : <ShopCarousel key={group} label={group}>{cards}</ShopCarousel>}
+        : cards.length > 0 && <ShopCarousel key={group} label={group}>{cards}</ShopCarousel>}
       {group === "Insígnias" && <Dialog open={!!chosen} onOpenChange={open => { if (!open) setPick(null); }}>
         {chosen && <DialogContent>
           <DialogHeader><DialogTitle>{chosen.name}</DialogTitle><DialogDescription>{chosen.detail}</DialogDescription></DialogHeader>

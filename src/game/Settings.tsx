@@ -1,5 +1,6 @@
 import { Settings, Volume2, Monitor } from "lucide-react";
 import { useState } from "react";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
@@ -122,6 +123,7 @@ export function GameSettings({
           <Settings className="text-azure" />
           Configurações
         </DialogTitle>
+        <ThemeToggle />
         <fieldset>
           <legend className="mb-2 flex items-center gap-2 text-sm font-semibold">
             <Monitor size={16} />

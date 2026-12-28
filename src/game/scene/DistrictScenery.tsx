@@ -11,15 +11,15 @@ import { facadeTextures, masonryTexture, scenerySign } from "./textures";
 import { SceneryInstances, type SceneryPiece } from "./SceneryInstances";
 
 export type DistrictTheme = "station" | "future" | "desert" | "natal";
-const DISTANCE = 280;
+import { TRACK_PERIOD as DISTANCE } from "./track-space";
 const paints = {
-  station: ["#b47554", "#a58d7d", "#527d81", "#92778a", "#9a5e48"],
-  future: ["#536f9c", "#746794", "#3c777b", "#5b557d", "#384d76"],
-  desert: ["#cc9a5a", "#ac7848", "#bc884e", "#d3b078", "#a67148"],
-  natal: ["#834446", "#536950", "#7a6157", "#466575", "#814838"],
+  station: ["#e18f72", "#f5d59c", "#82bdad", "#b2acc9", "#dd9e72"],
+  future: ["#eef6fe", "#cddcea", "#deedf1", "#bfcce9", "#b3cedb"],
+  desert: ["#dfaf79", "#d5a682", "#e0b58c", "#e9c99e", "#c99575"],
+  natal: ["#ae6a71", "#699a87", "#bf9b89", "#78a4b6", "#ba7168"],
 } as const;
 const roofColors = ["#854733", "#4b5065", "#626e64", "#653f52"];
-const leaves = ["#487652", "#38654f", "#688147"];
+const leaves = ["#4b9764", "#419276", "#77a955"];
 
 const parts = ["stone", "structure", "glass", "shop", "roof", "rock", "trunk", "light", "sign", "fan"] as const;
 type PieceKind = (typeof parts)[number];
@@ -115,7 +115,7 @@ function districtLayout(theme: DistrictTheme, quality: Preferences["quality"], a
         const far = 28 + random() * 14;
         const h = (future ? 31 : natal ? 9 : 13) + random() * (future ? 25 : 13);
         add(natal ? "stone" : "glass", far, h / 2, -5, 9 + i % 4, h, 10 + i % 5,
-          future ? "#476387" : natal ? "#725768" : "#536575");
+          future ? "#a6c3d9" : natal ? "#725768" : "#9baeb9");
         if (future && i % 2 === 0) add("structure", far, h + 2, -5, 5, 4, 7, "#4e638a");
       }
 
@@ -136,6 +136,12 @@ function districtLayout(theme: DistrictTheme, quality: Preferences["quality"], a
         add("trunk", 8.65, 1.95, 4.5, 0.23, 2.8, 0.23, "#674b3c");
         add("rock", 8.69, 3.46, 4.5, 2.1, 2.65, 1.85, natal ? "#8bafaa" : leaves[i % 3]!, { sway: 0.035 });
         if (!low) add("rock", 8.3, 3.13, 4.9, 1.55, 1.75, 1.6, natal ? "#c4dbdd" : "#648c54", { sway: 0.048 });
+      }
+      if (!future && !desert && !natal && i % 2 === 0) {
+        add("stone", 9.65, 0.56, 4, 1.44, 0.13, 3.4, "#bd957a");
+        add("structure", 9.65, 0.64, 4, 1.19, 0.10, 3.12, "#618c63");
+        for (const z of [-0.85, 0, 0.85])
+          add("rock", 9.65, 0.76, 4 + z, 0.31, 0.30, 0.33, z ? "#dc8e8e" : "#eac87c", { sway: 0.045 });
       }
       if (!low && i % 3 === 1 && !desert) {
         add("structure", 6.2, 0.99, 5, 0.61, 0.12, 1.88, "#95715b");

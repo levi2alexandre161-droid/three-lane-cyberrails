@@ -5,11 +5,11 @@ import type { Preferences } from "../Settings";
 import type { SimState } from "../sim/sim";
 import { SceneryInstances, type SceneryPiece } from "./SceneryInstances";
 import { masonryTexture, scenerySign } from "./textures";
+import { surfacePieces } from "./TrackSurface";
+import { TRACK_PERIOD as LENGTH, TRACK_TILE } from "./track-space";
 
 // Camera lift is capped at 7.5 units above a 4.9-unit portrait rig.
 export const METRO_CEILING = 16;
-const LENGTH = 280;
-const CENTER = 30 - LENGTH / 2;
 
 export function MetroArchitecture({ sim, factor, quality }: {
   sim: { current: SimState };
@@ -47,13 +47,14 @@ export function MetroArchitecture({ sim, factor, quality }: {
 
   const resources = useMemo(() => {
     const wall = masonryTexture("tile");
-    wall.repeat.set(LENGTH / 2.8, 8);
+    wall.repeat.set(TRACK_TILE / 2.5, 8);
     const tile = masonryTexture("tile");
     const floor = masonryTexture("paving");
-    floor.repeat.set(LENGTH / 2.4, 2);
+    floor.repeat.set(2, TRACK_TILE / 2.5);
     const sign = scenerySign("ESTAÇÃO 01", "#bff9ff", "#164961");
     const box = new BoxGeometry();
-    const pipe = new CylinderGeometry(0.5, 0.5, 1, 8);
+    const pipe = new CylinderGeometry(0.5, 0.5, 1, 8).rotateX(Math.PI / 2);
+    const floorPlane = new PlaneGeometry().rotateX(-Math.PI / 2);
     const plane = new PlaneGeometry();
     const metal = new MeshLambertMaterial({ color: "#344859" });
     const wallMaterial = new MeshLambertMaterial({ color: "#9ebcc2", map: wall });
@@ -63,10 +64,10 @@ export function MetroArchitecture({ sim, factor, quality }: {
     const lights = new MeshBasicMaterial({ color: "#bce9ff" });
     const amber = new MeshBasicMaterial({ color: "#e7b76a" });
     const signs = new MeshBasicMaterial({ map: sign });
-    return { box, pipe, plane, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs,
+    return { box, pipe, plane, floorPlane, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs,
       blue: new Color("#c5edff"), warm: new Color("#ffe5c3"),
       dispose() {
-        for (const item of [wall, tile, floor, sign, box, pipe, plane, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs])
+        for (const item of [wall, tile, floor, sign, box, pipe, plane, floorPlane, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs])
           item.dispose();
       },
     };
@@ -74,30 +75,30 @@ export function MetroArchitecture({ sim, factor, quality }: {
   useEffect(() => () => resources.dispose(), [resources]);
   useFrame(() => {
     const d = sim.current.distance;
-    resources.wallMaterial.map!.offset.x = (d / 2.8) % 1;
-    resources.floorMaterial.map!.offset.x = (d / 2.4) % 1;
     resources.lights.color.lerpColors(resources.blue, resources.warm, 0.18 * factor * (0.5 + 0.5 * Math.sin(d / 29)));
   });
-  const { box, plane, pipe, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs } = resources;
+  const { box, plane, floorPlane, pipe, metal, wallMaterial, floorMaterial, frame, panels, lights, amber, signs } = resources;
+
+  const tunnel = useMemo(() => {
+    const sides = [-1, 1];
+    const pair = (x: number, y: number, w: number, h: number) =>
+      sides.flatMap(side => surfacePieces(side * x, y, w, h));
+    return [
+      { pieces: [...surfacePieces(0, METRO_CEILING + 0.4, 25, 0.8), ...pair(8, 0.32, 4.4, 0.64)], geometry: box, material: metal },
+      { pieces: pair(10.2, 7.8, 1, 16), geometry: box, material: wallMaterial },
+      { pieces: pair(8, 0.647, 4.4, 1), geometry: floorPlane, material: floorMaterial },
+      { pieces: pair(5.85, 0.66, 0.13, 0.04), geometry: box, material: amber },
+      { pieces: [...pair(9.67, 5.5, 0.06, 0.1), ...pair(3.5, METRO_CEILING - 0.08, 0.22, 0.12)],
+        geometry: box, material: lights },
+      { pieces: [...pair(9.12, 9.9, 0.38, 0.38), ...(low ? [] : pair(8.67, 10.3, 0.21, 0.21))],
+        geometry: pipe, material: metal },
+    ];
+  }, [low, box, metal, wallMaterial, floorPlane, floorMaterial, amber, lights, pipe]);
 
   return (
-    <group>
-      <mesh geometry={box} material={metal} position={[0, METRO_CEILING + 0.4, CENTER]} scale={[25, 0.8, LENGTH]} />
-      {[-1, 1].map((side) => (
-        <group key={side}>
-          <mesh geometry={box} material={wallMaterial} position={[side * 10.2, 7.8, CENTER]} scale={[1, 16, LENGTH]} />
-          <mesh geometry={box} material={metal} position={[side * 8, 0.32, CENTER]} scale={[4.4, 0.64, LENGTH]} />
-          <mesh geometry={plane} material={floorMaterial} rotation={[-Math.PI / 2, 0, Math.PI / 2]}
-            position={[side * 8, 0.647, CENTER]} scale={[LENGTH, 4.4, 1]} />
-          <mesh geometry={box} material={amber} position={[side * 5.85, 0.66, CENTER]} scale={[0.13, 0.04, LENGTH]} />
-          <mesh geometry={box} material={lights} position={[side * 9.67, 5.5, CENTER]} scale={[0.06, 0.1, LENGTH]} />
-          <mesh geometry={box} material={lights} position={[side * 3.5, METRO_CEILING - 0.08, CENTER]} scale={[0.22, 0.12, LENGTH]} />
-          <mesh geometry={pipe} material={metal} rotation-x={Math.PI / 2}
-            position={[side * 9.12, 9.9, CENTER]} scale={[0.38, LENGTH, 0.38]} />
-          {!low && <mesh geometry={pipe} material={metal} rotation-x={Math.PI / 2}
-            position={[side * 8.67, 10.3, CENTER]} scale={[0.21, LENGTH, 0.21]} />}
-        </group>
-      ))}
+    <group name="metro-surfaces">
+      {tunnel.map(({pieces, geometry, material}, i) => <SceneryInstances key={i}
+        distance={sim} period={LENGTH} pieces={pieces} geometry={geometry} material={material} />)}
       <SceneryInstances distance={sim} period={LENGTH} pieces={layout.frame} geometry={box} material={frame} />
       <SceneryInstances distance={sim} period={LENGTH} pieces={layout.panels} geometry={box} material={panels} />
       <SceneryInstances distance={sim} period={LENGTH} pieces={layout.lights} geometry={box} material={lights} />

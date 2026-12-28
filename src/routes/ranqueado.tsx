@@ -328,7 +328,7 @@ function RankedSession() {
     result.delta > 0 &&
     rankIndex(result.points) > rankIndex(result.points - result.delta);
   return (
-    <main className="relative min-h-dvh bg-slate-950 text-slate-50">
+    <main className={playing ? "relative min-h-dvh bg-slate-950 text-slate-50" : "site-shell relative min-h-dvh bg-background text-foreground"}>
       {playing && match && (
         <div className="fixed inset-0 touch-none select-none" {...swipeHandlers}>
           <div

@@ -1,7 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import {
-  BoxGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
+  BoxGeometry, Color, CylinderGeometry, MeshStandardMaterial, SphereGeometry, PlaneGeometry, MeshBasicMaterial,
   Object3D, AdditiveBlending, Shape, MeshLambertMaterial, type MeshStandardMaterialParameters,
   type Group,
   InstancedMesh, DynamicDrawUsage, Matrix4, type BufferGeometry, type Material,
@@ -120,7 +120,11 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
 
   // One set of faces per paint, shared by every train of that variant.
   const parts = useMemo(() => {
-    const paint = natal ? ["#ff1435", "#00884b", "#d50e2a"] : [map.train_color, map.accent_color, "#d4a017"];
+    const paint = natal ? ["#e94957", "#409e78", "#ecaa54"] : [
+      new Color(map.train_color).lerp(new Color("#58b4e2"), 0.33),
+      new Color(map.accent_color).lerp(new Color("#8addc5"), 0.54),
+      "#edb950",
+    ];
     const faces = paint.map((color, variant) => {
       const textures = tex.train[variant]!;
       const face = ([map, emissiveMap]: typeof textures.side, emissiveIntensity: number) =>
@@ -136,7 +140,8 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       light: new MeshBasicMaterial({ color: "#fff1c8" }),
       skirt: surface({ color: "#718296", metalness: 0.25, roughness: 0.48 }),
       whitePlatform: surface({ color: "#f5f6fa", metalness: 0.12, roughness: 0.42 }),
-      under: surface({ color: "#0d0b1c", roughness: 0.9 }),
+      under: surface({ color: "#2e3a46", roughness: 0.9 }),
+      wheel: new CylinderGeometry(0.5, 0.5, 1, low ? 6 : 10).rotateZ(Math.PI / 2),
       post: surface({ color: "#3a3560", metalness: 0.5, roughness: 0.5 }),
       hazard: surface({ map: tex.hazard, emissiveMap: tex.hazard,
         emissive: "#fff", emissiveIntensity: 0.5, roughness: 0.5 }),
@@ -145,7 +150,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       neon: surface({ color: "#60a5fa", emissive: "#60a5fa", emissiveIntensity: 3 }),
       arrow: new MeshBasicMaterial({ color: "#93c5fd" }),
     };
-  }, [tex, natal, map.train_color, map.accent_color, surface]);
+  }, [tex, natal, low, map.train_color, map.accent_color, surface]);
   useEffect(() => () => {
     const { faces, ...shared } = parts;
     Object.values(shared).forEach((resource) => resource.dispose());
@@ -167,6 +172,8 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       bodies: parts.faces.map(faces => batch(faces, TRAINS, low ? parts.box : parts.shell)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
+      tires: batch(parts.under, TRAINS * 8, parts.wheel),
+      hubs: batch(parts.skirt, TRAINS * 8, parts.wheel),
       fascia: batch(holiday?.gold ?? parts.skirt, TRAINS * 6),
       headlights: batch(parts.light, TRAINS * 2),
       posts: batch(holiday?.pole ?? parts.post, (BARS + BARRIERS) * 2),
@@ -215,6 +222,15 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         const roof = trainHeight(e);
         place(body, m, x, y + roof / 2 + 0.15, e.z, 1.95, roof - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
+        if (e.z + e.len / 2 > -64 && e.z - e.len / 2 < 16) {
+          for (const end of [-1, 1]) for (const side of [-1, 1]) {
+            for (let axle = 0; axle < (low ? 1 : 2); axle++) {
+              const z = e.z + end * (e.len / 2 - 1.5 - axle * 0.62);
+              place(pool.tires, m, x + side * 0.825, y + 0.27, z, 0.23, 0.46, 0.46);
+              if (detailed) place(pool.hubs, m, x + side * 0.952, y + 0.27, z, 0.025, 0.26, 0.26);
+            }
+          }
+        }
         if (!low && e.z + e.len / 2 > -68) {
           for (const end of [-1, 1]) {
             const endZ = e.z + end * (e.len / 2 - 0.1);

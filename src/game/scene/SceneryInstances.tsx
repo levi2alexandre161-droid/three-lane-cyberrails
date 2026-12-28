@@ -1,5 +1,6 @@
 import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
+import { trackAnchorZ } from "./track-space";
 import { BufferGeometry, Color, DynamicDrawUsage, InstancedMesh, Material, Object3D } from "three";
 
 export interface SceneryPiece {
@@ -41,12 +42,12 @@ export function SceneryInstances({ distance, pieces, geometry, material, period,
   useFrame(({ clock }) => {
     const mesh = batch.current;
     if (!mesh) return;
-    const offset = distance.current.distance % period;
+    const travelled = distance.current.distance;
     const matrices = mesh.instanceMatrix.array;
     const time = clock.elapsedTime;
     for (let i = 0; i < pieces.length; i++) {
       const part = pieces[i]!;
-      const z = (part.at + offset) % period + 30 - period + part.position[2];
+      const z = trackAnchorZ(part.at, travelled, period) + part.position[2];
       if (animate > 0 && (part.spin || part.sway)) {
         dummy.position.set(part.position[0], part.position[1], z);
         dummy.rotation.set(part.spin ? time * 1.35 : 0, part.yaw ?? 0,
