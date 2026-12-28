@@ -18,8 +18,10 @@ let rankedMatchId;
 const checkBotV2 = process.env.CYBER_CHECK_BOT_V2 === "true";
 const checkRanked = process.env.CYBER_CHECK_RANKED === "true";
 const checkAudit = process.env.CYBER_CHECK_AUDIT === "true";
+const checkOnline = process.env.CYBER_CHECK_ONLINE === "true";
 const code = "TEST-" + randomUUID().replaceAll("-", "").toUpperCase();
 try {
+  if (checkOnline) await auth.createUser({ uid, email: uid + "@example.com", emailVerified: true });
   const customToken = await auth.createCustomToken(uid);
   stage = "FIREBASE_TEST_SIGN_IN";
   const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=" + encodeURIComponent(apiKey), {
@@ -128,6 +130,27 @@ try {
     await checked("appearance.delete", { slot: 1 });
     if (!Array.isArray(await checked("run.history"))) throw Error("INVALID_RUN_HISTORY");
   }
+  if (checkOnline) {
+    const sessionId = randomUUID();
+    stage = "ONLINE_SYNC";
+    const sync = await call("online.sync", { session: sessionId, status: "lobby" });
+    if (!sync.ok) throw Error("HTTP_" + sync.status);
+    const summary = await sync.json();
+    if (!(Number.isInteger(summary.total) && summary.total >= 1) || !Array.isArray(summary.invites))
+      throw Error("INVALID_ONLINE_SUMMARY");
+    async function directory() {
+      const response = await call("online.directory", { search: uid.slice(0, 24) });
+      if (!response.ok) throw Error("HTTP_" + response.status);
+      return (await response.json()).players;
+    }
+    stage = "ONLINE_DIRECTORY";
+    if (!(await directory()).some(player => player.uid === uid && player.status === "lobby"))
+      throw Error("ONLINE_PLAYER_MISSING");
+    stage = "ONLINE_LEAVE";
+    const leave = await call("online.leave", { session: sessionId });
+    if (!leave.ok) throw Error("HTTP_" + leave.status);
+    if ((await directory()).some(player => player.uid === uid)) throw Error("ONLINE_PLAYER_STILL_LISTED");
+  }
   if (process.env.CYBER_CHECK_PROMO === "true") {
     stage = "FEATURE_MAPS_EQUIP";
     const listed = await call("maps.list");
@@ -190,6 +213,7 @@ try {
         );
         await db.query("delete from cyberrails_game.ranking_cache where id in ($1,$2)", [activeId, "competitive:queue:" + uid]);
       }
+      if (checkOnline) await db.query("delete from cyberrails_game.ranking_cache where id=$1", ["online:presence:" + uid]);
       if (checkAudit) await db.query("delete from cyberrails_game.ranking_cache where id=$1", ["replay:best:" + uid]);
       await db.query("delete from cyberrails_game.redemptions where code_id=$1 and uid=$2", [code, uid]);
       await db.query("delete from cyberrails_game.codes where id=$1 and created_by=$2", [code, uid]);
@@ -213,6 +237,7 @@ try {
 if (!failed) {
   console.log("::notice::Token real do Firebase aceito. Permissões comuns corretas. Conta temporária removida.");
   if (checkRanked) console.log("::notice::Partida contra IA iniciada, validada e reenviada em conta temporária. Dados de teste removidos.");
+  if (checkOnline) console.log("::notice::Central Online conferida com conta temporária verificada: presença, busca e desconexão.");
   if (checkAudit) console.log("::notice::Progressão, torneio, replay, privacidade, combinações e histórico conferidos em produção.");
   if (process.env.CYBER_CHECK_PROMO === "true")
     console.log("::notice::Resgate de teste creditou moedas e tokens em produção. Segundo resgate recusado. Dados de teste removidos.");

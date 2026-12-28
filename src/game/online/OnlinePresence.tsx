@@ -58,9 +58,12 @@ export function OnlinePresence({ children }: { children: ReactNode }) {
         const value = await hybridRequest<Summary>("online.sync", { session: id, status: activityRef.current }, uid);
         if (mounted && !ended) setState({ uid: uid!, value, error: "" });
       } catch (error) {
-        unsupported = error instanceof BackendError && [403, 404].includes(error.status);
-        if (mounted) setState({ uid: uid!, value: null, error: unsupported
-          ? "Central indisponível neste servidor." : "Conexão com a Central indisponível." });
+        const status = error instanceof BackendError ? error.status : undefined;
+        unsupported = status === 404 || status === 403;
+        const message = status === 404 ? "A Central ainda não foi publicada no servidor do jogo."
+          : status === 403 ? "A Central exige uma conta verificada e habilitada para jogar online."
+          : "Conexão com a Central indisponível.";
+        if (mounted) setState({ uid: uid!, value: null, error: message });
       } finally {
         busy = false;
         if (mounted && !unsupported && !ended) {

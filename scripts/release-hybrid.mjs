@@ -44,7 +44,10 @@ const v11 = {
   "sim.ts": "1347e96f7e52376120345b31f0e780441f4d3f1f7d82c11e806979877bee400b",
   "soloEvents.ts": "06281cc248eb351956d3697f14c6998c02ebb498602672f62732dc789b487cdc",
 };
+const onlineBase = "934cd84c550a6b16322e05a5a5e985cd94139bf5";
+const onlineChanges = new Set(["cyberrails-api/community.ts", "cyberrails-api/players-online.ts", "cyberrails-api/ranked.ts"]);
 const versions = {
+  online_update: { version: 13, hash: v11["index.ts"] },
   audit_update: { version: 12, hash: v11["index.ts"] },
   ranked_update: { version: 11, hash: v11["index.ts"] },
   complete_update: { version: 8, hash: v8["index.ts"] },
@@ -101,7 +104,9 @@ try {
   const completeUpdate = mode === "complete_update";
   const rankedUpdate = mode === "ranked_update";
   const auditUpdate = mode === "audit_update";
-  const fullPackage = completeUpdate || rankedUpdate || auditUpdate;
+  const onlineUpdate = mode === "online_update";
+  const auditChecks = auditUpdate || onlineUpdate;
+  const fullPackage = completeUpdate || rankedUpdate || auditChecks;
   const before = await (await management("", "application/json")).json();
   // Restoring the verified v8 source creates a new Supabase revision.
   const versionAccepted = fullPackage
@@ -119,7 +124,11 @@ try {
   const activeHash = createHash("sha256").update(source).digest("hex");
   assert(activeHash === expected.hash, "ACTIVE_PACKAGE_CHANGED");
 
-  const reference = auditUpdate ? v12 : rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null;
+  const onlineReference = onlineUpdate ? Object.fromEntries(
+    edgeFiles.filter(path => path !== "cyberrails-api/players-online.ts").map(path => [path.split("/").at(-1),
+      createHash("sha256").update(execFileSync("git", ["show", onlineBase + ":supabase/functions/" + path])).digest("hex")]),
+  ) : null;
+  const reference = onlineReference ?? (auditUpdate ? v12 : rankedUpdate ? v11 : completeUpdate ? v8 : mode === "maps_hotfix" ? v7 : mode === "cosmetics_hotfix" ? v6 : null);
   if (reference) {
     if (fullPackage) {
       const packageNames = [...form].filter(([key, item]) =>
@@ -138,7 +147,7 @@ try {
   }
   if (mode === "maps_hotfix" || fullPackage) {
     const originals = new Map();
-    const previousFiles = rankedUpdate || auditUpdate ? edgeFiles.filter(path => Object.hasOwn(reference, path.split("/").at(-1))) : ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
+    const previousFiles = rankedUpdate || auditChecks ? edgeFiles.filter(path => Object.hasOwn(reference, path.split("/").at(-1))) : ["cyberrails-api/index.ts", "cyberrails-api/community.ts",
       "cyberrails-api/rewards.ts", "cyberrails-api/storage.ts", "_shared/firebase-auth.ts",
       ...(completeUpdate ? ["cyberrails-api/maps.ts"] : [])];
     for (const path of previousFiles) {
@@ -185,11 +194,14 @@ try {
     annotations("Dez recordes validados na transação de produção.");
   }
   if (!applyRelease) {
-    assert(!hotfix, "HOTFIX_NEEDS_RELEASE_MODE");
-    await client.query("ROLLBACK");
-    annotations("Ensaio concluído com rollback. Função e dados preservados.");
+    if (onlineUpdate) annotations("Versão e pacote de produção compatíveis com a publicação da Central. Nenhuma gravação executada.");
+    else {
+      assert(!hotfix, "HOTFIX_NEEDS_RELEASE_MODE");
+      await client.query("ROLLBACK");
+      annotations("Ensaio concluído com rollback. Função e dados preservados.");
+    }
   } else {
-    if (auditUpdate) {
+    if (auditChecks) {
       const current = await (await management("", "application/json")).json();
       assert(current.id === before.id && current.version === before.version, "ACTIVE_VERSION_CHANGED_DURING_CHECK");
     }
@@ -204,7 +216,9 @@ try {
     ];
     for (const path of files) {
       const file = new URL("../supabase/functions/" + path, import.meta.url);
-      payload.append("file", new Blob([readFileSync(file)], { type: "application/typescript" }), path);
+      const sourceFile = onlineUpdate && !onlineChanges.has(path)
+        ? execFileSync("git", ["show", onlineBase + ":supabase/functions/" + path]) : readFileSync(file);
+      payload.append("file", new Blob([sourceFile], { type: "application/typescript" }), path);
     }
     const response = await fetch(`https://api.supabase.com/v1/projects/${project}/functions/deploy?slug=cyberrails-api`, {
       method: "POST", headers: { Authorization: "Bearer " + token }, body: payload,
@@ -240,8 +254,8 @@ try {
       assert(route.status === 401, "RANKED_AUTH_SMOKE");
       execFileSync(process.execPath, ["--experimental-strip-types", "scripts/check-production-login.mjs"], {
         stdio: "inherit",
-        env: { ...process.env, CYBER_CHECK_RANKED: "true", CYBER_CHECK_BOT_V2: rankedUpdate || auditUpdate ? "true" : "false",
-          CYBER_CHECK_AUDIT: auditUpdate ? "true" : "false" },
+        env: { ...process.env, CYBER_CHECK_RANKED: "true", CYBER_CHECK_BOT_V2: rankedUpdate || auditChecks ? "true" : "false",
+          CYBER_CHECK_AUDIT: auditChecks ? "true" : "false", CYBER_CHECK_ONLINE: onlineUpdate ? "true" : "false" },
       });
     }
     if (client) await client.query("COMMIT");
