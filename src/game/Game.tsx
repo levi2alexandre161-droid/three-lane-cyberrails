@@ -425,8 +425,14 @@ export function Game() {
         const board = Math.max(0, Math.ceil(s.solo.boardUntil - s.time));
         const boardButton = boardControl.current;
         if (boardButton) {
-          const label = board > 0 ? `Prancha · ${board}s` : s.solo.boardUsed ? "Prancha usada" : "Ativar prancha (B)";
+          const state = board > 0 ? (rocket > 0 ? "suspended" : "active") : s.solo.boardUsed ? "spent" : "ready";
+          const label = state === "active" ? `Prancha ativa · ${board}s` : state === "suspended" ? `Prancha suspensa · ${board}s`
+            : state === "spent" ? "Prancha encerrada" : "Ativar prancha (B)";
           if (boardButton.textContent !== label) boardButton.textContent = label;
+          if (boardButton.dataset["gear"] !== state) {
+            boardButton.dataset["gear"] = state;
+            boardButton.setAttribute("aria-pressed", String(state === "active"));
+          }
           boardButton.disabled = s.solo.boardUsed || rocket > 0;
         }
         const kind = rocket > 0 ? "rocket" : events?.kind ?? null;
@@ -757,8 +763,8 @@ export function Game() {
         </div>
       )}
       {phase === "running" && !duel.code && !creatorRun?.cleanHud && (
-        <Button type="button" ref={boardControl} variant="secondary"
-          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-10"
+        <Button type="button" ref={boardControl} variant="secondary" aria-pressed={false} data-gear="ready"
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-10 data-[gear=active]:border data-[gear=active]:border-teal-300 data-[gear=active]:bg-teal-300 data-[gear=active]:font-bold data-[gear=active]:text-slate-950 data-[gear=active]:disabled:opacity-100"
           onClick={() => activateBoard(sim.current)}>Ativar prancha (B)</Button>
       )}
       {phase === "running" && creatorRun?.cleanHud && !duel.code && (

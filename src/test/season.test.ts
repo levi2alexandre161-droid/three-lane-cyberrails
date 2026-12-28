@@ -177,16 +177,59 @@ describe("solo event mechanics", () => {
     expect(s.distance).toBe(normal.distance);
   });
 
-  it("consumes the golden shield on one train while protecting continuous contact", () => {
+  it.each(["shield", "board"] as const)("uses the %s to deflect a head-on impact, leaving the train intact", protection => {
+    for (const trainSpeed of [0, 10]) {
+      const s = protection === "shield" ? active("shield") : course();
+      if (protection === "board") activateBoard(s);
+      put(s, "train");
+      const train = s.entities[0]!;
+      train.z = -train.len / 2 - 0.44;
+      train.vz = trainSpeed;
+      tick(s, 1);
+      expect(s.x).toBe(LANES[0]);
+      expect(s.lane).toBe(0);
+      expect(shieldTime(s)).toBe(0);
+      expect(s.solo?.boardUntil).toBe(0);
+      expect(train.broken).toBeFalsy();
+      tick(s, 15);
+      expect(s.dead).toBe(false);
+      put(s, "coin", 0.8, s.lane);
+      tick(s, 1);
+      expect(s.noCoinTime).toBeDefined();
+    }
+  });
+
+  it("deflects onto the roof when an impact happens between two blocked lanes", () => {
     const s = active("shield");
     put(s, "train");
-    tick(s, 15);
-    expect(shieldTime(s)).toBe(0);
-    expect(s.entities[0]?.broken).toBeFalsy();
-    expect(s.dead).toBe(false);
-    put(s, "coin", 0.8);
+    const train = s.entities[0]!;
+    train.z = -train.len / 2 - 0.44;
+    put(s, "barrier", 0, 0);
+    put(s, "barrier", 0, 2);
     tick(s, 1);
-    expect(s.noCoinTime).toBeDefined();
+    expect(s.y).toBe(TRAIN_H);
+    expect(s.onTrain).toBe(true);
+    expect(shieldTime(s)).toBe(0);
+    tick(s, 30);
+    expect(s.dead).toBe(false);
+    expect(s.y).toBe(TRAIN_H);
+  });
+
+  it.each([false, true])("a second side impact on the same train is fatal after a first hit with shield=%s", shield => {
+    const s = shield ? active("shield") : course();
+    put(s, "train", 0, 2);
+    const train = s.entities[0]!;
+    train.len = 130;
+    train.z = -60;
+    applyAction(s, "right");
+    tick(s, 15);
+    expect(s.dead).toBe(false);
+    expect(s.lane).toBe(1);
+    tick(s, 190);
+    applyAction(s, "right");
+    tick(s, 15);
+    expect(s.dead).toBe(true);
+    expect(s.cause).toBe("train");
   });
 
   it("spends the shield on an ordinary coin and leaves the clock running until the next one", () => {
@@ -195,7 +238,7 @@ describe("solo event mechanics", () => {
     tick(s, 1);
     expect(shieldTime(s)).toBe(0);
     expect(s.noCoinTime).toBeUndefined();
-    put(s, "coin", 0.8);
+    put(s, "coin", 0.8, s.lane);
     tick(s, 1);
     expect(s.noCoinTime).toBeDefined();
   });
@@ -234,7 +277,7 @@ describe("solo event mechanics", () => {
     expect(s.solo?.boardUntil).toBe(0);
     expect(s.dead).toBe(false);
     expect(activateBoard(s)).toBe(false);
-    put(s, "coin", 0.8);
+    put(s, "coin", 0.8, s.lane);
     tick(s, 1);
     expect(s.noCoinTime).toBeDefined();
   });

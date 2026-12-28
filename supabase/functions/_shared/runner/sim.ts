@@ -643,7 +643,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
 
 function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
   const spacing = 1.35;
-  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.85, 8);
+  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.62, 5.8);
   for (let lane = 0; lane < LANES.length; lane++) {
     const ground = s.nextId;
     for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * spacing, COIN_R * 2, 0, ground, 0);
@@ -652,7 +652,7 @@ function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
     const raised = s.nextId;
     for (let i = -1; i <= 1; i++) {
       const coin = add(s, "coin", lane, barZ + i * spacing, COIN_R * 2, 0, raised, 0);
-      coin.y = BAR_BOTTOM + 1 + COIN_R + 0.12;
+      coin.y = i === 0 ? BAR_BOTTOM + 1 + COIN_R + 0.12 : SLIDE_H + COIN_R + 0.27;
     }
   }
 }
@@ -869,6 +869,33 @@ function hits(s: SimState, e: Entity): boolean {
   return bottom < y + COIN_R && top > y - COIN_R;
 }
 
+function deflectFrontImpact(s: SimState, solo: SoloState, train: Entity) {
+  for (const lane of [train.lane - 1, train.lane + 1]) {
+    const target = LANES[lane];
+    if (target === undefined) continue;
+    const blocked = s.entities.some(e => {
+      if (e.broken || e.star || e.lane !== lane || e.kind === "token" || e.kind === "rocket") return false;
+      const clearance = e.len / 2 + PLAYER_HALF_D;
+      return e.z >= -clearance - (s.speed + e.vz) * 0.12 && e.z <= clearance;
+    });
+    if (blocked) continue;
+    s.x = target;
+    s.lane = lane;
+    s.onTrain = false;
+    solo.roof = false;
+    solo.slope = 0;
+    return;
+  }
+
+  // The impact can also happen in a corridor with no free neighboring lane.
+  s.y = trainHeight(train);
+  s.vy = 0;
+  s.slideT = 0;
+  s.onTrain = true;
+  solo.roof = true;
+  solo.slope = 0;
+}
+
 // Keep the arc above a hurdle and the curve above a ramp, but never put a
 // collectible inside a solid object. All parked objects share the same scroll.
 function obstructed(s: SimState, coin: Entity) {
@@ -1077,20 +1104,27 @@ function advance(s: SimState, dt: number): void {
         else solo.points++;
         continue;
       }
-      if ((shield || board) && !e.contacted) {
+      if ((shield || board) && (!e.contacted || e.kind === "train")) {
         if (shield) {
           consumeShield(s, solo);
-          solo.shieldContact = e.id;
+          if (e.kind !== "train") solo.shieldContact = e.id;
         } else {
           solo.boardUntil = 0;
-          solo.boardContact = e.id;
+          if (e.kind !== "train") solo.boardContact = e.id;
         }
         const center = LANES[e.lane]!;
         const side = oldX - center;
         const halfWidth = OBSTACLE_HALF_W + PLAYER_HALF_W;
-        if (side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side)) {
+        const lateral = side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side);
+        if (lateral && (e.kind !== "train" || Math.abs(side) > halfWidth)) {
           s.x = center + Math.sign(side) * Math.max(Math.abs(side), halfWidth + 0.001);
           s.lane = Math.max(0, Math.min(LANES.length - 1, e.lane + Math.sign(side)));
+        } else if (e.kind === "train") {
+          deflectFrontImpact(s, solo, e);
+        }
+        if (e.kind === "train") {
+          e.contacted = true;
+          solo.bursts++;
         }
         continue;
       }
@@ -1119,7 +1153,12 @@ function advance(s: SimState, dt: number): void {
         // Keep a rising side jump against the wall until the feet clear the roof.
         if (s.vy > 0) continue;
         s.lane = e.lane + Math.sign(oldX - center);
-        if (e.contacted) continue;
+        if (e.contacted) {
+          if (!solo) continue;
+          s.dead = true;
+          s.cause = "train";
+          return;
+        }
       } else {
         s.dead = true;
         s.cause = "train";

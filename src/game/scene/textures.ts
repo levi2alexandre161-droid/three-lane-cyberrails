@@ -58,6 +58,41 @@ function pixelTexture(c: HTMLCanvasElement): CanvasTexture {
   return texture;
 }
 
+export function hoverboardDeckTexture() {
+  const [c, g] = canvas(64, 128);
+  g.fillStyle = "#0c2439";
+  g.fillRect(0, 0, 64, 128);
+  for (let y = 0; y < 128; y += 4) {
+    g.fillStyle = "#31576c";
+    g.fillRect(y % 8 === 0 ? 0 : 2, y, 62, 1);
+  }
+  for (const x of [5, 55]) {
+    g.fillStyle = "#ff8346";
+    g.fillRect(x, 0, 4, 128);
+    g.fillStyle = "#81fff0";
+    g.fillRect(x + 1, 16, 2, 96);
+  }
+  g.fillStyle = "#81fff0";
+  for (const y of [14, 30, 96, 112]) {
+    g.beginPath();
+    g.moveTo(14, y + 8);
+    g.lineTo(32, y);
+    g.lineTo(50, y + 8);
+    g.lineTo(50, y + 12);
+    g.lineTo(32, y + 5);
+    g.lineTo(14, y + 12);
+    g.fill();
+  }
+  g.fillStyle = "#ffd891";
+  g.font = "bold 23px monospace";
+  g.textAlign = "center";
+  g.fillText("CR", 32, 74);
+  const texture = pixelTexture(c);
+  texture.repeat.set(1 / 0.92, 1 / 2.12);
+  texture.offset.set(0.5, 0.51);
+  return texture;
+}
+
 export function masonryTexture(style: "brick" | "stone" | "tile" | "paving") {
   const [c, g] = canvas(64, 64);
   const tile = style === "tile";

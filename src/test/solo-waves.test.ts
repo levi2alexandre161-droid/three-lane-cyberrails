@@ -6,6 +6,7 @@ import {
   LANES,
   BAR_BOTTOM,
   COIN_R,
+  SLIDE_H,
   TRAIN_H,
   step,
   type SimState,
@@ -51,7 +52,11 @@ describe("novos treinos de três fileiras", () => {
         expect(gate.z).toBeLessThan(ground[2]!.z);
         expect(high).toHaveLength(3);
         expect(high[1]!.z).toBe(gate.z);
-        expect(high.every(coin => coin.y! - COIN_R > BAR_BOTTOM + 1)).toBe(true);
+        expect(gate.z - ground[2]!.z).toBeGreaterThan(-10);
+        expect(high[1]!.y! - COIN_R).toBeGreaterThan(BAR_BOTTOM + 1);
+        expect(high[0]!.y).toBe(high[2]!.y);
+        expect(high[0]!.y).toBeLessThan(high[1]!.y!);
+        expect(high.every(coin => coin.y! - COIN_R > SLIDE_H)).toBe(true);
       }
     }
   });
@@ -66,19 +71,19 @@ describe("novos treinos de três fileiras", () => {
     const gate = s.entities.find(e => e.lane === 1 && e.kind === "bar")!;
     let jumped = false;
     let slid = false;
-    for (let i = 0; i < 1100 && gate.z < 1 && !s.dead; i++) {
+    for (let i = 0; i < 1100 && gate.z < 2.3 && !s.dead; i++) {
       if (!jumped && coin.z >= -s.speed * 0.16) {
         applyAction(s, "jump");
         jumped = true;
       }
-      if (!slid && gate.z >= -s.speed * 0.16) {
+      if (!slid && gate.z >= -s.speed * 0.20) {
         applyAction(s, "slide");
         slid = true;
       }
       ticks(s, 1);
     }
     expect(jumped && slid).toBe(true);
-    expect(gate.z).toBeGreaterThanOrEqual(1);
+    expect(gate.z).toBeGreaterThanOrEqual(2.3);
     expect(s.dead).toBe(false);
     expect(s.noCoinTime).toBeUndefined();
     expect(gate.contacted).toBe(false);

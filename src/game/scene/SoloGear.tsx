@@ -1,4 +1,6 @@
+import { useEffect, useMemo } from "react";
 import { Shape } from "three";
+import { hoverboardDeckTexture } from "./textures";
 
 export function RocketModel({ flying = false }: { flying?: boolean }) {
   return <group rotation-z={flying ? 0 : -0.28}>
@@ -62,11 +64,14 @@ boardDeck.quadraticCurveTo(-0.42, 0.94, -0.42, 0.56);
 boardDeck.closePath();
 
 export function HoverboardModel() {
+  const deck = useMemo(hoverboardDeckTexture, []);
+  useEffect(() => () => deck.dispose(), [deck]);
   return <group position-y={0.014}>
     <mesh rotation-x={-Math.PI / 2}>
       <extrudeGeometry args={[boardDeck, { depth: 0.09, bevelEnabled: true, bevelThickness: 0.012,
         bevelSize: 0.035, bevelSegments: 1, curveSegments: 7 }]} />
-      <meshStandardMaterial color="#8a358d" metalness={0.33} roughness={0.46} />
+      <meshStandardMaterial attach="material-0" map={deck} roughness={0.72} emissive="#315667" emissiveIntensity={0.16} />
+      <meshStandardMaterial attach="material-1" color="#d45b30" metalness={0.33} roughness={0.46} />
     </mesh>
     {[-1, 1].map(side => <mesh key={side} position={[side * 0.4, 0.068, 0]}>
       <boxGeometry args={[0.042, 0.07, 1.22]} />
