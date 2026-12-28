@@ -31,6 +31,7 @@ export const guestReads = new Set([
   "announcements.list",
   "ranking.top",
   "ranking.archive",
+  "ranking.yescoin",
   "live.get",
   "badges.public",
   "profile.public",
@@ -229,7 +230,7 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   if (action === "profile.public" || action === "replay.best" || action.startsWith("profile.visibility.") ||
     action === "suggestion.submit" || action === "owner.suggestions" || action === "owner.suggestion.review")
     return playerCommunity(tx, user, action, i);
-  if (action === "ranking.archive" || action === "run.history") return runArchive(tx, uid, action, i);
+  if (action === "ranking.archive" || action === "ranking.yescoin" || action === "run.history") return runArchive(tx, uid, action, i);
   if (action.startsWith("appearance.")) return appearancePresets(tx, uid, action, i);
   if (action === "profile.nickname") return changePlayerName(tx, uid, i);
   if (action.startsWith("owner.") || action === "badges.grant" || action === "admin.suspend")

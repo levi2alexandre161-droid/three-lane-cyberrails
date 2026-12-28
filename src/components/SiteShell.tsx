@@ -69,7 +69,7 @@ export function SiteShell({
             <Ticket className="size-4" /> Códigos
           </Link>
           <Link to="/ranking" className={linkClass} activeProps={active}>
-            <Trophy className="size-4" /> Ranking
+            <Trophy className="size-4" /> Placar
           </Link>
           {me?.isAdmin && (
             <Link to="/admin" className={linkClass} activeProps={active}>

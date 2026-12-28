@@ -34,6 +34,7 @@ import { DesertStorm } from "./DesertStorm";
 import { nextFrameDeadline, planPresentation, willPresent } from "./presentation";
 import { CinematicSet } from "./CinematicSet";
 import { DOG_RIGHT_OFFSET, RailPatrol } from "./RailPatrol";
+import type { YesCoinRecorder } from "../../../supabase/functions/_shared/runner/yescoin";
 import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, samplePaint, smooth, sprayAngle, type SceneSound } from "./cinematic-timing";
 import type { Insignia } from "@/lib/insignias";
 
@@ -50,6 +51,7 @@ interface Shared {
   onSunk: (() => void) | undefined;
   cinematic?: { sound: (cue: SceneSound) => void; onDefeatEnd: () => void; trainColor: string };
   rankedStep?: (delta: number, actions: Action[]) => void;
+  coinReplay?: { current: YesCoinRecorder | null };
 }
 
 const LOOK = new Vector3();
@@ -86,7 +88,7 @@ function Stepper({
   trail,
   rank,
   factor,
-  title, rankedStep,
+  title, rankedStep, coinReplay,
   hideCosmetics,
   cameraShake,
 }: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
@@ -127,20 +129,26 @@ function Stepper({
     const dt = Math.min(deltaRaw, 0.05);
     const s = sim.current;
     if (phase.current === "running") {
-      if (!rankedStep) for (const a of actions.current) {
+      const replay = coinReplay?.current;
+      if (!rankedStep && !replay) for (const a of actions.current) {
         const before = s.vy;
         applyAction(s, a);
         if (a === "jump" && s.vy > before && s.vy > 0) emitSparks(effects, s.x, (s.solo ? s.y : 0) + 0.1, 0, false);
       }
       const airborne = !grounded(s);
       const collected = s.solo?.stars;
+      const coins = s.solo?.collected;
+      const beforeJump = s.vy;
       const bursts = s.solo?.bursts;
       const recoverAt = s.dizzyUntil;
       if (rankedStep) rankedStep(dt, actions.current);
+      else if (replay) replay.frame(s, dt, actions.current);
       else step(s, dt);
       actions.current.length = 0;
       if (cameraShake && (s.dizzyUntil > recoverAt || (s.dead && s.cause !== "coin"))) shake.current = 0.18;
       if (s.solo?.stars !== collected) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
+      if (replay && !airborne && beforeJump <= 0 && s.vy > 0) emitSparks(effects, s.x, s.y + 0.1, 0, false);
+      if (replay && s.solo?.collected !== coins) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
       if (s.solo?.bursts !== bursts) emitSparks(effects, s.x, s.y + 0.8, 0, false, "land");
       if (s.solo && !s.dead && grounded(s)) {
         const y = s.y + 0.06;

@@ -45,6 +45,7 @@ export const BARRIER_POOL = 14;
 export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token" | "rocket";
 export type DeathCause = "coin" | "train" | "obstacle";
 export type Action = "left" | "right" | "jump" | "slide";
+export type SoloCoinMode = "nocoin" | "yescoin";
 export const TRAINING_LABELS = { nerdola: "Nerdola", rows: "Três fileiras", "rows-bar": "Três fileiras com barreira", mixed: "Mista" } as const;
 export type TrainingMode = keyof typeof TRAINING_LABELS;
 const BOARD_DURATION = 12;
@@ -80,6 +81,7 @@ export function trainHeight(entity: Entity) {
 }
 
 interface SoloState {
+  coinMode?: SoloCoinMode;
   immortal: boolean;
   collect: boolean;
   roof: boolean;
@@ -181,10 +183,11 @@ export function createSim(seed = 1, speedMul = 1): SimState {
   };
 }
 
-export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false): SimState {
+export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode): SimState {
   return {
     ...createSim(seed, speedMul),
     solo: {
+      ...(coinMode ? { coinMode } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -1112,7 +1115,13 @@ function advance(s: SimState, dt: number): void {
         }
         continue;
       }
-      if (!protectedRun && e.kind === "coin" && !e.broken && (solo.collect || e.wall) && !distant(e) && hits(s, e)) {
+      if (solo.coinMode === "yescoin" && e.kind === "coin" && !e.broken &&
+        (!flying || e.airborneCoin) && !distant(e) && hits(s, e)) {
+        e.broken = true;
+        solo.collected++;
+        if (shieldTime(s) > 0) consumeShield(s, solo);
+      }
+      if (!solo.coinMode && !protectedRun && e.kind === "coin" && !e.broken && (solo.collect || e.wall) && !distant(e) && hits(s, e)) {
         e.broken = true;
         if (solo.collect) solo.collected++;
         else solo.points++;
@@ -1127,6 +1136,14 @@ function advance(s: SimState, dt: number): void {
       if (inFlight && !e.airborneCoin) {
         if (e.kind === "coin") e.broken = true;
         continue;
+      }
+      if (solo.coinMode === "nocoin" && e.kind === "coin") {
+        s.noCoinTime = s.time;
+        e.contacted = true;
+        e.broken = true;
+        s.dead = true;
+        s.cause = "coin";
+        return;
       }
       const shield = shieldTime(s) > 0;
       const board = !inFlight && solo.boardUntil > s.time;

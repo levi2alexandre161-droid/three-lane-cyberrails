@@ -1,5 +1,6 @@
 import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
+import { createYesCoinSim, YesCoinRecorder, yesCoinMs, type YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -25,14 +26,14 @@ import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
 import { PlayerInsignia, usePlayerInsignia } from "@/components/Insignia";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
-import { attempt, claimGift, equipMap, finishRun, gameSuspended, startRun, toAnnouncement } from "@/lib/api";
+import { attempt, claimGift, equipMap, finishRun, GameError, gameSuspended, startRun, startYesCoin, toAnnouncement } from "@/lib/api";
 import { db } from "@/lib/firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useSignOut } from "@/lib/auth";
 import { announcementsQuery, DEFAULT_MAP, mapsQuery, useMe } from "@/lib/data";
 import { shareRecord } from "@/routes/ranking";
 import { useGameAudio } from "./audio";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CreatorBar } from "./CreatorBar";
 import { ChristmasCountdown } from "./ChristmasCountdown";
 import { isChristmasMap } from "./christmas";
@@ -72,11 +73,13 @@ import {
   type Action,
   type DeathCause,
   type SimState,
+  type SoloCoinMode,
   TRAINING_LABELS,
   type TrainingMode,
 } from "./sim/sim";
 
 interface Result {
+  mode?: SoloCoinMode;
   ms: number;
   cause: DeathCause | "finished";
   reward: number;
@@ -222,7 +225,7 @@ export function Game() {
       last = at;
       const state = sim.current;
       const clock = state.solo?.events;
-      if (!clock || phaseRef.current !== "running" || !(kind in SOLO_EVENTS)) return;
+      if (!clock || state.solo?.coinMode === "yescoin" || phaseRef.current !== "running" || !(kind in SOLO_EVENTS)) return;
       clock.kind = kind;
       clock.end = state.time + 10;
       clock.next = clock.end + 10;
@@ -246,9 +249,11 @@ export function Game() {
     }, () => {});
   }, [online, queryClient]);
   const actions = useRef<Action[]>([]);
+  const coinReplay = useRef<YesCoinRecorder | null>(null);
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
   const [preparing, setPreparing] = useState(false);
+  const [chooseMode, setChooseMode] = useState(false);
   const preparingRef = useRef(false);
   const gear = (phase !== "menu" && runGear) ||
     (cached && (!user || cached.uid === user.id) ? cached : null);
@@ -281,6 +286,7 @@ export function Game() {
     if (phaseRef.current === "launch" && p !== "launch") cinematicSound("spray-stop");
     if (p === "menu") {
       practice.current = false;
+      coinReplay.current = null;
       setRunGear(null);
       sim.current = createSim(1);
     }
@@ -299,6 +305,7 @@ export function Game() {
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
     solo.current = null;
+    coinReplay.current = null;
     practice.current = false;
     setCreatorRun(null);
     setRunGear(null);
@@ -352,23 +359,32 @@ export function Game() {
     }
   }
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (mode: SoloCoinMode = "nocoin") => {
     if (preparingRef.current || duel.code || phaseRef.current === "launch" || phaseRef.current === "defeat" || (online && suspended)) return;
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
-    practice.current = training !== "off" || testGear !== null;
+    const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
+    practice.current = training !== "off" || testGear !== null ||
+      (mode === "yescoin" && !!(creator?.immortal || creator?.noRank));
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
-    const onlineRun = !practice.current && !!user && online && navigator.onLine;
+    let seed = Date.now() >>> 0;
+    let speedMul = Number(map.speed_mul) || 1;
+    let winter = christmas && !practice.current;
+    const legacyYesCoin = mode === "yescoin" && !hybridEnabled;
+    const onlineRun = !legacyYesCoin && !practice.current && !!user && online && navigator.onLine;
     if (onlineRun && user) {
       preparingRef.current = true;
       setPreparing(true);
       unlock();
       try {
-        receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
+        if (mode === "yescoin") {
+          const ticket = await startYesCoin(user.id, map.id, christmas);
+          ({ id: receipt, seed, speedMul, christmas: winter } = ticket);
+        } else receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
       } catch (error) {
         practice.current = wasPractice;
-        toast.error(error instanceof BackendError
+        toast.error(error instanceof BackendError || error instanceof GameError
           ? error.message
           : "Não foi possível registrar a corrida online. Tente novamente.");
         return;
@@ -377,7 +393,7 @@ export function Game() {
         setPreparing(false);
       }
     }
-    solo.current = { local: !receipt && (!online || !navigator.onLine), key: statsKey, submitted: 0 };
+    solo.current = { local: !receipt && (!online || !navigator.onLine || (legacyYesCoin && !!user)), key: statsKey, submitted: 0 };
     runId.current = Promise.resolve(receipt);
     setRunGear({
       skin: availableSkin(testGear?.skin || (wasPractice ? accountCache?.skin ?? profile?.equipped_skin : skinId)),
@@ -386,40 +402,50 @@ export function Game() {
       star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
-    sim.current = createSoloSim(Date.now(), Number(map.speed_mul) || 1, training === "off", christmas && !practice.current);
+    coinReplay.current = mode === "yescoin" ? new YesCoinRecorder() : null;
+    sim.current = mode === "yescoin"
+      ? createYesCoinSim(seed, speedMul, winter)
+      : createSoloSim(Date.now(), speedMul, training === "off", winter, mode);
     if (sim.current.solo) sim.current.solo.trackVariations = true;
     if (training !== "off" && sim.current.solo) {
       sim.current.solo.training = training;
+      sim.current.solo.events = null;
       sim.current.nextSpawnAt = 0;
     }
     if (training === "off" && testGear?.event) runLocalEvent(sim.current, testGear.event);
-    const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
     setCreatorRun(creator);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
-      sim.current.solo.collect = creator.collect;
     }
     actions.current.length = 0;
     setResult(null);
+    setChooseMode(false);
     reading.current = clockReading(0, false);
     setHudSelection(null);
     const animate = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
   }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, training]);
 
+  const restart = () => void start(sim.current.solo?.coinMode);
+  const useBoard = useCallback(() => {
+    if (coinReplay.current) coinReplay.current.frame(sim.current, 0, ["board"]);
+    else activateBoard(sim.current);
+  }, []);
   const boardControl = useRef<HTMLButtonElement>(null);
   const hud = useRef({
     clock: null as HTMLSpanElement | null,
     board: null as HTMLButtonElement | null, boardSeconds: -1, tick: -1, frozen: false, multiplier: -1, reward: -1,
     event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false, combo: false,
+    coinCounter: null as HTMLSpanElement | null, collected: -1,
   });
+  const coinCounter = useRef<HTMLSpanElement>(null);
   const onFrame = useCallback(
     (s: SimState) => {
       soundFrame(s, !duel.code);
       duel.publish(s);
       const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const run = solo.current;
-      if (s.solo && run && !run.local && user && s.solo.tokens > run.submitted) {
+      if (s.solo && s.solo.coinMode !== "yescoin" && run && !run.local && user && s.solo.tokens > run.submitted) {
         const count = s.solo.tokens;
         run.submitted = count;
         void runId.current.then(async (id) => {
@@ -432,6 +458,11 @@ export function Game() {
       const clock = timeEl.current;
       const mounted = prev.clock !== clock;
       prev.clock = clock;
+      const counter = coinCounter.current;
+      const collected = s.solo?.collected ?? 0;
+      if (counter && (prev.coinCounter !== counter || prev.collected !== collected)) counter.textContent = String(collected);
+      prev.coinCounter = counter;
+      prev.collected = collected;
       if (s.solo && eventHud.current && tokenHud.current) {
         const { events, tokens, points, stars } = s.solo;
         const shield = Math.ceil(shieldTime(s));
@@ -515,8 +546,11 @@ export function Game() {
   const onDeath = useCallback(
     (s: SimState, finished = false) => {
       duel.publish(s, true);
-      const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
+      const mode = s.solo?.coinMode;
+      const replay = coinReplay.current?.replay();
+      const ms = replay ? yesCoinMs(replay.ticks) : Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const base: Result = {
+        ...(mode ? { mode } : {}),
         ms,
         tokens: s.solo?.tokens ?? 0,
         stars: s.solo?.stars ?? 0,
@@ -540,17 +574,21 @@ export function Game() {
       }
       const run = solo.current;
       if (!duel.code && run && (run.local || (!hybridEnabled && !navigator.onLine))) {
-        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected);
+        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected, mode);
         updateResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;
       }
       if (!user) return;
+      if (mode === "yescoin" && !replay) {
+        updateResult({ ...base, saved: "failed" });
+        return;
+      }
       void runId.current.then(async (id) => {
         if (!id || run?.local) return updateResult({ ...base, saved: "failed" });
         const pending = { id, ms, tokens: base.tokens, stars: base.stars,
           noRank: !!creatorRun?.noRank && isCreator(user), collected: base.collected,
-          survivalMs: Math.max(ms, Math.floor(s.time * 1000)) };
+          survivalMs: Math.max(ms, Math.floor(s.time * 1000)), ...(replay ? { replay } : {}) };
         const durable = hybridEnabled && !duel.code && queueRun(user.id, pending);
         if (!navigator.onLine) {
           return updateResult({ ...base, pendingId: id, saved: durable ? "queued" : "failed" });
@@ -569,11 +607,12 @@ export function Game() {
           reward: data.reward,
           coins: data.coins,
           newRecord: data.new_record,
+          collected: data.yescoin_collected ?? base.collected,
           saved: "saved",
         });
         if (duel.code) void duel.settle(id).catch(() => toast.error("Não foi possível enviar a corrida para validar o bônus."));
         void queryClient.invalidateQueries({ queryKey: ["me"] });
-        if (data.new_record) void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+        if (data.new_record) void queryClient.invalidateQueries({ queryKey: [mode === "yescoin" ? "leaderboard-yescoin" : "leaderboard"] });
       });
     },
     [user, queryClient, setPhase, hit, duel.publish, duel.code, duel.settle, creatorRun],
@@ -592,9 +631,10 @@ export function Game() {
         setResult(current => current?.pendingId === id ? {
           ...current, saved: "saved", ms: receipt.duration_ms, reward: receipt.reward,
           coins: receipt.coins, newRecord: receipt.new_record,
+          collected: receipt.yescoin_collected ?? current.collected,
         } : current);
         void queryClient.invalidateQueries({ queryKey: ["me"] });
-        if (receipt.new_record) void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+        if (receipt.new_record) void queryClient.invalidateQueries({ queryKey: [receipt.yescoin_collected !== undefined ? "leaderboard-yescoin" : "leaderboard"] });
       }, id => {
         if (active) setResult(current => current?.pendingId === id ? { ...current, saved: "failed" } : current);
       }).finally(() => { running = false; });
@@ -658,7 +698,7 @@ export function Game() {
       const a = KEYS[e.code];
       if (e.code === "KeyB" && phaseRef.current === "running" && !duel.code) {
         e.preventDefault();
-        if (!e.repeat) activateBoard(sim.current);
+        if (!e.repeat) useBoard();
         return;
       }
       if (!a) return;
@@ -673,7 +713,8 @@ export function Game() {
         target?.tagName !== "A"
       ) {
         e.preventDefault();
-        start();
+        if (phaseRef.current === "menu") setChooseMode(true);
+        else void start(sim.current.solo?.coinMode);
       }
     };
     const up = (event: KeyboardEvent) => {
@@ -707,7 +748,7 @@ export function Game() {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound]);
+  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound, useBoard]);
 
   const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold, !!hudSelection);
 
@@ -740,6 +781,7 @@ export function Game() {
         sim={sim}
         phase={phaseRef}
         actions={actions}
+        coinReplay={coinReplay}
         onFrame={onFrame}
         onLaunched={finishIntro}
         onDeath={onDeath}
@@ -828,7 +870,7 @@ export function Game() {
       {phase === "running" && !duel.code && !creatorRun?.cleanHud && (
         <Button type="button" ref={boardControl} variant="secondary" aria-pressed={false} data-gear="ready"
           className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-10 data-[gear=active]:border data-[gear=active]:border-teal-300 data-[gear=active]:bg-teal-300 data-[gear=active]:font-bold data-[gear=active]:text-slate-950 data-[gear=active]:disabled:opacity-100"
-          onClick={() => activateBoard(sim.current)}>Ativar prancha (B)</Button>
+          onClick={useBoard}>Ativar prancha (B)</Button>
       )}
       {phase === "running" && creatorRun?.cleanHud && !duel.code && (
         <Button variant="ghost" size="icon" className="absolute right-2 top-2 z-10 opacity-40" aria-label="Pausar" onClick={() => setPhase("paused")}><Pause /></Button>
@@ -836,6 +878,9 @@ export function Game() {
 
       {!duel.code && !(creatorRun?.cleanHud && phase === "running") && (phase === "running" || phase === "paused") && (
         <div className="pointer-events-none absolute inset-x-16 top-[4.6rem] mx-auto flex flex-wrap justify-center gap-1 text-[11px] font-bold tabular-nums">
+          {sim.current.solo?.coinMode === "yescoin" && <div className="flex items-center gap-1 rounded-full bg-slate-950/90 px-2 py-1 text-gold">
+            <CoinIcon className="size-3" /><span ref={coinCounter} data-testid="hud-coin-count">{sim.current.solo.collected}</span> coletadas
+          </div>}
           <div ref={tokenHud} className="rounded-full bg-slate-950/85 px-2 py-1 text-cyan-100" />
           <div
             ref={eventHud}
@@ -917,7 +962,7 @@ export function Game() {
           </header>
           <nav className="rail-side rail-left" aria-label="Menu principal">
             <Link to="/loja"><ShoppingBag />Loja</Link>
-            <Link to="/ranking"><Trophy className="text-gold" />Ranking</Link>
+            <Link to="/ranking"><Trophy className="text-gold" />Placar</Link>
             <Link to="/codigos"><Ticket />Códigos</Link>
             <NewsDialog />
             <Dialog>
@@ -1017,10 +1062,28 @@ export function Game() {
                   {Object.entries(TRAINING_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </label>
-              <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
-                onClick={() => void start()} disabled={preparing || (online && suspended === true)}>
-                <Play /> {preparing ? "Preparando..." : "Jogar"}
-              </Button>
+              <Dialog open={chooseMode} onOpenChange={setChooseMode}>
+                <DialogTrigger asChild>
+                  <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
+                    disabled={preparing || (online && suspended === true)}>
+                    <Play /> {preparing ? "Preparando..." : "Jogar"}
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="touch-pan-y">
+                  <DialogTitle>Escolha o modo de jogo</DialogTitle>
+                  <DialogDescription>As duas modalidades têm cronômetro e placares próprios.</DialogDescription>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Button variant="secondary" className="h-auto min-h-20 flex-col gap-1 whitespace-normal p-3"
+                      disabled={preparing} onClick={() => void start("nocoin")}>
+                      <span>NoCoin</span><span className="text-center text-xs font-normal">A primeira moeda encerra a corrida. Placar por tempo.</span>
+                    </Button>
+                    <Button variant="hero" className="h-auto min-h-20 flex-col gap-1 whitespace-normal p-3"
+                      disabled={preparing} onClick={() => void start("yescoin")}>
+                      <span>YesCoin</span><span className="text-center text-xs font-normal">Colete moedas até cair. Placar por moedas coletadas.</span>
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
               {hybridEnabled && online && <Button asChild variant="secondary"><Link to="/ranqueado"><Trophy /> Ranqueado</Link></Button>}
               {preparing ? null : online && suspended ? <p role="status" className="rounded-lg bg-slate-950/90 p-2 text-center text-sm">Seu acesso online está suspenso.</p> : !online ? (
                 <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1088,10 +1151,10 @@ export function Game() {
               <Button variant="hero" size="lg" onClick={() => setPhase("running")}>
                 <Play /> Continuar
               </Button>
-              <Button variant="secondary" size="lg" onClick={start}>
+              <Button variant="secondary" size="lg" onClick={restart}>
                 <RotateCcw /> Reiniciar
               </Button>
-              {creatorRun && <Button variant="secondary" size="lg" onClick={() => { sim.current.dead = true; onDeath(sim.current, true); }}>Encerrar e salvar corrida</Button>}
+              {creatorRun && sim.current.solo?.coinMode !== "yescoin" && <Button variant="secondary" size="lg" onClick={() => { sim.current.dead = true; onDeath(sim.current, true); }}>Encerrar e salvar corrida</Button>}
               <Button variant="secondary" size="lg" onClick={() => setHudSelection("clock")}>Editar cronômetro e WASD</Button>
               {settingsButton}
               <Button variant="ghost" size="lg" onClick={() => setPhase("menu")}>
@@ -1107,7 +1170,7 @@ export function Game() {
         <div className="absolute inset-0 grid touch-pan-y place-items-center overflow-y-auto bg-background/35 p-4">
           <div className="result-panel rise-in clear-panel w-full max-w-sm p-6 text-center">
             <p className="text-sm font-semibold uppercase tracking-widest text-destructive">
-              Fim da corrida
+              Fim da corrida{result.mode ? result.mode === "yescoin" ? " · YesCoin" : " · NoCoin" : ""}
             </p>
             <h2 className="mt-1 text-2xl font-bold">{CAUSE_TEXT[result.cause]}</h2>
             {duel.code && <div className="mt-3 rounded-xl border border-border p-3">
@@ -1203,7 +1266,7 @@ export function Game() {
               {result.saved === "failed" && "Não foi possível salvar esta corrida."}
             </p>
             <div className="mt-4 grid gap-2" hidden={!!duel.code}>
-              <Button variant="hero" size="lg" className="play-feature" onClick={start}>
+              <Button variant="hero" size="lg" className="play-feature" onClick={restart}>
                 <RotateCcw /> Jogar Novamente
               </Button>
               <Button variant="secondary" size="lg" onClick={() => void shareRecord(result.ms / 1000)}>

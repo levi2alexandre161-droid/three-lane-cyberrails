@@ -5,6 +5,10 @@ import { Fault, owner, store, unpack, fields as encodeFields, type Identity } fr
 import { skinPrices, trailPrices, holidayPrices } from "./rewards.ts";
 import { verifyFirebaseUser } from "../_shared/firebase-auth.ts";
 import { isFeatureMap } from "./maps.ts";
+import { yesCoinRankingKey } from "./run-archive.ts";
+import { isYesCoinReplay, replayYesCoin, yesCoinMs, YESCOIN_MAX_MOVES_LENGTH } from "../_shared/runner/yescoin.ts";
+
+const DEFAULT_MAP_ID = "00000000-0000-0000-0000-000000000001";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -48,8 +52,10 @@ export function handler(
   let body;
   try {
     const raw = await request.text();
-    if (raw.length > 16384) return reply(413, { error: "REQUEST_TOO_LARGE" });
+    if (raw.length > YESCOIN_MAX_MOVES_LENGTH + 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
     body = JSON.parse(raw);
+    if (raw.length > 16384 && (body?.action !== "run.finish" || !isYesCoinReplay(body.input?.replay)))
+      return reply(413, { error: "REQUEST_TOO_LARGE" });
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (typeof body?.action !== "string" || (body.input !== undefined &&
     (!body.input || typeof body.input !== "object" || Array.isArray(body.input)))) return reply(400,{error:"INVALID_REQUEST"});
@@ -192,7 +198,8 @@ export function handler(
           if (!p) return false;
           const runs = await tx`SELECT *,extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
           const run = runs[0];
-          if (!run || run.finished_at || !run.original_fields.christmas_map) return false;
+          if (!run || run.finished_at || !run.original_fields.christmas_map ||
+            run.original_fields.run_mode?.stringValue === "yescoin") return false;
           const active = await tx`SELECT id FROM cyberrails_game.active_christmas_runs WHERE id=${user.uid} AND original_fields->'run'->>'stringValue'=${runId}`;
           if (!active.length) return false;
           const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
@@ -210,52 +217,90 @@ export function handler(
         return result ? reply(200,{ok:true}) : reply(409,{error:"GIFT_UNAVAILABLE"});
       }
       if (body.action === "run.finish") {
-        const { runId, ms, survivalMs = ms, stars = 0, tokens = 0, noRank=false, collected=0 } = body.input ?? {};
-        if(typeof noRank!=="boolean" || !Number.isSafeInteger(collected) || collected<0) return reply(400,{error:"INVALID_RUN"});
-        if((noRank || collected>0) && !owner(user)) return reply(403,{error:"ACCESS_DENIED"});
-        if (typeof runId !== "string" || runId.length > 128 || !Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(survivalMs) || survivalMs < ms || !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 || Object.keys(body.input ?? {}).some(k => !["runId","ms","survivalMs","stars","tokens","noRank","collected"].includes(k))) return reply(400,{error:"INVALID_RUN"});
+        const input = body.input ?? {};
+        const { runId, replay, noRank = false } = input;
+        if (typeof runId !== "string" || !runId || runId.length > 128) return reply(400,{error:"INVALID_RUN"});
+        const yesCoin = isYesCoinReplay(replay);
+        if (replay !== undefined) {
+          if (!yesCoin || Object.keys(input).some(k => k !== "runId" && k !== "replay")) return reply(400,{error:"INVALID_RUN"});
+        } else {
+          const { ms, survivalMs = ms, stars = 0, tokens = 0, collected = 0 } = input;
+          if (typeof noRank !== "boolean" || !Number.isSafeInteger(collected) || collected < 0) return reply(400,{error:"INVALID_RUN"});
+          if ((noRank || collected > 0) && !owner(user)) return reply(403,{error:"ACCESS_DENIED"});
+          if (!Number.isSafeInteger(ms) || ms < 0 || !Number.isSafeInteger(survivalMs) || survivalMs < ms ||
+            !Number.isSafeInteger(stars) || stars < 0 || !Number.isSafeInteger(tokens) || tokens < 0 ||
+            Object.keys(input).some(k => !["runId","ms","survivalMs","stars","tokens","noRank","collected"].includes(k)))
+            return reply(400,{error:"INVALID_RUN"});
+        }
         const result = await sql.begin(async tx => {
           const p = await lockProfile(tx, user.uid);
           if (!p) return null;
           const runs = await tx`SELECT *, extract(epoch FROM (clock_timestamp()-started_at::timestamptz))*1000 AS elapsed FROM cyberrails_game.runs WHERE id=${runId} AND user_id=${user.uid} FOR UPDATE`;
           const run = runs[0];
-          if (!run) return null;
+          if (!run || (run.original_fields?.run_mode?.stringValue === "yescoin") !== yesCoin) return null;
+          const ms = yesCoin ? yesCoinMs(replay.ticks) : input.ms;
+          const survivalMs = yesCoin ? ms : input.survivalMs ?? ms;
+          let { stars = 0, tokens = 0, collected = 0 } = input;
           if (run.finished_at) {
             const receipt=run.original_fields?.hybrid_receipt;
+            if (yesCoin) return receipt?.replay?.ticks === replay.ticks && receipt.replay.moves === replay.moves
+              ? receipt.result : null;
             if(!receipt || receipt.ms!==ms || receipt.stars!==stars || receipt.tokens!==tokens ||
                (receipt.survivalMs ?? receipt.ms)!==survivalMs || receipt.noRank!==noRank || receipt.collected!==collected) return null;
             return receipt.result;
           }
           const elapsed = Number(run.elapsed);
           if (!Number.isFinite(elapsed) || survivalMs > elapsed + 10000) return null;
+          if (yesCoin) {
+            const config = run.original_fields.yescoin_config;
+            if (!Number.isSafeInteger(config?.seed) || !Number.isFinite(config?.speedMul) || config.speedMul <= 0) return null;
+            const verified = replayYesCoin(config.seed, config.speedMul, !!run.original_fields.christmas_map, replay);
+            if (!verified) return null;
+            ({ stars, tokens, collected } = verified);
+          }
           // The ranking clock can stop while survival and pickups continue.
           const verifiedMs = Math.max(0, Math.min(survivalMs, elapsed));
-          const creditedStars = verifiedMs < 2500 ? 0 : Math.min(stars, Math.floor(verifiedMs * 6 / 1000));
+          const creditedStars = yesCoin ? stars : verifiedMs < 2500 ? 0 : Math.min(stars, Math.floor(verifiedMs * 6 / 1000));
           const paid = Number(run.original_fields.tokens?.integerValue ?? 0);
           let earned = paid;
           if (run.original_fields.christmas_map) {
             const active = await tx`SELECT id FROM cyberrails_game.active_christmas_runs WHERE id=${user.uid} AND original_fields->'run'->>'stringValue'=${runId}`;
-            if (active.length) earned = Math.max(paid, Math.min(tokens, Math.floor(verifiedMs / 20000)));
+            if (active.length) earned = Math.max(paid, yesCoin ? tokens : Math.min(tokens, Math.floor(verifiedMs / 20000)));
           } else if (earned !== paid) return null;
           const giftTotal = Number(p.christmas_tokens)+earned-paid;
           if (!Number.isSafeInteger(giftTotal)) return null;
           const seconds = Math.floor(ms/1000);
           const reward = Math.floor(seconds*Math.min(10,1+Math.floor(seconds/10)*0.5))+(creditedStars+collected)*10;
           const coins = Number(p.coins)+reward;
-          const best = noRank ? Number(p.best_time_ms) : Math.max(Number(p.best_time_ms),ms);
+          const best = noRank || yesCoin ? Number(p.best_time_ms) : Math.max(Number(p.best_time_ms),ms);
+          const previousCoinBest = yesCoin ? Number(p.original_fields?.yescoin_best?.integerValue ?? 0) : 0;
+          const coinRecord = yesCoin && collected > previousCoinBest;
           const count = Number(p.runs_count)+1;
           if (![reward,coins,best,count].every(Number.isSafeInteger)) return null;
           const finished = new Date().toISOString();
           const integer = (n:number) => ({integerValue:String(n)});
-          const outcome={reward,coins,best_time_ms:best,duration_ms:ms,new_record:!noRank && ms>Number(p.best_time_ms)};
+          const outcome={reward,coins,best_time_ms:best,duration_ms:ms,
+            new_record: yesCoin ? coinRecord : !noRank && ms > Number(p.best_time_ms),
+            ...(yesCoin ? { yescoin_collected: collected } : {})};
           const runFields = {...run.original_fields,
             user_id:{stringValue:user.uid},started_at:{timestampValue:new Date(run.started_at).toISOString()},
-            hybrid_receipt:{ms,survivalMs,stars,tokens,noRank,collected,result:outcome},
-            ...(collected?{creator_coins:integer(collected)}:{}),...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(creditedStars ? {stars:integer(creditedStars)} : {})};
-          const profileFields = {...p.original_fields,coins:integer(coins),best_time_ms:integer(best),runs_count:integer(count),last_run:{stringValue:runId},christmas_tokens:integer(giftTotal)};
+            hybrid_receipt: yesCoin ? { replay, result: outcome } : {ms,survivalMs,stars,tokens,noRank,collected,result:outcome},
+            ...(yesCoin ? { yescoin_collected: integer(collected) } : collected ? {creator_coins:integer(collected)} : {}),
+            ...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(creditedStars ? {stars:integer(creditedStars)} : {})};
+          const profileFields = {...p.original_fields,coins:integer(coins),runs_count:integer(count),last_run:{stringValue:runId},christmas_tokens:integer(giftTotal),
+            ...(!yesCoin ? { best_time_ms: integer(best) } : {}),
+            ...(coinRecord ? { yescoin_best: integer(collected) } : {})};
           await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
-          await tx`UPDATE cyberrails_game.profiles SET coins=${coins},best_time_ms=${best},runs_count=${count},christmas_tokens=${giftTotal},original_fields=${tx.json(profileFields)} WHERE uid=${user.uid}`;
-          if (!noRank && best > 0) {
+          await tx`UPDATE cyberrails_game.profiles SET ${tx({
+            coins, runs_count: count, christmas_tokens: giftTotal, original_fields: tx.json(profileFields),
+            ...(!yesCoin ? { best_time_ms: best } : {}),
+          })} WHERE uid=${user.uid}`;
+          if (coinRecord) {
+            const rankingCache = store(tx);
+            await rankingCache.lock(yesCoinRankingKey);
+            await rankingCache.remove("ranking_cache", yesCoinRankingKey);
+          }
+          if (!yesCoin && !noRank && best > 0) {
             const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin}};
             await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=cyberrails_game.ranking.original_fields || EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms IS NULL OR cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
           }
@@ -265,29 +310,44 @@ export function handler(
       }
       if (body.action === "run.start") {
         if (pauseNewRuns()) return reply(503, { error: "RUN_ADMISSION_PAUSED" });
-        const { christmasMap: map, mode } = body.input ?? {};
-        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode")
-          || (mode !== undefined && mode !== "solo" && mode !== "duel")
+        const { christmasMap: map, mode, mapId } = body.input ?? {};
+        const yesCoin = mode === "yescoin";
+        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode" && k !== "mapId")
+          || (mode !== undefined && mode !== "solo" && mode !== "duel" && !yesCoin)
+          || (yesCoin ? typeof mapId !== "string" || !mapId || mapId.length > 128 || (map !== undefined && map !== mapId) : mapId !== undefined)
           || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
         const id = crypto.randomUUID();
         const started = new Date().toISOString();
         const original = {user_id:{stringValue:user.uid},started_at:{timestampValue:started},finished_at:{nullValue:null},duration_ms:{nullValue:null},reward:{nullValue:null}};
-        const rows = await sql.begin(async tx => {
+        const ticket = await sql.begin(async tx => {
           const p = await lockProfile(tx, user.uid);
-          if (!p) return [];
+          if (!p) return null;
           if (map !== undefined) {
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${map} AND lower(name)='natal' AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
-            if (p.equipped_map !== map || !maps.length) return [];
+            if (p.equipped_map !== map || !maps.length) return null;
+          }
+          let config: { seed: number; speedMul: number } | undefined;
+          if (yesCoin) {
+            let speedMul = 1;
+            if (mapId !== DEFAULT_MAP_ID && !isFeatureMap(mapId)) {
+              const [selected] = await tx`SELECT speed_mul, lower(name)='natal' AS christmas FROM cyberrails_game.maps
+                WHERE id=${mapId} AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
+              if (!selected || selected.christmas !== (map !== undefined)) return null;
+              const storedSpeed = Number(selected.speed_mul);
+              if (Number.isFinite(storedSpeed) && storedSpeed > 0) speedMul = storedSpeed;
+            } else if (map !== undefined) return null;
+            config = { seed: crypto.getRandomValues(new Uint32Array(1))[0]!, speedMul };
           }
           const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {}),
-            ...(mode === "solo" ? encodeFields({ run_map: p.equipped_map || "00000000-0000-0000-0000-000000000001" }) : {}),
+            ...(mode === "solo" ? encodeFields({ run_map: p.equipped_map || DEFAULT_MAP_ID }) : {}),
+            ...(config ? { ...encodeFields({ run_mode: "yescoin", run_map: mapId }), yescoin_config: config } : {}),
             ...(mode === "duel" ? encodeFields({ run_mode: "duel" }) : {})};
-          const inserted = await tx`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) VALUES(${id},${user.uid},${started},${tx.json(fields)}) RETURNING id`;
+          await tx`INSERT INTO cyberrails_game.runs(id,user_id,started_at,original_fields) VALUES(${id},${user.uid},${started},${tx.json(fields)})`;
           if (map !== undefined) await tx`INSERT INTO cyberrails_game.active_christmas_runs(id,original_fields) VALUES(${user.uid},${tx.json({run:{stringValue:id}})}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
-          return inserted;
+          return config ? { id, ...config, christmas: map !== undefined } : { id };
         });
-        if (!rows.length) return reply(403, { error: "ACCOUNT_UNAVAILABLE" });
-        return reply(200, { id });
+        if (!ticket) return reply(403, { error: "ACCOUNT_UNAVAILABLE" });
+        return reply(200, ticket);
       }
       if (body.action === "ranking.top" || body.action === "ranking.mine") {
         if (body.action === "ranking.mine") {

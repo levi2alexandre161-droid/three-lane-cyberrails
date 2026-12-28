@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { handler } from "../functions/cyberrails-api/index.ts";
 import { botTick, encodeMove, rankIndex, RANKED_LIMIT, tickRanked } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
+import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
 import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
@@ -628,6 +629,49 @@ Deno.test(
       assert.equal(rewarded.coins, initial.coins + 300);
       assert.ok(rewarded.owned_skins.includes("sentinela-da-pista"));
       await call("a", "inventory.equip", { kind: "skin", id: "sentinela-da-pista" });
+
+      // YesCoin awards the server's simulated result once and keeps the time ranking intact.
+      const admission = { mode: "yescoin", mapId: archiveMap };
+      const sourceUid = "coin-check";
+      const otherUid = "coin-other";
+      for (const uid of [sourceUid, otherUid]) await call(uid, "profile.ensure");
+      const prepareCoinRun = async (uid: string, seed: number) => {
+        const run = await call(uid, "run.start", admission);
+        assert(Number.isSafeInteger(run.seed) && run.speedMul === 1 && !run.christmas);
+        const config = sql.json({ yescoin_config: { seed, speedMul: 1 } });
+        await sql`update cyberrails_game.runs set started_at=${new Date(Date.now() - 120000).toISOString()},
+          original_fields=original_fields || ${config} where id=${run.id}`;
+        const state = createYesCoinSim(seed, 1, false);
+        const recorder = new YesCoinRecorder();
+        for (let i = 0; i < 7200 && !state.dead; i++) recorder.frame(state, 1 / 60, []);
+        assert(state.dead);
+        return { input: { runId: run.id, replay: recorder.replay()! }, score: state.solo!.collected, stars: state.solo!.stars };
+      };
+      const [early, later, other] = await Promise.all([
+        prepareCoinRun(sourceUid, 3), prepareCoinRun(sourceUid, 1), prepareCoinRun(otherUid, 4),
+      ]);
+      const coinRunBaseline = await call(sourceUid, "profile.get");
+      assert.deepEqual(await call("", "ranking.yescoin"), []);
+      await call(otherUid, "run.finish", early.input, 409);
+      await call(sourceUid, "run.finish", { runId: early.input.runId, ms: 300 }, 409);
+      await call(sourceUid, "run.finish", { ...early.input, collected: 999 }, 400);
+      await call(sourceUid, "run.finish", { ...early.input, replay: { ticks: early.input.replay.ticks - 1, moves: "" } }, 409);
+      assert.equal((await call(sourceUid, "profile.get")).coins, coinRunBaseline.coins);
+      const [paid, retried] = await Promise.all([call(sourceUid, "run.finish", early.input), call(sourceUid, "run.finish", early.input)]);
+      const seconds = Math.floor(yesCoinMs(early.input.replay.ticks) / 1000);
+      assert.equal(paid.reward, Math.floor(seconds * (1 + Math.floor(seconds / 10) * 0.5)) + (early.score + early.stars) * 10);
+      assert.equal(paid.yescoin_collected, early.score);
+      assert.deepEqual(retried, paid);
+      const smaller = await call(sourceUid, "run.finish", later.input);
+      assert.equal(smaller.new_record, false);
+      assert.equal(smaller.coins, paid.coins + smaller.reward);
+      await call(otherUid, "run.finish", other.input);
+      const board = await call("", "ranking.yescoin");
+      assert.deepEqual(board.map((row: { id: string; coins_collected: number }) => [row.id, row.coins_collected]),
+        [[otherUid, other.score], [sourceUid, early.score]]);
+      assert.equal((await call(sourceUid, "profile.get")).best_time_ms, coinRunBaseline.best_time_ms);
+      assert.equal((await call(sourceUid, "ranking.mine")).ranking, null);
+      assert.deepEqual(await call(sourceUid, "run.history"), []);
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

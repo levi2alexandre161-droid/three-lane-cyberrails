@@ -21,6 +21,7 @@ const publicReads = new Set([
   "live.get",
   "ranking.top",
   "ranking.archive",
+  "ranking.yescoin",
   "badges.public",
   "profile.public",
 ]);

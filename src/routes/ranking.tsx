@@ -11,6 +11,7 @@ import { formatTime } from "@/game/sim/reward";
 import { DEFAULT_MAP, leaderboardQuery, mapsQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
 import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { PublicProfile } from "@/components/CommunityTools";
+import type { SoloCoinMode } from "@/game/sim/sim";
 
 export const Route = createFileRoute("/ranking")({
   head: () => ({
@@ -94,10 +95,21 @@ async function shareRecordImage(ms: number, name: string) {
 
 type ArchivePeriod = "global" | "week" | "map";
 type ArchivePlayer = { id: string; display_name: string; best_time_ms: number; position: number };
+type CoinPlayer = { id: string; display_name: string; coins_collected: number; position: number };
 type Race = { id: string; duration_ms: string | number; finished_at: string; map_id: string | null };
+
+function scoreText(player: ArchivePlayer | CoinPlayer) {
+  if ("coins_collected" in player) {
+    const count = player.coins_collected;
+    return `${count.toLocaleString("pt-BR")} ${count === 1 ? "moeda" : "moedas"}`;
+  }
+  return formatTime(player.best_time_ms);
+}
 
 function Ranking() {
   const { user, me } = useMe();
+  const [mode, setMode] = useState<SoloCoinMode>("nocoin");
+  const noCoin = mode === "nocoin";
   const [period, setPeriod] = useState<ArchivePeriod>("global");
   const [map, setMap] = useState(DEFAULT_MAP.id);
   const [showHistory, setShowHistory] = useState(false);
@@ -107,20 +119,25 @@ function Ranking() {
     const target = new URLSearchParams(window.location.search).get("perfil");
     if (target && target.length <= 128) setProfileTarget(target);
   }, []);
-  const { data: maps } = useQuery({ ...mapsQuery, enabled: hybridEnabled && (period === "map" || showHistory) });
+  const { data: maps } = useQuery({ ...mapsQuery, enabled: hybridEnabled && noCoin && (period === "map" || showHistory) });
   const mapList = [DEFAULT_MAP, ...(maps ?? []).filter(item => item.id !== DEFAULT_MAP.id && item.published)];
-  const global = useQuery({ ...leaderboardQuery, enabled: period === "global" });
+  const global = useQuery({ ...leaderboardQuery, enabled: noCoin && period === "global" });
   const archive = useQuery({
     queryKey: ["ranking-archive", period, period === "map" ? map : null],
     queryFn: () => hybridRequest<ArchivePlayer[]>("ranking.archive", period === "map" ? { period, map } : { period }),
-    enabled: hybridEnabled && period !== "global", staleTime: 300_000, retry: false,
+    enabled: hybridEnabled && noCoin && period !== "global", staleTime: 300_000, retry: false,
+  });
+  const yesCoin = useQuery({
+    queryKey: ["leaderboard-yescoin"],
+    queryFn: () => hybridRequest<CoinPlayer[]>("ranking.yescoin", {}),
+    enabled: hybridEnabled && !noCoin, staleTime: 300_000, retry: false,
   });
   const history = useQuery({
     queryKey: ["run-history", user?.id],
     queryFn: () => hybridRequest<Race[]>("run.history", {}, user?.id),
-    enabled: hybridEnabled && !!user && showHistory, staleTime: 30_000, retry: false,
+    enabled: hybridEnabled && noCoin && !!user && showHistory, staleTime: 30_000, retry: false,
   });
-  const { data, isLoading, error, isFetching, dataUpdatedAt } = period === "global" ? global : archive;
+  const { data, isLoading, error, isFetching, dataUpdatedAt } = !noCoin ? yesCoin : period === "global" ? global : archive;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -132,10 +149,18 @@ function Ranking() {
   return (
     <SiteShell
       clean
-      title="Ranking TOP 100"
-      subtitle={period === "global" ? "Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag." : "Tempos de sobrevivência registrados no servidor."}
+      title="Placar TOP 100"
+      subtitle={!noCoin ? "As maiores quantidades de moedas coletadas em uma única corrida."
+        : period === "global" ? "Os 100 maiores tempos de sobrevivência. Os dez primeiros recebem uma tag." : "Tempos de sobrevivência registrados no servidor."}
     >
-      {hybridEnabled && <div className="mb-4 flex flex-wrap gap-2" aria-label="Classificações">
+      <div className="mb-4 flex gap-2" aria-label="Modo do placar">
+        {([["nocoin", "NoCoin"], ["yescoin", "YesCoin"]] as const).map(([id, label]) =>
+          <Button key={id} size="sm" variant={mode === id ? "hero" : "secondary"}
+            aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</Button>
+        )}
+      </div>
+      {!noCoin && !hybridEnabled && <p className="text-muted-foreground">O placar YesCoin está disponível no jogo online com o backend atual.</p>}
+      {noCoin && hybridEnabled && <div className="mb-4 flex flex-wrap gap-2" aria-label="Classificações">
         {([["global", "Global"], ["week", "Semana"], ["map", "Por mapa"]] as const).map(([id, name]) =>
           <Button key={id} size="sm" variant={period === id ? "hero" : "secondary"}
             aria-pressed={period === id} onClick={() => setPeriod(id)}>{name}</Button>
@@ -145,9 +170,9 @@ function Ranking() {
           {mapList.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>}
       </div>}
-      {period === "week" && <p className="mb-3 text-xs text-muted-foreground">A semana começa na segunda-feira às 00:00 UTC.</p>}
-      {period === "map" && <p className="mb-3 text-xs text-muted-foreground">A classificação usa corridas Solo registradas com mapa.</p>}
-      {period === "global" && dataUpdatedAt > 0 && (
+      {noCoin && period === "week" && <p className="mb-3 text-xs text-muted-foreground">A semana começa na segunda-feira às 00:00 UTC.</p>}
+      {noCoin && period === "map" && <p className="mb-3 text-xs text-muted-foreground">A classificação usa corridas Solo registradas com mapa.</p>}
+      {noCoin && period === "global" && dataUpdatedAt > 0 && (
         <div className="mb-4 text-center text-sm text-muted-foreground">
           Nova atualização do Top em:{" "}
           <span className="font-display font-bold tabular-nums text-primary">
@@ -177,7 +202,7 @@ function Ranking() {
                   : <span className="truncate">{player?.display_name ?? "–"}</span>}
                 {player && <PlayerInsignia uid={player.id} showName />}
               </div>
-              {player && <span className="text-xs font-bold tabular-nums">{formatTime(player.best_time_ms)}</span>}
+              {player && <span className="text-xs font-bold tabular-nums">{scoreText(player)}</span>}
             </div>;
           })}
         </div>
@@ -207,7 +232,7 @@ function Ranking() {
                   className="text-xs underline underline-offset-2" aria-label={`Abrir perfil de ${p.display_name}`} onClick={() => setProfileTarget(p.id)}>Perfil</button>}<PlayerName
                   name={p.display_name}
                   badges={[]}
-                  rank={period === "global" ? p.position : null}
+                  rank={noCoin && period === "global" ? p.position : null}
                   showTitle={false}
                   className={first ? "text-lg" : ""}
                 /><PlayerInsignia uid={p.id} showName /></span>
@@ -215,13 +240,13 @@ function Ranking() {
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-2xl text-gold" : "text-lg"}`}
               >
-                {formatTime(p.best_time_ms)}
+                {scoreText(p)}
               </span>
             </li>
           );
         })}
       </ol>
-      {period === "global" && user && me && (
+      {noCoin && period === "global" && user && me && (
         <div
           data-testid="my-rank"
           className="panel mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-primary px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
@@ -254,7 +279,7 @@ function Ranking() {
             onClick={() => void shareRecordImage(me.profile.best_time_ms, me.profile.display_name)}>Compartilhar imagem</Button>}
         </div>
       )}
-      {hybridEnabled && user && <section className="panel mt-4 p-4" aria-label="Melhores corridas">
+      {noCoin && hybridEnabled && user && <section className="panel mt-4 p-4" aria-label="Melhores corridas">
         <Button variant="secondary" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>Minhas melhores corridas</Button>
         {showHistory && <div className="mt-3">
           {history.isLoading && <p>Carregando corridas…</p>}

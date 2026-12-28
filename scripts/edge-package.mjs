@@ -17,4 +17,5 @@ export const edgeFiles = [
   "_shared/runner/competitive.ts",
   "_shared/runner/sim.ts",
   "_shared/runner/soloEvents.ts",
+  "_shared/runner/yescoin.ts",
 ];
