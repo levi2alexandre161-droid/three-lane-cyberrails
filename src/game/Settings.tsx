@@ -174,7 +174,7 @@ export function GameSettings({
           {([
             ["hideCosmetics", "Ocultar efeitos cosméticos durante a corrida"],
             ["adaptiveGraphics", "Ajustar gráficos automaticamente"],
-            ["batterySaver", "Economizar bateria durante a corrida"],
+            ["batterySaver", "Economizar bateria nos efeitos (mantém o limite de FPS)"],
             ["obstacleMarkers", "Identificar obstáculos por formas"],
             ["dangerAudio", "Alerta sonoro de obstáculo próximo"],
             ["cameraShake", "Tremor curto da câmera em impactos"],

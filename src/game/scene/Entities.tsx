@@ -5,7 +5,7 @@ import {
   Object3D, AdditiveBlending, Shape, MeshLambertMaterial, type MeshStandardMaterialParameters,
   type Group,
   InstancedMesh, DynamicDrawUsage, Matrix4, type BufferGeometry, type Material,
-  type Mesh,
+  type Mesh, Box3,
 } from "three";
 import type { MapRow } from "@/lib/data";
 import { RocketModel } from "./SoloGear";
@@ -23,6 +23,9 @@ import {
   type SimState,
 } from "../sim/sim";
 import { starGlowTexture, holidayTextures, rampTexture, hazardTexture, trainContactTexture, trainEndTextures, trainRoofTexture, trainSideTextures } from "./textures";
+
+import { uploadInstances, viewFrustum } from "./view-frustum";
+import { willPresent } from "./presentation";
 
 const TRAINS = 12;
 const BARRIERS = BARRIER_POOL;
@@ -45,6 +48,9 @@ function trainShell(variant: number, low: boolean) {
     vertices.setZ(i, z * (1 - bevel * (low ? 0 : 0.015) - shoulder * frontTaper * (z > 0 ? 1 : 0.4)));
   }
   geometry.computeVertexNormals();
+  // The two side faces share the same material and are adjacent in BoxGeometry's index buffer.
+  geometry.groups[0]!.count += geometry.groups[1]!.count;
+  geometry.groups.splice(1, 1);
   return geometry;
 }
 
@@ -180,7 +186,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       return mesh;
     }
     return {
-      all, matrix: new Matrix4(),
+      all, matrix: new Matrix4(), bounds: new Box3(),
       bodies: parts.faces.map((faces, variant) => batch(faces, TRAINS, parts.shells[variant]!)),
       contact: batch(parts.contactShadow, TRAINS, parts.contactPlane),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
@@ -203,8 +209,11 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
   }, [pool]);
 
   useFrame((state) => {
+    if (!willPresent(state.camera, state.clock.elapsedTime)) return;
     const s = sim.current;
     const m = pool.matrix;
+    const view = viewFrustum(state.camera, state.clock.elapsedTime);
+    const bounds = pool.bounds;
     for (const mesh of pool.all) mesh.count = 0;
     let approaching = 0;
     if (gift.current) gift.current.visible = false;
@@ -227,6 +236,12 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       if (e.kind === "train") {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
+        const end = e.z + e.len / 2;
+        if (e.platform !== "white-low" && e.vz > 0 && end < 0) approaching |= 1 << e.lane;
+        // Include the ramp, warning marker, roof and the edges of the contact shadow.
+        bounds.min.set(x - 1.2, Math.min(0, y), e.z - e.len / 2 - 0.4);
+        bounds.max.set(x + 1.2, y + TRAIN_H + 0.3, end + (e.ramp ?? 0) + 0.4);
+        if (!view.intersectsBox(bounds)) continue;
         if (e.platform === "white-low") {
           place(pool.whitePlatform, m, x, LOW_PLATFORM_H / 2, e.z, 1.9, LOW_PLATFORM_H, e.len);
           continue;
@@ -262,7 +277,6 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         }
         if (e.vz > 0) {
           const front = e.z + e.len / 2;
-          if (front < 0) approaching |= 1 << e.lane;
           if (front > -68) for (const side of [-1, 1])
             place(pool.headlights, m, x + side * 0.64, y + 0.3 + (roof - 0.3) * 0.33, front + 0.004, 0.2, 0.115, 0.008);
         }
@@ -347,9 +361,9 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     }
     for (const mesh of pool.all) {
       mesh.visible = mesh.count > 0;
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+      uploadInstances(mesh.instanceMatrix, mesh.count);
     }
-    if (marks && marks.count) marks.instanceMatrix.needsUpdate = true;
+    if (marks) uploadInstances(marks.instanceMatrix, marks.count);
     const strips = warnings.current?.children;
     if (strips) for (let lane = 0; lane < strips.length; lane++) {
       const strip = strips[lane] as Mesh<PlaneGeometry, MeshBasicMaterial>;
@@ -358,23 +372,23 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     }
     if (blueRamps.current) {
       blueRamps.current.count = blue;
-      if (blue) blueRamps.current.instanceMatrix.needsUpdate = true;
+      uploadInstances(blueRamps.current.instanceMatrix, blue);
     }
     if (ramps.current) {
       ramps.current.count = ri;
-      if (ri) ramps.current.instanceMatrix.needsUpdate = true;
+      uploadInstances(ramps.current.instanceMatrix, ri);
     }
     if (stars.current) {
       stars.current.count = si;
-      if (si) stars.current.instanceMatrix.needsUpdate = true;
+      uploadInstances(stars.current.instanceMatrix, si);
     }
     if (halos.current) {
       halos.current.count = hi;
-      if (hi) halos.current.instanceMatrix.needsUpdate = true;
+      uploadInstances(halos.current.instanceMatrix, hi);
     }
     if (coinMesh) {
       coinMesh.count = ci;
-      if (ci) coinMesh.instanceMatrix.needsUpdate = true;
+      uploadInstances(coinMesh.instanceMatrix, ci);
     }
   });
 

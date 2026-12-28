@@ -405,7 +405,8 @@ export function Game() {
 
   const boardControl = useRef<HTMLButtonElement>(null);
   const hud = useRef({
-    clock: null as HTMLSpanElement | null, tick: -1, frozen: false, multiplier: -1, reward: -1,
+    clock: null as HTMLSpanElement | null,
+    board: null as HTMLButtonElement | null, boardSeconds: -1, tick: -1, frozen: false, multiplier: -1, reward: -1,
     event: null as string | null, remaining: -1, score: -1, tokens: -1, stars: -1, shield: -1, tokenNotice: false, combo: false,
   });
   const onFrame = useCallback(
@@ -435,14 +436,19 @@ export function Game() {
         const boardButton = boardControl.current;
         if (boardButton) {
           const state = board > 0 ? (rocket > 0 ? "suspended" : "active") : s.solo.boardUsed ? "spent" : "ready";
-          const label = state === "active" ? `Prancha ativa · ${board}s` : state === "suspended" ? `Prancha suspensa · ${board}s`
-            : state === "spent" ? "Prancha encerrada" : "Ativar prancha (B)";
-          if (boardButton.textContent !== label) boardButton.textContent = label;
-          if (boardButton.dataset["gear"] !== state) {
-            boardButton.dataset["gear"] = state;
-            boardButton.setAttribute("aria-pressed", String(state === "active"));
+          if (prev.board !== boardButton || prev.boardSeconds !== board || boardButton.dataset["gear"] !== state) {
+            prev.board = boardButton;
+            prev.boardSeconds = board;
+            const label = state === "active" ? `Prancha ativa · ${board}s` : state === "suspended" ? `Prancha suspensa · ${board}s`
+              : state === "spent" ? "Prancha encerrada" : "Ativar prancha (B)";
+            if (boardButton.textContent !== label) boardButton.textContent = label;
+            if (boardButton.dataset["gear"] !== state) {
+              boardButton.dataset["gear"] = state;
+              boardButton.setAttribute("aria-pressed", String(state === "active"));
+            }
           }
-          boardButton.disabled = s.solo.boardUsed || rocket > 0;
+          const disabled = s.solo.boardUsed || rocket > 0;
+          if (boardButton.disabled !== disabled) boardButton.disabled = disabled;
         }
         const kind = rocket > 0 ? "rocket" : events?.kind ?? null;
         const remaining = kind === "rocket" ? rocket : events && kind ? Math.ceil(events.end - s.time) : 0;

@@ -31,6 +31,7 @@ import { RunnerTitle } from "./RunnerTitle";
 import { AnimeEvents } from "./AnimeEvents";
 import type { GlobalAnimeEvent } from "../../../supabase/functions/_shared/anime-events";
 import { DesertStorm } from "./DesertStorm";
+import { nextFrameDeadline, planPresentation, willPresent } from "./presentation";
 import type { Insignia } from "@/lib/insignias";
 
 
@@ -269,7 +270,7 @@ function Stepper({
         onLaunched();
       }
     }
-  });
+  }, -1);
 
   return (
     <>
@@ -321,21 +322,27 @@ interface Display {
 
 // Only throttle drawing. Input, simulation and camera still run on every browser frame.
 function Renderer({ settings, fps }: Display) {
-  const next = useRef(0);
+  const next = useRef<number | null>(null);
   const sample = useRef({ start: 0, frames: 0 });
   useEffect(() => {
-    next.current = 0;
-    sample.current = { start: performance.now(), frames: 0 };
+    next.current = null;
+    sample.current = { start: 0, frames: 0 };
   }, [settings.limit, settings.showFps]);
 
-  useFrame(({ gl, scene, camera }) => {
-    const now = performance.now();
-    if (now + 0.5 < next.current) return;
-    const interval = 1000 / settings.limit;
-    next.current = Math.max(next.current + interval, now + interval * 0.5);
+  useFrame(({ camera, clock }) => {
+    const frame = clock.elapsedTime;
+    const deadline = nextFrameDeadline(next.current, frame * 1000, 1000 / settings.limit);
+    planPresentation(camera, frame, deadline !== null);
+    if (deadline !== null) next.current = deadline;
+  }, -2);
+
+  useFrame(({ gl, scene, camera, clock }) => {
+    if (!willPresent(camera, clock.elapsedTime)) return;
+    const now = clock.elapsedTime * 1000;
     gl.render(scene, camera);
     if (!fps.current) return;
     const stats = sample.current;
+    if (!stats.start) stats.start = now;
     stats.frames++;
     const elapsed = now - stats.start;
     if (elapsed >= 500) {
@@ -393,7 +400,7 @@ export default function GameCanvas(
         }}
       >
         <AdaptiveGraphics enabled={!!adaptiveGraphics && !low} phase={props.phase} onChange={setReduced} />
-        <Renderer settings={batterySaver ? { ...props.settings, limit: 30 } : props.settings} fps={props.fps} />
+        <Renderer settings={props.settings} fps={props.fps} />
         <Stepper {...props} hideCosmetics={!!hideCosmetics} cameraShake={!!props.settings.cameraShake} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}

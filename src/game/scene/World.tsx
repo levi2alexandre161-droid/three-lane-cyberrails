@@ -115,6 +115,15 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
 
   const low = quality === "Baixa";
   const Surface = low ? "meshLambertMaterial" : "meshStandardMaterial";
+  const reflectionsEnabled = !low;
+  // Drei captures the cube again when its children change identity.
+  const reflections = useMemo(() => reflectionsEnabled ?
+    <Environment>
+      <Lightformer intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} color="#e0f2fe" />
+      <Lightformer intensity={1.5} color={isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#60a5fa"} position={[-6, 2, -2]} rotation-y={Math.PI / 2} scale={[20, 2, 1]} />
+      <Lightformer intensity={1.5} color={isNatal ? "#22c55e" : map.accent_color} position={[6, 2, -2]} rotation-y={-Math.PI / 2} scale={[20, 2, 1]} />
+    </Environment> : null,
+    [reflectionsEnabled, isNatal, isDesert, map.accent_color]);
   return (
     <>
       <color attach="background" args={[sky.normal]} />
@@ -123,11 +132,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       <hemisphereLight ref={light} args={[sky.ambient, isDesert ? "#c48564" : "#718197", 1.2]} />
       <directionalLight position={[6, 14, 8]} intensity={isMetro ? 1.15 : isNatal ? 1.34 : 2.05} color={isDesert ? "#ffdfb6" : isNatal ? "#d4e9ff" : "#fff5e8"} />
       <directionalLight position={[-8, 6, -12]} intensity={0.38} color={isDesert ? "#ffdfa8" : isNatal ? "#ffc28f" : "#b7e9ff"} />
-      {quality !== "Baixa" && <Environment>
-        <Lightformer intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} color="#e0f2fe" />
-        <Lightformer intensity={1.5} color={isNatal ? "#ef4444" : isDesert ? "#f59e0b" : "#60a5fa"} position={[-6, 2, -2]} rotation-y={Math.PI / 2} scale={[20, 2, 1]} />
-        <Lightformer intensity={1.5} color={isNatal ? "#22c55e" : map.accent_color} position={[6, 2, -2]} rotation-y={-Math.PI / 2} scale={[20, 2, 1]} />
-      </Environment>}
+      {reflections}
       <TrackSurface sim={sim} ground={map.ground_color} desert={isDesert} natal={isNatal}
         metro={isMetro} future={isFuture} accent={map.accent_color} />
 
