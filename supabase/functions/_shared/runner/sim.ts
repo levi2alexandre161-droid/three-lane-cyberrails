@@ -673,7 +673,8 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
 
 function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
   const spacing = 1.35;
-  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.62, 5.8);
+  // Size the transition in seconds so a quick dive works even at high speed.
+  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.24, 2.3);
   for (let lane = 0; lane < LANES.length; lane++) {
     const ground = s.nextId;
     for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * spacing, COIN_R * 2, 0, ground, 0);
@@ -681,8 +682,8 @@ function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
     add(s, "bar", lane, barZ, 0.4, 0, undefined, 0).jumpableBar = true;
     const raised = s.nextId;
     for (let i = -1; i <= 1; i++) {
-      const coin = add(s, "coin", lane, barZ + i * spacing, COIN_R * 2, 0, raised, 0);
-      coin.y = i === 0 ? BAR_BOTTOM + 1 + COIN_R + 0.12 : SLIDE_H + COIN_R + 0.27;
+      const coin = add(s, "coin", lane, barZ + i * 0.85, COIN_R * 2, 0, raised, 0);
+      coin.y = i === 0 ? BAR_BOTTOM + 1 + COIN_R + 0.55 : SLIDE_H + COIN_R + 0.27;
     }
   }
 }

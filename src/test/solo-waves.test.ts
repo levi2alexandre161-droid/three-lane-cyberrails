@@ -52,7 +52,7 @@ describe("novos treinos de três fileiras", () => {
         expect(gate.z).toBeLessThan(ground[2]!.z);
         expect(high).toHaveLength(3);
         expect(high[1]!.z).toBe(gate.z);
-        expect(gate.z - ground[2]!.z).toBeGreaterThan(-10);
+        expect((ground[2]!.z - gate.z) / s.speed).toBeLessThan(0.29);
         expect(high[1]!.y! - COIN_R).toBeGreaterThan(BAR_BOTTOM + 1);
         expect(high[0]!.y).toBe(high[2]!.y);
         expect(high[0]!.y).toBeLessThan(high[1]!.y!);
@@ -61,32 +61,37 @@ describe("novos treinos de três fileiras", () => {
     }
   });
 
-  it.each([0.7, 1, 1.6])("permite pular as moedas e deslizar sob a barreira a %sx", speedMul => {
-    const s = createSoloSim(22, speedMul, false);
-    s.solo!.training = "rows-bar";
-    s.nextSpawnAt = 0;
-    ticks(s, 1);
-    s.nextSpawnAt = Infinity;
-    const coin = s.entities.find(e => e.lane === 1 && e.kind === "coin")!;
-    const gate = s.entities.find(e => e.lane === 1 && e.kind === "bar")!;
-    let jumped = false;
-    let slid = false;
-    for (let i = 0; i < 1100 && gate.z < 2.3 && !s.dead; i++) {
-      if (!jumped && coin.z >= -s.speed * 0.16) {
-        applyAction(s, "jump");
-        jumped = true;
+  it.each([0.7, 1, 1.6])("exige pulo e deslize rápidos sob a barreira a %sx", speedMul => {
+    for (const time of [0, 120]) {
+      function attempt(delay: number) {
+        const s = createSoloSim(22, speedMul, false);
+        s.time = time;
+        s.solo!.training = "rows-bar";
+        s.nextSpawnAt = 0;
+        ticks(s, 1);
+        s.nextSpawnAt = Infinity;
+        const ground = s.entities.filter(e => e.lane === 1 && e.kind === "coin" && e.y === undefined);
+        const gate = s.entities.find(e => e.lane === 1 && e.kind === "bar")!;
+        let jumped = false;
+        let slid = false;
+        for (let i = 0; i < 1100 && gate.z < 2.3 && !s.dead; i++) {
+          if (!jumped && ground[0]!.z >= -s.speed * 0.16) {
+            applyAction(s, "jump");
+            jumped = true;
+          }
+          if (!slid && ground[2]!.z >= s.speed * delay) {
+            applyAction(s, "slide");
+            slid = true;
+          }
+          ticks(s, 1);
+        }
+        const clear = gate.z >= 2.3 && !s.dead && s.noCoinTime === undefined && !gate.contacted;
+        return { clear, jumped, slid };
       }
-      if (!slid && gate.z >= -s.speed * 0.20) {
-        applyAction(s, "slide");
-        slid = true;
-      }
-      ticks(s, 1);
+      expect(attempt(0), `tempo inicial ${time}`).toEqual({ clear: true, jumped: true, slid: true });
+      expect(attempt(0.20).clear, `tempo inicial ${time}, após hesitar`).toBe(false);
+      expect(attempt(Infinity).clear, `tempo inicial ${time}, só pulando`).toBe(false);
     }
-    expect(jumped && slid).toBe(true);
-    expect(gate.z).toBeGreaterThanOrEqual(2.3);
-    expect(s.dead).toBe(false);
-    expect(s.noCoinTime).toBeUndefined();
-    expect(gate.contacted).toBe(false);
   });
 });
 
