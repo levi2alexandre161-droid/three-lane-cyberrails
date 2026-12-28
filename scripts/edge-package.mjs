@@ -5,6 +5,7 @@ export const edgeFiles = [
   "cyberrails-api/maps.ts",
   "cyberrails-api/player-community.ts",
   "cyberrails-api/player-name.ts",
+  "cyberrails-api/players-online.ts",
   "cyberrails-api/progression.ts",
   "cyberrails-api/ranked.ts",
   "cyberrails-api/rewards.ts",

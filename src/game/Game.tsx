@@ -49,6 +49,7 @@ import { RankDisplay, type RankedProfile } from "./RankDisplay";
 import GameCanvas, { type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
+import { useOnlinePresence } from "./online/OnlinePresence";
 import { useDuel } from "./online/useDuel";
 import { createRoom } from "./online/rooms";
 import { inviteFriend } from "./online/friends";
@@ -297,6 +298,11 @@ export function Game() {
     runId.current = user ? startRun(user.id, undefined, "duel").catch(() => null) : Promise.resolve(null);
   }, [user, setPhase]);
   const duel = useDuel(user?.id, beginDuel);
+  const { activity: setOnlineActivity } = useOnlinePresence();
+  useEffect(() => {
+    setOnlineActivity(duel.code ? "duel" : phase === "running" || phase === "paused" || phase === "launch" ? "solo" : "lobby");
+    return () => setOnlineActivity("lobby");
+  }, [duel.code, phase, setOnlineActivity]);
   const opponentId = duel.room && user ? Object.keys(duel.room.players).find(id => id !== user.id) : undefined;
   const { data: opponentTitle } = usePlayerInsignia(online ? opponentId : undefined);
   useEffect(() => {

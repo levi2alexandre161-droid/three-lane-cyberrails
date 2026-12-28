@@ -17,6 +17,7 @@ import { createCode, creator, skins } from "./rewards.ts";
 import { FEATURE_MAPS } from "./maps.ts";
 import { isAnimeKind } from "../_shared/anime-events.ts";
 import { ranked } from "./ranked.ts";
+import { playersOnline } from "./players-online.ts";
 import { runArchive } from "./run-archive.ts";
 import { appearancePresets } from "./appearance-presets.ts";
 import { changePlayerName } from "./player-name.ts";
@@ -222,6 +223,7 @@ export async function community(tx: Tx, user: Identity, action: string, i: Input
   const suspended = uid && (await get("game_suspensions", uid));
   if (action === "account.suspended" && i.uid === uid) return !!suspended;
   requireThat(!suspended && (uid || guestReads.has(action)), 403);
+  if (action.startsWith("online.")) return playersOnline(tx, user, action, i);
   if (action.startsWith("ranked.")) return ranked(tx, uid, action, i);
   if (action.startsWith("progression.")) return progression(tx, uid, action, i);
   if (action === "profile.public" || action === "replay.best" || action.startsWith("profile.visibility.") ||

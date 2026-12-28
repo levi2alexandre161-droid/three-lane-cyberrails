@@ -28,6 +28,7 @@ export async function hybridRequest<T>(
   action: string,
   input: Record<string, unknown> = {},
   expectedUid?: string,
+  keepalive = false,
 ): Promise<T> {
   const user = auth().currentUser;
   if ((!user && !publicReads.has(action)) || (expectedUid && user?.uid !== expectedUid))
@@ -47,6 +48,7 @@ export async function hybridRequest<T>(
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
+    ...(keepalive ? { keepalive: true } : {}),
     ...(typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(20000) } : {}),
   });
   const result = await response.json().catch(() => undefined);

@@ -38,6 +38,7 @@ type Match = {
   serverTime: number;
   submitted: boolean;
   botVersion?: number;
+  direct?: boolean;
   result: Result | null;
 };
 type Reply = { queued: boolean; match: Match | null };
@@ -506,6 +507,7 @@ function RankedSession() {
               {result.delta} pontos
               <p className="mt-1 text-sm text-slate-300">
                 {match?.mode === "tournament" ? `${((result.tournamentTicks ?? 0) / RANKED_HZ).toFixed(2)} s registrados`
+                  : match?.direct ? "Desafio direto com resultado validado. Vale 0 pontos de patente."
                   : match?.mode === "ghost" ? "Treino com fantasma concluído."
                   : match?.mode === "easy"
                   ? "IA Fácil é treino e vale 0 pontos."

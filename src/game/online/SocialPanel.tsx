@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Copy, Users, Swords } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,9 +12,11 @@ import { ensureSocial, watchFriends, sendFriend, answerFriend, readSocial, invit
 import { createRoom, joinRoom } from "./rooms";
 import type { FriendRequest, SocialProfile } from "./types";
 import { DuelSpectator } from "./DuelSpectator";
+import { PlayersOnline } from "./PlayersOnline";
 import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 
 export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; profile?: Profile; map: MapRow; openRoom: (code: string) => void }) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState<"friends" | "online" | null>(null);
   const [social, setSocial] = useState<SocialProfile | null>(null);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
@@ -91,6 +93,11 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
       <Button variant="secondary" onClick={() => setOpen("friends")}><Users /> Amigos{incoming.length > 0 ? ` (${incoming.length})` : ""}</Button>
       <Button variant="secondary" onClick={() => setOpen("online")}><Swords /> Jogar Online (1v1)</Button>
     </div>
+    {uid && profile && <PlayersOnline key={uid} uid={uid}
+      create={() => createRoom(uid, player, map)}
+      openHosted={openRoom}
+      enter={async code => { await enter(code); }}
+      startRanked={async () => { await navigate({ to: "/ranqueado" }); }} />}
     {invites.length > 0 && <Button className="mt-2 w-full" variant="gold" onClick={() => setOpen("online")}>{invites.length} convite(s) para duelo</Button>}
     <Dialog open={open !== null} onOpenChange={(value) => { if (!value) setOpen(null); }}>
       <DialogContent className="max-h-[85svh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl border-border bg-background/95 touch-pan-y">

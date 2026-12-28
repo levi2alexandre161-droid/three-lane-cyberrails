@@ -28,6 +28,7 @@ type Match = {
   id: string;
   mode: RankedMode;
   botVersion?: number;
+  direct?: boolean;
   players: string[];
   seed: number;
   starts: number;
@@ -48,6 +49,40 @@ const ratingOf = (original: Record<string, unknown>): Rating =>
     attempts: 0,
   };
 const publicRating = ({ points, online, ai }: Rating) => ({ points, online, ai });
+
+async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: number, botVersion?: number, week?: string, direct = false) {
+  const { put, remove } = store(tx);
+  const starts = now + (direct ? 25_000 : START_MS);
+  const match: Match = {
+    id: crypto.randomUUID(), mode, players, starts, expires: starts + MATCH_MS, scores: {}, results: {},
+    seed: week ? Math.floor(Date.parse(week) / 86_400_000)
+      : crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
+    ...(botVersion ? { botVersion } : {}),
+    ...(week ? { week } : {}),
+    ...(direct ? { direct } : {}),
+  };
+  for (const player of players) {
+    await remove(TABLE, "competitive:queue:" + player);
+    await put(TABLE, "competitive:active:" + player, { id: match.id });
+  }
+  await put(TABLE, "competitive:match:" + match.id, { ...match });
+  return match;
+}
+
+export async function admitDirectRanked(tx: Tx, first: string, second: string) {
+  const { get, lock } = store(tx);
+  await lock("competitive:v1");
+  const now = Date.now();
+  for (const uid of [first, second]) {
+    const ticket = await get(TABLE, "competitive:queue:" + uid);
+    requireThat(!ticket || ticket.expires <= now, 409, "Um jogador já está na fila ranqueada.");
+    const active = await get(TABLE, "competitive:active:" + uid);
+    const match = active && await get(TABLE, "competitive:match:" + active.id);
+    requireThat(!match || match.expires <= now || Object.keys(match.results ?? {}).length, 409, "Um jogador já está em uma disputa.");
+  }
+  const match = await createMatch(tx, [first, second], "online", now, undefined, undefined, true);
+  return match.id;
+}
 
 export async function ranked(tx: Tx, uid: string, action: string, input: Record<string, unknown>) {
   const { get, put, remove, lock, profile } = store(tx);
@@ -83,7 +118,11 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
       }
       const theirs = bot ?? (other ? (match.scores[other] ?? -1) : -1);
       const outcome = rankedOutcome(mine, theirs);
-      const delta = rankedDelta(match.mode, outcome, rating.points);
+      const delta = match.direct ? 0 : rankedDelta(match.mode, outcome, rating.points);
+      if (match.direct) {
+        match.results[player] = { outcome, delta, points: rating.points };
+        continue;
+      }
       rating.points += delta;
       const stats = match.mode === "online" ? rating.online : rating.ai;
       stats[outcome === "win" ? "wins" : outcome === "loss" ? "losses" : "draws"]++;
@@ -105,6 +144,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     serverTime: now,
     submitted: Object.hasOwn(match.scores, uid),
     result: match.results[uid] ?? null,
+    ...(match.direct ? { direct: true } : {}),
   });
 
   if (action === "ranked.profile") {
@@ -157,7 +197,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
         (match.metrics ??= {})[uid] = { distance: replay.distance, precision: replay.precision };
         const replayKey = "replay:best:" + uid;
         const previousReplay = await get(TABLE, replayKey);
-        if (replay.ticks > (previousReplay?.ticks ?? 0)) await put(TABLE, replayKey, {
+        if (!match.direct && replay.ticks > (previousReplay?.ticks ?? 0)) await put(TABLE, replayKey, {
           seed: match.seed, ticks: replay.ticks, moves, savedAt: now, version: 1,
         });
         await put(TABLE, matchId(match.id), { ...match });
@@ -232,26 +272,10 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     rating.attempts++;
     await writeRating(uid, rating);
   }
-  const id = crypto.randomUUID();
-  const starts = now + START_MS;
-  const match: Match = {
-    id,
-    mode,
-    players,
-    ...(mode !== "online" && input.botVersion === 2 ? { botVersion: 2 } : {}),
-    seed: mode === "tournament" ? Math.floor(Date.parse(week) / 86_400_000) : crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
-    ...(mode === "tournament" ? { week } : {}),
-    starts,
-    expires: starts + MATCH_MS,
-    scores: {},
-    results: {},
-  };
-  for (const player of players) {
-    await remove(TABLE, queueId(player));
-    await put(TABLE, "competitive:active:" + player, { id });
-  }
+  const match = await createMatch(tx, players, mode, now,
+    mode !== "online" && input.botVersion === 2 ? 2 : undefined,
+    mode === "tournament" ? week : undefined);
   if (players[1]) await put(TABLE, pairKey(uid, players[1]), { at: now });
-  await put(TABLE, matchId(id), { ...match });
   return { match: view(match), queued: false };
 }
 

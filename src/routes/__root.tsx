@@ -15,6 +15,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { offlineMessage, useOnline } from "../lib/offline";
 import { AuthProvider } from "../lib/auth";
+import { OnlinePresence } from "../game/online/OnlinePresence";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -141,12 +142,14 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <AuthProvider>
-        {!online && path !== "/" ? (
-          <main className="grid min-h-dvh place-content-center gap-5 p-6 text-center">
-            <p>{offlineMessage}</p>
-            <Link className="text-cyan-300" to="/">Voltar ao jogo</Link>
-          </main>
-        ) : <Outlet />}
+        <OnlinePresence>
+          {!online && path !== "/" ? (
+            <main className="grid min-h-dvh place-content-center gap-5 p-6 text-center">
+              <p>{offlineMessage}</p>
+              <Link className="text-cyan-300" to="/">Voltar ao jogo</Link>
+            </main>
+          ) : <Outlet />}
+        </OnlinePresence>
       </AuthProvider>
       <Toaster theme="dark" position="top-center" richColors />
     </QueryClientProvider>
