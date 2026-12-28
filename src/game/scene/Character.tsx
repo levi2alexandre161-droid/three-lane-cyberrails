@@ -47,6 +47,8 @@ export interface Motion {
   paused?:boolean;
   roll?: number;
   lean?: number;
+  rocketPose?: boolean;
+  boardPose?: boolean;
 }
 
 // Light procedural character: every skin has its own silhouette (cap, antenna, katana, helmet, crown).
@@ -193,7 +195,18 @@ export function Character({
     let rl = 0;
     let lean = 0;
     let lift = 0;
-    if (m.mode === "run") {
+    if (m.rocketPose) {
+      la = ra = -Math.PI + 0.18;
+      ll = 0.31;
+      rl = -0.36;
+    } else if (m.boardPose && (m.mode === "run" || m.mode === "idle")) {
+      la = -0.55;
+      ra = 0.47;
+      ll = 0.23;
+      rl = -0.24;
+      lean = -0.12;
+      lift = 0.12;
+    } else if (m.mode === "run") {
       const style = cosmic === "espectral" || cosmic === "soberano-eclipse"
         ? 0.88 : cosmic === "celestial" || cosmic === "glacial" ? 1.07 : cosmic ? 1.16 : 1;
       t.current += dt * (7 + m.speed * 0.35) * style;
@@ -236,7 +249,7 @@ export function Character({
     lerp(legL.current, ll);
     lerp(legR.current, rl);
     if (root.current) {
-      const lateral = m.mode === "run" || m.mode === "air" ? m.lean ?? 0 : 0;
+      const lateral = !m.rocketPose && (m.mode === "run" || m.mode === "air") ? m.lean ?? 0 : 0;
       root.current.rotation.z += (lateral - root.current.rotation.z) * k;
       if (m.mode === "slide" && m.roll !== undefined) {
         const angle = -m.roll * Math.PI * 2;

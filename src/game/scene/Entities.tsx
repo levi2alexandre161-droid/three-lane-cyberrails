@@ -29,6 +29,19 @@ const BARRIERS = BARRIER_POOL;
 const BARS = BARRIER_POOL;
 const COINS = 512;
 
+function trainShell() {
+  const geometry = new BoxGeometry(1, 1, 1, 12, 10, 1);
+  const vertices = geometry.getAttribute("position");
+  for (let i = 0; i < vertices.count; i++) {
+    const y = vertices.getY(i);
+    const bevel = Math.max(0, Math.abs(y) - 0.34) / 0.16;
+    vertices.setX(i, vertices.getX(i) * (1 - bevel * 0.1));
+    vertices.setZ(i, vertices.getZ(i) * (1 - bevel * 0.015));
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 // Static pieces need only scale and translation. One GPU batch per material.
 function place(mesh: InstancedMesh, matrix: Matrix4, x: number, y: number, z: number, w = 1, h = 1, d = 1) {
   matrix.makeScale(w, h, d).setPosition(x, y, z);
@@ -118,7 +131,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       return [side, side, top, under, face(textures.front, 1.05), face(textures.rear, 0.95)];
     });
     return {
-      faces, box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
+      faces, shell: trainShell(), box: new BoxGeometry(), lamp: new SphereGeometry(0.2, 12, 10),
       sign: new PlaneGeometry(0.9, 0.5),
       light: new MeshBasicMaterial({ color: "#fff1c8" }),
       skirt: surface({ color: "#718296", metalness: 0.25, roughness: 0.48 }),
@@ -151,7 +164,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     }
     return {
       all, matrix: new Matrix4(),
-      bodies: parts.faces.map(faces => batch(faces, TRAINS)),
+      bodies: parts.faces.map(faces => batch(faces, TRAINS, low ? parts.box : parts.shell)),
       whitePlatform: batch(parts.whitePlatform, TRAINS),
       under: batch(parts.under, TRAINS),
       fascia: batch(holiday?.gold ?? parts.skirt, TRAINS * 6),
@@ -164,7 +177,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
       ornament: batch(holiday?.gold ?? parts.arrow, BARS * 3, holiday ? parts.lamp : parts.sign),
       warningLights: batch(holiday?.gold ?? parts.arrow, BARRIERS + BARS, parts.lamp),
     };
-  }, [parts, holiday]);
+  }, [parts, holiday, low]);
   useEffect(() => () => {
     for (const mesh of pool.all) mesh.dispose();
   }, [pool]);

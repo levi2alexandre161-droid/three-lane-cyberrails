@@ -1,3 +1,5 @@
+import { Shape } from "three";
+
 export function RocketModel({ flying = false }: { flying?: boolean }) {
   return <group rotation-z={flying ? 0 : -0.28}>
     <mesh>
@@ -23,19 +25,56 @@ export function RocketModel({ flying = false }: { flying?: boolean }) {
   </group>;
 }
 
+export function RocketHarness() {
+  return <group>
+    <group position={[0, 2.52, -0.5]} scale={1.2} rotation-x={-0.18}>
+      <RocketModel flying />
+    </group>
+    <mesh position={[0, 2.47, -0.25]} rotation-x={0.11}>
+      <boxGeometry args={[0.22, 0.13, 0.64]} />
+      <meshStandardMaterial color="#39556d" metalness={0.52} roughness={0.48} />
+    </mesh>
+    <mesh position={[0, 2.49, 0.03]} rotation-z={Math.PI / 2}>
+      <cylinderGeometry args={[0.06, 0.06, 1.02, 8]} />
+      <meshStandardMaterial color="#607990" metalness={0.55} roughness={0.42} />
+    </mesh>
+    {[-1, 1].map(side => <group key={side} position={[side * 0.42, 2.22, 0.11]}>
+      <mesh position-y={0.08} rotation-x={-0.18}>
+        <boxGeometry args={[0.085, 0.45, 0.092]} />
+        <meshStandardMaterial color="#63778a" metalness={0.55} roughness={0.4} />
+      </mesh>
+      <mesh position-y={-0.18} rotation-z={Math.PI / 2}>
+        <cylinderGeometry args={[0.06, 0.06, 0.24, 10]} />
+        <meshStandardMaterial color="#e2ac78" roughness={0.53} />
+      </mesh>
+    </group>)}
+  </group>;
+}
+
+const boardDeck = new Shape();
+boardDeck.moveTo(-0.42, 0);
+boardDeck.lineTo(-0.42, -0.48);
+boardDeck.quadraticCurveTo(-0.39, -0.88, 0, -1.04);
+boardDeck.quadraticCurveTo(0.39, -0.88, 0.42, -0.48);
+boardDeck.lineTo(0.42, 0.56);
+boardDeck.quadraticCurveTo(0.42, 0.94, 0, 0.96);
+boardDeck.quadraticCurveTo(-0.42, 0.94, -0.42, 0.56);
+boardDeck.closePath();
+
 export function HoverboardModel() {
-  return <group position-y={0.035}>
-    <mesh>
-      <boxGeometry args={[0.61, 0.075, 1.36]} />
-      <meshStandardMaterial color="#321854" metalness={0.55} roughness={0.37} />
+  return <group position-y={0.014}>
+    <mesh rotation-x={-Math.PI / 2}>
+      <extrudeGeometry args={[boardDeck, { depth: 0.09, bevelEnabled: true, bevelThickness: 0.012,
+        bevelSize: 0.035, bevelSegments: 1, curveSegments: 7 }]} />
+      <meshStandardMaterial color="#8a358d" metalness={0.33} roughness={0.46} />
     </mesh>
-    {[-1, 1].map(side => <mesh key={side} position={[side * 0.27, -0.015, 0]}>
-      <boxGeometry args={[0.085, 0.07, 1.3]} />
-      <meshBasicMaterial color="#51ffe0" />
+    {[-1, 1].map(side => <mesh key={side} position={[side * 0.4, 0.068, 0]}>
+      <boxGeometry args={[0.042, 0.07, 1.22]} />
+      <meshBasicMaterial color="#55dacf" />
     </mesh>)}
-    <mesh position={[0, 0.075, -0.65]} rotation-x={-0.3}>
-      <boxGeometry args={[0.53, 0.09, 0.23]} />
-      <meshBasicMaterial color="#ae79fc" />
-    </mesh>
+    {[-0.53, 0.53].map(z => <group key={z} position={[0, 0.11, z]}>
+      <mesh><boxGeometry args={[0.61, 0.014, 0.34]} /><meshStandardMaterial color="#272538" roughness={0.9} /></mesh>
+      <mesh position-z={0.12}><boxGeometry args={[0.49, 0.017, 0.032]} /><meshBasicMaterial color="#e4ba7e" /></mesh>
+    </group>)}
   </group>;
 }

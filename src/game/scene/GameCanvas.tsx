@@ -16,7 +16,7 @@ import {
   type SimState,
 } from "../sim/sim";
 import { Character, type Motion } from "./Character";
-import { HoverboardModel, RocketModel } from "./SoloGear";
+import { HoverboardModel, RocketHarness } from "./SoloGear";
 import { Entities, starShape } from "./Entities";
 import { MoneyTrail } from "./MoneyTrail";
 import { World } from "./World";
@@ -70,6 +70,7 @@ function Stepper({
   const shield = useRef<Group>(null);
   const rocketGear = useRef<Group>(null);
   const boardGear = useRef<Group>(null);
+  const rideRig = useRef<Group>(null);
   const aura = useRef<MeshBasicMaterial>(null);
   const ring = useRef<MeshBasicMaterial>(null);
   const stars = useRef<Group>(null);
@@ -177,9 +178,17 @@ function Stepper({
       }
     }
     const showGear = !s.dead && (phase.current === "running" || phase.current === "paused");
-    const flying = (s.solo?.rocketUntil ?? 0) > s.time;
-    if (rocketGear.current) rocketGear.current.visible = showGear && flying;
-    if (boardGear.current) boardGear.current.visible = showGear && !flying && (s.solo?.boardUntil ?? 0) > s.time;
+    m.rocketPose = showGear && (s.solo?.rocketUntil ?? 0) > s.time;
+    m.boardPose = showGear && !m.rocketPose && (s.solo?.boardUntil ?? 0) > s.time;
+    if (rocketGear.current) rocketGear.current.visible = m.rocketPose;
+    if (boardGear.current) {
+      boardGear.current.visible = m.boardPose;
+      boardGear.current.rotation.z = (m.lean ?? 0) * 0.8;
+    }
+    if (rideRig.current) {
+      const target = m.rocketPose ? (m.lean ?? 0) * 2.25 + Math.sin(s.time * 8) * 0.024 : 0;
+      rideRig.current.rotation.z += (target - rideRig.current.rotation.z) * (1 - Math.exp(-22 * dt));
+    }
     if (stars.current) {
       stars.current.visible = !s.dead && phase.current !== "menu" && s.time < s.dizzyUntil;
       stars.current.position.y = s.slideT > 0 && grounded(s) ? 1.45 : starHeight;
@@ -246,10 +255,10 @@ function Stepper({
     <>
       <group ref={player}>
         <group ref={boardGear} visible={false}><HoverboardModel /></group>
-        <group ref={rocketGear} visible={false} position={[0, 0.96, 0.59]}>
-          <RocketModel flying />
+        <group ref={rideRig}>
+          <group ref={rocketGear} visible={false}><RocketHarness /></group>
+          <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} />
         </group>
-        <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} />
         {title && <RunnerTitle item={title} sim={sim} phase={phase} height={starHeight + 0.28} />}
         <group ref={shield} position-y={0.98} visible={false}>
           <mesh scale={[0.87, 1.2, 0.87]}>
