@@ -78,8 +78,9 @@ export async function playerCommunity(tx: Tx, user: Identity, action: string, in
     uid: target, name: row.display_name, best: Number(row.best_time_ms), skin: row.equipped_skin,
     points: config.competitive?.points ?? 0,
   };
+  const previous = await get(table, "replay:best:" + target);
   const current = input.courseVersion === 2 ? await get(table, "replay:best:v2:" + target) : null;
-  const entry = current ?? await get(table, "replay:best:" + target);
+  const entry = current && current.ticks >= (previous?.ticks ?? 0) ? current : previous;
   requireThat(entry?.version === 1, 404, "Ainda não há uma repetição gravada.");
   return { seed: entry.seed, ticks: entry.ticks, moves: entry.moves, courseVersion: entry.courseVersion ?? 1,
     name: row.display_name, skin: row.equipped_skin };

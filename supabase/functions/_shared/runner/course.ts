@@ -65,7 +65,7 @@ export function buildSection(pattern: Pattern, mirror: boolean, speed: number, i
     items.push({ kind: "train", lane: lane(i), at, length, height, ramp, base, ...(siding === undefined ? {} : { siding }) });
   const bar = (i: number, at: number, moving?: "closing" | "opening") =>
     items.push({ kind: "bar", lane: lane(i), at, ...(moving ? { moving } : {}) });
-  const signal = (i: number, role: SignalRole) => items.push({ kind: "signal", lane: lane(i), at: -9, role });
+  const signal = (i: number, role: SignalRole, target = 0) => items.push({ kind: "signal", lane: lane(i), at: target - 9, role });
   const coins = (i: number, at: number, shape: CoinShape, to = i, raise = 0) => {
     for (let n = 0; n < 7; n++) {
       const t = n / 6;
@@ -111,13 +111,15 @@ export function buildSection(pattern: Pattern, mirror: boolean, speed: number, i
       coins(1, 4, "arc");
       break;
     }
-    case "gates":
+    case "gates": {
+      const openingAt = 6 + Math.max(6, speed * 0.3);
       bar(1, 6, "closing");
-      bar(opposite, 6 + Math.max(6, speed * 0.3), "opening");
+      bar(opposite, openingAt, "opening");
       signal(1, "lower");
-      signal(opposite, "gate");
+      signal(opposite, "gate", openingAt);
       if (intensity === 2) coins(1, 10 + speed * 1.05, "wave");
       break;
+    }
     case "slalom":
       safe = 1;
       coins(0, 0, "arc");

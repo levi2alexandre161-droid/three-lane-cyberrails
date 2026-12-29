@@ -99,7 +99,7 @@
               ".validate": "newData.isBoolean()"
             },
             "courseVersion": {
-              ".validate": "newData.val() == 2 && (data.val() == 2 || !data.parent().parent().parent().child('startAt').exists())"
+              ".validate": "newData.isNumber() && newData.val() == 2 && (data.val() == 2 || !data.parent().parent().parent().child('startAt').exists())"
             },
             "$other": {
               ".validate": false

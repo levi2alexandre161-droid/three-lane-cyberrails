@@ -32,9 +32,9 @@ A atualização usa a branch `codex/cyber-rails-animacoes`.
 
 ## Arquivos
 
-- Simulação compartilhada: `supabase/functions/_shared/runner/course.ts`, `sim.ts`, `competitive.ts` e `yescoin.ts`, todos no mesmo diretório.
-- Renderização: `src/game/scene/Entities.tsx`, `GameCanvas.tsx`, `World.tsx`, `TrackSignals.tsx` e `TrackTunnels.tsx`, todos em `src/game/scene/`.
-- Interface: `src/game/Game.tsx`, `src/game/Settings.tsx`, `src/game/SoloHud.tsx`, `src/game/interface-size.ts`, `src/routes/__root.tsx`, `src/routes/ranqueado.tsx` e `src/styles.css`.
-- 1v1: `src/game/online/rooms.ts`, `src/game/online/rules.ts`, `src/game/online/types.ts` e `firebase/database.rules.json`.
-- Integração do servidor: `src/lib/api.ts`, `scripts/edge-package.mjs`, `supabase/functions/cyberrails-api/index.ts`, `ranked.ts` e `player-community.ts`, com os três últimos em `supabase/functions/cyberrails-api/`.
-- Testes: `src/test/rail-course.test.ts`, `src/test/interface-size.test.ts`, `src/test/ranked-admission.test.tsx`, `src/test/firebase-online-rules.test.ts` e `supabase/tests/hybrid.test.ts`.
+- **Simulação compartilhada** — `supabase/functions/_shared/runner/course.ts`, `sim.ts`, `competitive.ts` e `yescoin.ts`, todos no mesmo diretório.
+- **Renderização** — `src/game/scene/Entities.tsx`, `GameCanvas.tsx`, `World.tsx`, `TrackSignals.tsx` e `TrackTunnels.tsx`, todos em `src/game/scene/`.
+- **Interface** — `src/game/Game.tsx`, `src/game/Settings.tsx`, `src/game/SoloHud.tsx`, `src/game/interface-size.ts`, `src/routes/__root.tsx`, `src/routes/ranqueado.tsx` e `src/styles.css`.
+- **1v1** — `src/game/online/rooms.ts`, `src/game/online/rules.ts`, `src/game/online/types.ts` e `firebase/database.rules.json`.
+- **Integração do servidor** — `src/lib/api.ts`, `scripts/edge-package.mjs`, `supabase/functions/cyberrails-api/index.ts`, `ranked.ts` e `player-community.ts`, com os três últimos em `supabase/functions/cyberrails-api/`.
+- **Testes** — `src/test/rail-course.test.ts`, `src/test/interface-size.test.ts`, `src/test/ranked-admission.test.tsx`, `src/test/firebase-online-rules.test.ts` e `supabase/tests/hybrid.test.ts`.

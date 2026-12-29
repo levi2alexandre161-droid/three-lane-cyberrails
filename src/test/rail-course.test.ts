@@ -147,6 +147,9 @@ describe("geração de trechos por versão", () => {
     expect(gateLift(40)).toBeGreaterThan(0);
     expect(gateLift(0)).toBe(0);
     expect(gateLift(0, "opening")).toBeCloseTo(2.4);
+    const opening = section.items.find(item => item.kind === "bar" && item.moving === "opening")!;
+    const signal = section.items.find(item => item.kind === "signal" && item.role === "gate")!;
+    expect(opening.at - signal.at).toBe(9);
   });
 
   it("alinha o trem lateral cedo e pinta o aviso nas fases da chegada", () => {
