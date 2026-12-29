@@ -14,6 +14,7 @@ import { useSwipeActions } from "@/game/useSwipeActions";
 import { createSim, grounded, SLIDE_TIME, type Action } from "@/game/sim/sim";
 import type { GhostState } from "@/game/online/types";
 import {
+  BOT_MODES,
   botTick,
   encodeMove,
   isBotMode,
@@ -21,6 +22,7 @@ import {
   recordedMove,
   RANKED_HZ,
   RANKED_LIMIT,
+  SKILLED_BOT_VERSION,
   tickRanked,
   type Outcome,
   type RankedMode,
@@ -28,7 +30,7 @@ import {
 
 export const Route = createFileRoute("/ranqueado")({ ssr: false, component: RankedPage });
 
-const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil", tournament: "Torneio No Coin", ghost: "Treino com fantasma" };
+const labels = { online: "Online", easy: "Fácil", medium: "Médio", hard: "Difícil", impossible: "Impossível", tournament: "Torneio No Coin", ghost: "Treino com fantasma" };
 const keys = { KeyW: "jump", KeyA: "left", KeyS: "slide", KeyD: "right" } as const;
 type Result = { points: number; delta: number; outcome: Outcome; tournamentTicks?: number };
 type Match = {
@@ -238,7 +240,8 @@ function RankedSession() {
     try {
       const reply = await hybridRequest<Reply>(
         "ranked.start",
-        { mode, courseVersion: COURSE_VERSION, ...(isBotMode(mode) ? { botVersion: 2 } : {}) },
+        { mode, courseVersion: COURSE_VERSION, ...(isBotMode(mode)
+          ? { botVersion: mode === "hard" || mode === "impossible" ? SKILLED_BOT_VERSION : 2 } : {}) },
         uid,
       );
       if (!reply.match && !(mode === "online" && reply.queued)) {
@@ -246,7 +249,9 @@ function RankedSession() {
       }
       accept(reply);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Não foi possível entrar.");
+      setError(mode === "impossible" && e instanceof BackendError && e.code === "INVALID_REQUEST"
+        ? "A IA Impossível ainda não está disponível neste servidor."
+        : e instanceof Error ? e.message : "Não foi possível entrar.");
     } finally {
       startInFlight.current = false;
       setStartingMode(null);
@@ -590,7 +595,7 @@ function RankedSession() {
                   Abrindo partida · {labels[startingMode]}…
                 </p>
               )}
-              {(["online", "easy", "medium", "hard"] as const).map((mode) => (
+              {(["online", ...BOT_MODES] as const).map((mode) => (
                 <button
                   type="button"
                   key={mode}

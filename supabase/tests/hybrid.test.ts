@@ -2,7 +2,7 @@
 import postgres from "npm:postgres@3.4.7";
 import { strict as assert } from "node:assert";
 import { handler } from "../functions/cyberrails-api/index.ts";
-import { botTick, encodeMove, rankIndex, RANKED_LIMIT, tickRanked } from "../functions/_shared/runner/competitive.ts";
+import { botTick, encodeMove, rankIndex, RANKED_LIMIT, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
 import type { CourseVersion } from "../functions/_shared/runner/course.ts";
@@ -155,13 +155,13 @@ Deno.test(
         await sql`update cyberrails_game.ranking_cache set original_fields=original_fields || ${sql.json(patch)}
           where id=${"competitive:match:" + id}`;
       }
-      function trace(play: boolean, track: CourseVersion = 1) {
+      function trace(play: boolean, track: CourseVersion = 1, bot: BotDifficulty = "hard", version = 1) {
         const sim = createSim(1, 1, track);
         let moves = "";
         let ticks = 0;
         while (!sim.dead && ticks < RANKED_LIMIT) {
           if (play) {
-            const move = botTick(sim, "hard", ticks);
+            const move = botTick(sim, bot, ticks, version);
             if (move) moves += encodeMove(ticks, move);
           } else tickRanked(sim);
           ticks++;
@@ -691,6 +691,24 @@ Deno.test(
       const modernIdle = trace(false, 2);
       assert.equal((await call(sourceUid, "ranked.submit", { id: easyModern.id, ...modernIdle })).match.result.delta, 0);
       assert.equal((await call(sourceUid, "replay.best", { courseVersion: 2 })).courseVersion, 2);
+
+      const improvedHard = (await call(sourceUid, "ranked.start", {
+        mode: "hard", courseVersion: 2, botVersion: SKILLED_BOT_VERSION,
+      })).match;
+      assert.equal(improvedHard.botVersion, SKILLED_BOT_VERSION);
+      await readyMatch(improvedHard.id);
+      const hardReplay = trace(true, 2, "hard", SKILLED_BOT_VERSION);
+      assert.equal((await call(sourceUid, "ranked.submit", { id: improvedHard.id, ...hardReplay })).match.result.outcome, "draw");
+
+      const impossible = (await call(sourceUid, "ranked.start", { mode: "impossible" })).match;
+      assert.equal(impossible.botVersion, SKILLED_BOT_VERSION);
+      assert.equal(impossible.courseVersion, 2);
+      await readyMatch(impossible.id);
+      const impossibleReplay = trace(true, 2, "impossible", SKILLED_BOT_VERSION);
+      assert(impossibleReplay.ticks > modernIdle.ticks);
+      const impossibleResult = (await call(sourceUid, "ranked.submit", { id: impossible.id, ...impossibleReplay })).match.result;
+      assert.deepEqual(impossibleResult, { outcome: "draw", delta: 0, points: 0 });
+      assert.deepEqual((await call(sourceUid, "ranked.submit", { id: impossible.id, ...modernIdle })).match.result, impossibleResult);
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

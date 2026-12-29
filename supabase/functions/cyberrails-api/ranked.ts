@@ -7,9 +7,10 @@ import {
   RANKED_LIMIT,
   rankedDelta,
   rankedOutcome,
+  SKILLED_BOT_VERSION,
   type RankedMode,
 } from "../_shared/runner/competitive.ts";
-import { courseVersion, type CourseVersion } from "../_shared/runner/course.ts";
+import { COURSE_VERSION, courseVersion, type CourseVersion } from "../_shared/runner/course.ts";
 import { fields, requireThat, store, text, unpack, type Tx } from "./storage.ts";
 import { creditCompetitiveProgress } from "./progression.ts";
 import { weekStart } from "./run-archive.ts";
@@ -225,7 +226,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   requireThat(action === "ranked.start" || action === "ranked.queue", 404);
   const mode = action === "ranked.queue" ? "online" : (input.mode as RankedMode);
   requireThat(MODES.includes(mode));
-  let track = mode === "tournament" ? 1 as const : courseVersion(input.courseVersion);
+  let track = mode === "tournament" ? 1 as const : mode === "impossible" ? COURSE_VERSION : courseVersion(input.courseVersion);
   const rating = ratingOf((await profile(uid)).original_fields);
   const players = [uid];
   if (mode === "online") {
@@ -281,7 +282,8 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     await writeRating(uid, rating);
   }
   const match = await createMatch(tx, players, mode, now,
-    mode !== "online" && input.botVersion === 2 ? 2 : undefined,
+    mode === "impossible" || (mode === "hard" && input.botVersion === SKILLED_BOT_VERSION) ? SKILLED_BOT_VERSION
+      : isBotMode(mode) && input.botVersion === 2 ? 2 : undefined,
     mode === "tournament" ? week : undefined, false, track);
   if (players[1]) await put(TABLE, pairKey(uid, players[1]), { at: now });
   return { match: view(match), queued: false };

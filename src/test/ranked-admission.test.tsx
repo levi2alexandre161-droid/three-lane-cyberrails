@@ -53,7 +53,11 @@ function showRanked() {
 
 beforeEach(() => request.mockReset());
 
-it("mostra a abertura da partida e monta a corrida ao escolher IA", async () => {
+it.each([
+  { label: "Fácil", mode: "easy", botVersion: 2 },
+  { label: "Difícil", mode: "hard", botVersion: 3 },
+  { label: "Impossível", mode: "impossible", botVersion: 3 },
+])("mostra a abertura e monta a corrida contra a IA $label", async ({ label, mode, botVersion }) => {
   let allowStart!: (reply: unknown) => void;
   const admission = new Promise((resolve) => {
     allowStart = resolve;
@@ -66,14 +70,16 @@ it("mostra a abertura da partida e monta a corrida ao escolher IA", async () => 
         : Promise.resolve({ match: null, queued: false }),
   );
   showRanked();
-  fireEvent.click(await screen.findByRole("button", { name: /IA Fácil/ }));
-  expect(screen.getByRole("status")).toHaveTextContent(/Abrindo partida.*Fácil/);
-  expect(request).toHaveBeenCalledWith("ranked.start", { mode: "easy", botVersion: 2, courseVersion: 2 }, "player");
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp("IA " + label) }));
+  expect(screen.getByRole("status")).toHaveTextContent(new RegExp("Abrindo partida.*" + label));
+  expect(request).toHaveBeenCalledWith("ranked.start", { mode, botVersion, courseVersion: 2 }, "player");
   allowStart({
     queued: false,
     match: {
       id: "match",
-      mode: "easy",
+      mode,
+      botVersion,
+      courseVersion: 2,
       seed: 42,
       starts: 6000,
       serverTime: 1000,
@@ -82,6 +88,7 @@ it("mostra a abertura da partida e monta a corrida ao escolher IA", async () => 
     },
   });
   expect(await screen.findByText("Corrida aberta")).toBeInTheDocument();
+  expect(screen.getByText(new RegExp("IA " + label))).toBeInTheDocument();
 });
 
 it("explica a API antiga e permite recarregar a classificação", async () => {

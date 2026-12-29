@@ -1,4 +1,4 @@
-import { applyAction, createSim, grounded, step, type Action, type SimState } from "./sim.ts";
+import { applyAction, createSim, grounded, LANES, PLAYER_HALF_D, step, type Action, type Entity, type SimState } from "./sim.ts";
 import type { CourseVersion } from "./course.ts";
 
 export const RANKS = [
@@ -12,7 +12,9 @@ export const RANKS = [
   { name: "Lenda", min: 40000, color: "#ffe39a" },
 ] as const;
 
-export const MODES = ["online", "easy", "medium", "hard", "tournament"] as const;
+export const BOT_MODES = ["easy", "medium", "hard", "impossible"] as const;
+export const SKILLED_BOT_VERSION = 3;
+export const MODES = ["online", ...BOT_MODES, "tournament"] as const;
 export type RankedMode = (typeof MODES)[number];
 export type Outcome = "win" | "loss" | "draw";
 export const RANKED_HZ = 60;
@@ -84,10 +86,10 @@ export function inspectRankedReplay(seed: number, ticks: number, moves: string, 
     ? { ticks, distance: Math.floor(state.distance), precision: avoided.size } : null;
 }
 
-export type BotDifficulty = "easy" | "medium" | "hard";
+export type BotDifficulty = typeof BOT_MODES[number];
 
 export function isBotMode(mode: string): mode is BotDifficulty {
-  return mode === "easy" || mode === "medium" || mode === "hard";
+  return mode === "easy" || mode === "medium" || mode === "hard" || mode === "impossible";
 }
 
 export function recordedMove(moves: string, at: number, cursor: { offset: number }): Action | undefined {
@@ -123,6 +125,11 @@ function repositionRival(
 }
 
 export function botTick(state: SimState, difficulty: BotDifficulty, tick: number, version = 1) {
+  if (difficulty === "impossible" || (difficulty === "hard" && version === SKILLED_BOT_VERSION)) {
+    const action = skilledMove(state, difficulty, tick);
+    tickRanked(state, action);
+    return action;
+  }
   const fatigueAfter = difficulty === "medium" ? 16 + (state.seed % 9) : 53 + (state.seed % 18);
   const fatigue = tick >= RANKED_HZ * fatigueAfter;
   const interval =
@@ -154,6 +161,112 @@ export function botTick(state: SimState, difficulty: BotDifficulty, tick: number
   if (!action && version === 2) action = repositionRival(state, difficulty, tick);
   tickRanked(state, action);
   return action;
+}
+
+type Rival = {
+  random: number;
+  preview: SimState;
+  hazards: Entity[];
+  nextCheck: number;
+  nextMove: number;
+  lastMove: Action | undefined;
+  fatigueAt: number;
+};
+
+const rivals = new WeakMap<SimState, Rival>();
+
+function varied(rival: Rival) {
+  rival.random = (Math.imul(rival.random, 1664525) + 1013904223) >>> 0;
+  return rival.random / 4294967296;
+}
+
+function forecast(state: SimState, rival: Rival, ticks: number, move?: Action) {
+  const preview = rival.preview;
+  const { entities, pool, windows } = preview;
+  for (const entity of entities) pool.release(entity);
+  entities.length = windows.length = 0;
+  // Nearby obstacles suffice for this horizon. Give copies to the real physics engine.
+  Object.assign(preview, state, { entities, pool, windows, nextSpawnAt: Infinity });
+  for (const entity of rival.hazards) entities.push(Object.assign(pool.acquire(), entity));
+  if (move) applyAction(preview, move);
+  let clearance = ticks;
+  for (let i = 0; i < ticks; i++) {
+    step(preview, 1 / RANKED_HZ);
+    if (preview.dead) return i - 2 * ticks;
+    if (preview.dizzyUntil > state.dizzyUntil || preview.boostUntil > state.boostUntil)
+      clearance = Math.min(clearance, i - ticks);
+  }
+  return clearance;
+}
+
+const MOVEMENT_STYLES: readonly Action[] = ["left", "right", "jump", "right", "left", "slide"];
+
+function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: number): Action | undefined {
+  let rival = rivals.get(state);
+  if (!rival || tick === 0) {
+    rival = {
+      random: state.seed,
+      preview: createSim(),
+      hazards: [],
+      nextCheck: 0,
+      nextMove: 16,
+      lastMove: undefined,
+      fatigueAt: (difficulty === "hard" ? 46 + state.seed % 15 : 70 + state.seed % 15) * RANKED_HZ,
+    };
+    rivals.set(state, rival);
+  }
+  if (tick < rival.nextCheck) return;
+  const impossible = difficulty === "impossible";
+  const fatigue = tick >= rival.fatigueAt;
+  rival.nextCheck = tick + (impossible ? fatigue ? 12 : 5 : fatigue ? 15 : 8);
+  const horizon = impossible ? fatigue ? 15 : 46 : fatigue ? 19 : 35;
+  const settled = Math.abs(state.x - LANES[state.lane]!) < 0.10;
+  const groundedNow = grounded(state) && state.vy <= 0;
+  const options: Action[] = [];
+  if (groundedNow) options.push("jump");
+  if (state.slideT === 0) options.push("slide");
+  if (settled && state.lane > 0) options.push("left");
+  if (settled && state.lane < 2) options.push("right");
+
+  const seconds = horizon / RANKED_HZ;
+  rival.hazards.length = 0;
+  for (const entity of state.entities) {
+    if (entity.broken || entity.star || entity.kind === "signal" || entity.kind === "token" || entity.kind === "rocket") continue;
+    if (entity.z - entity.len / 2 > PLAYER_HALF_D + 0.8) continue;
+    if (entity.z + entity.len / 2 + (entity.ramp ?? 0) + (state.speed + Math.max(0, entity.vz) + 0.3) * seconds >= -1)
+      rival.hazards.push(entity);
+  }
+  const risk = rival.hazards.length ? forecast(state, rival, horizon) : horizon;
+  let move: Action | undefined;
+  if (risk < horizon) {
+    const contactIn = risk < -horizon ? risk + 2 * horizon : risk + horizon;
+    let best = risk;
+    for (const action of options) {
+      // A jump timed close to a coin line can clear its last coin as well as the first.
+      if (action === "jump" && contactIn > 18) continue;
+      const clearance = forecast(state, rival, horizon, action);
+      if (clearance > best) {
+        best = clearance;
+        move = action;
+      }
+    }
+  } else if (tick >= rival.nextMove && settled && groundedNow && !state.slideT) {
+    const start = Math.floor(varied(rival) * MOVEMENT_STYLES.length);
+    for (let i = 0; i < MOVEMENT_STYLES.length; i++) {
+      const action = MOVEMENT_STYLES[(start + i) % MOVEMENT_STYLES.length]!;
+      if (action === rival.lastMove || !options.includes(action)) continue;
+      if (!rival.hazards.length || forecast(state, rival, horizon, action) === horizon) {
+        move = action;
+        break;
+      }
+    }
+  }
+  if (move) {
+    rival.lastMove = move;
+    const vertical = move === "jump" || move === "slide";
+    rival.nextMove = tick + (impossible ? 29 : 47) + Math.floor(varied(rival) * (impossible ? 28 : 40)) + (vertical ? 8 : 0);
+  }
+  return move;
 }
 
 export function botScore(seed: number, difficulty: BotDifficulty, version = 1, track: CourseVersion = 1) {

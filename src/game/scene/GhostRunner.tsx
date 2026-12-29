@@ -27,12 +27,14 @@ export function GhostRunner({ state, sim, skin, title, phase, ai = false }: { st
     group.visible = !!ghost;
     if (!ghost) return;
     const ease = 1 - Math.exp(-12 * Math.min(delta, 0.05));
-    group.position.x += ((ghost.x ?? LANES[ghost.lane] ?? 0) - group.position.x) * ease;
+    const lateral = (ghost.x ?? LANES[ghost.lane] ?? 0) - group.position.x;
+    group.position.x += lateral * ease;
     group.position.y += (ghost.y - group.position.y) * ease;
     const z = Math.max(-35, Math.min(12, sim.current.distance - ghost.distance - (ai ? 1.75 : 0.5)));
     group.position.z += (z - group.position.z) * ease;
     motion.current.mode = ghost.mode;
     motion.current.speed = ghost.speed ?? sim.current.speed;
+    if (ai) motion.current.lean = Math.max(-0.2, Math.min(0.2, -lateral * 0.19));
     if (ghost.roll !== undefined) motion.current.roll = ghost.roll;
   });
   return <group ref={root} visible={false}><Character key={skin} skinId={skin} motion={motion} />
