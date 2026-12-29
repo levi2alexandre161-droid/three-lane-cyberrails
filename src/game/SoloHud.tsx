@@ -21,7 +21,7 @@ function pointerGeometry(points: Map<number, Point>) {
   };
 }
 
-export function SoloHud({ layout, onSave, selection, onSelect, showKeys, pressed, clock, reading, offset, large, paused }: {
+export function SoloHud({ layout, onSave, selection, onSelect, showKeys, pressed, clock, reading, offset, large, paused, interfaceScale = 1 }: {
   layout: HudLayout;
   onSave: (layout: HudLayout) => void;
   selection: HudSelection | null;
@@ -33,6 +33,7 @@ export function SoloHud({ layout, onSave, selection, onSelect, showKeys, pressed
   offset: number;
   large: boolean;
   paused: boolean;
+  interfaceScale?: number;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -45,7 +46,10 @@ export function SoloHud({ layout, onSave, selection, onSelect, showKeys, pressed
   const points = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | null>(null);
   const active = draft ?? layout;
-  const base = { clock: { width: large ? 152 : 132, height: large ? 50 : 42 }, keys: { width: 132, height: 85 } };
+  const base = {
+    clock: { width: (large ? 152 : 132) * interfaceScale, height: (large ? 50 : 42) * interfaceScale },
+    keys: { width: 132 * interfaceScale, height: 85 * interfaceScale },
+  };
   const defaultY = Math.min(84 + offset, Math.round(viewport.height * 0.2));
   const keysRect = hudRect(active.keys, base.keys, viewport, defaultY);
   const rects = {

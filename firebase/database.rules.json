@@ -85,7 +85,7 @@
         "players": {
           "$uid": {
             ".write": "auth != null && auth.token.email_verified == true && !root.child('game_suspensions').child(auth.uid).exists() && auth.uid == $uid && (root.child('duels').child($code).child('host').val() == auth.uid || root.child('duels').child($code).child('guest').val() == auth.uid) && newData.exists()",
-            ".validate": "newData.hasChildren(['name','skin','ready','connected']) && ($uid == newData.parent().parent().child('host').val() || $uid == newData.parent().parent().child('guest').val())",
+            ".validate": "newData.hasChildren(['name','skin','ready','connected']) && ($uid == newData.parent().parent().child('host').val() || $uid == newData.parent().parent().child('guest').val()) && (!data.child('courseVersion').exists() || newData.child('courseVersion').val() == data.child('courseVersion').val())",
             "name": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24 && (!data.exists() || newData.val() == data.val())"
             },
@@ -97,6 +97,9 @@
             },
             "connected": {
               ".validate": "newData.isBoolean()"
+            },
+            "courseVersion": {
+              ".validate": "newData.val() == 2 && (data.val() == 2 || !data.parent().parent().parent().child('startAt').exists())"
             },
             "$other": {
               ".validate": false

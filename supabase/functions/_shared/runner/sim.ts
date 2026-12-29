@@ -1,9 +1,11 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, LOW_DECK, gateLift, nextCourseSection, sidingOffset,
+  type Course, type CourseSection, type CourseVersion, type SignalRole } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
 // The player stays at z = 0 and runs toward -z; everything else moves toward +z.
 
-export const LANE_W = 2.3;
+export const LANE_W = COURSE_LANE_WIDTH;
 export const LANES = [-LANE_W, 0, LANE_W] as const;
 export const BASE_SPEED = 14;
 export const MAX_SPEED = 30;
@@ -22,8 +24,8 @@ export const SPAWN_Z = -110;
 export const DESPAWN_Z = 30;
 export const TRAIN_MARGIN = 1; // minimum clear seconds between obstacle groups
 export const MAX_ABREAST = 2; // trains allowed side by side at any point of the track
-export const TRAIN_H = 2.728; // 3.1 m minus 12%
-export const LOW_PLATFORM_H = 0.6;
+export const TRAIN_H = COURSE_TRAIN_HEIGHT;
+export const LOW_PLATFORM_H = LOW_DECK;
 export const LOW_PLATFORM_LEN = 18;
 const TRAIN_LENGTHS = [20, 26, 32];
 const SOLO_TRAIN_LENGTH = 36;
@@ -42,7 +44,7 @@ const COIN_SPACING = 1.6;
 const MAX_APPROACH = 14;
 export const BARRIER_POOL = 14;
 
-export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token" | "rocket";
+export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token" | "rocket" | "signal";
 export type DeathCause = "coin" | "train" | "obstacle";
 export type Action = "left" | "right" | "jump" | "slide";
 export type SoloCoinMode = "nocoin" | "yescoin";
@@ -74,6 +76,16 @@ export interface Entity {
   signalGate?: boolean | undefined;
   jumpableBar?: boolean | undefined;
   airborneCoin?: boolean | undefined;
+  railOffset?: number | undefined;
+  fromSiding?: number | undefined;
+  rampBase?: number | undefined;
+  movesVertically?: "opening" | "closing" | undefined;
+  signal?: SignalRole | undefined;
+  passed?: boolean | undefined;
+}
+
+export function entityX(entity: Entity) {
+  return (LANES[entity.lane] ?? 0) + (entity.railOffset ?? 0);
 }
 
 export function trainHeight(entity: Entity) {
@@ -118,6 +130,8 @@ interface SoloState {
 
 export interface SimState {
   solo?: SoloState;
+  course?: Course;
+  nearMissAt?: number;
   onTrain: boolean;
   time: number; // seconds survived
   jumpBufferedUntil?: number | undefined;
@@ -156,8 +170,9 @@ function emptyEntity(): Entity {
   return { id: 0, kind: "coin", lane: 0, z: 0, len: 0, vz: 0, variant: 0 };
 }
 
-export function createSim(seed = 1, speedMul = 1): SimState {
+export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): SimState {
   return {
+    ...(version === 2 ? { course: { seed: (seed ^ 0xa3b17319) >>> 0, recent: [], section: 0, lastIntensity: 0 } } : {}),
     time: 0,
     onTrain: false,
     speed: BASE_SPEED * speedMul,
@@ -183,9 +198,9 @@ export function createSim(seed = 1, speedMul = 1): SimState {
   };
 }
 
-export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode): SimState {
+export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: CourseVersion = 1): SimState {
   return {
-    ...createSim(seed, speedMul),
+    ...createSim(seed, speedMul, version),
     solo: {
       ...(coinMode ? { coinMode } : {}),
       immortal: false,
@@ -319,6 +334,7 @@ function add(
   entity.signalGate = undefined;
   entity.jumpableBar = undefined;
   entity.airborneCoin = undefined;
+  entity.railOffset = entity.fromSiding = entity.rampBase = entity.signal = entity.movesVertically = entity.passed = undefined;
   entity.y = entity.platform = entity.ramp = undefined;
   entity.contacted = entity.broken = entity.star = entity.wall = false;
   entity.carrier = undefined;
@@ -389,6 +405,52 @@ function spawnClassic(s: SimState) {
   s.nextSpawnAt += classicSpacing(s);
   if (rand(s) < (s.solo ? 0.35 : 0.55) && spawnTrains(s)) s.lastFullCoinsAt = -Infinity;
   else spawnSoftRow(s);
+}
+
+export function placeCourseSection(s: SimState, section: CourseSection) {
+  for (const item of section.items) {
+    const z = SPAWN_Z - item.at;
+    if (item.kind === "train") {
+      const train = add(s, "train", item.lane, z - item.length / 2, item.length);
+      if (item.height === LOW_PLATFORM_H) train.platform = "white-low";
+      train.trainHeight = item.height;
+      if (item.ramp) {
+        train.ramp = item.ramp;
+        train.rampBase = item.base;
+      }
+      train.fromSiding = item.siding;
+      if (item.siding) train.railOffset = sidingOffset(z, item.siding);
+    } else if (item.kind === "bar") {
+      const gate = add(s, "bar", item.lane, z, 0.4);
+      gate.movesVertically = item.moving;
+      if (item.moving) gate.y = gateLift(-z, item.moving);
+    } else if (item.kind === "barrier") {
+      add(s, "barrier", item.lane, z, 0.4);
+    } else if (item.kind === "signal") {
+      add(s, "signal", item.lane, z, 0.2, 0, undefined, 0).signal = item.role;
+    } else {
+      const coin = add(s, "coin", item.lane, z, 2 * COIN_R, 0, undefined, 0);
+      coin.y = item.y;
+      coin.railOffset = item.offset;
+    }
+  }
+}
+
+function spawnCourse(s: SimState, course: Course) {
+  const eta = arrival(s, -SPAWN_Z, 0);
+  const speed = speedAt(s, eta + 2.8);
+  const section = nextCourseSection(course, eta, speed, LANE_W / LANE_SWITCH_SPEED,
+    2 * (s.solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY);
+  placeCourseSection(s, section);
+  if (s.solo && s.time >= s.solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
+    const lane = (section.safeLane + 1) % LANES.length;
+    const z = SPAWN_Z + 2;
+    if (!s.entities.some(e => e.lane === lane && e.kind !== "signal" && Math.abs(e.z - z) < e.len / 2 + (e.ramp ?? 0) + 1)) {
+      add(s, "rocket", lane, z, 0.9, 0, undefined, 0);
+      s.solo.nextRocketAt = s.time + 65;
+    }
+  }
+  s.nextSpawnAt = s.distance + section.depth + section.recovery;
 }
 
 function spawnSolo(s: SimState, solo: SoloState) {
@@ -885,13 +947,14 @@ function distant(e: Entity) {
 }
 
 function overlaps(s: SimState, e: Entity): boolean {
-  const ex = LANES[e.lane] ?? 0;
+  const ex = entityX(e);
   const halfW = e.kind === "coin" || e.kind === "token" || e.kind === "rocket" ? COIN_R : OBSTACLE_HALF_W;
   if (Math.abs(s.x - ex) > halfW + PLAYER_HALF_W) return false;
   return Math.abs(e.z) <= e.len / 2 + PLAYER_HALF_D;
 }
 
 function hits(s: SimState, e: Entity): boolean {
+  if (e.kind === "signal") return false;
   if (!overlaps(s, e)) return false;
   const bottom = s.y;
   const top = s.y + (s.slideT > 0 && grounded(s) ? SLIDE_H : PLAYER_H);
@@ -908,7 +971,7 @@ function deflectFrontImpact(s: SimState, solo: SoloState, train: Entity) {
     const target = LANES[lane];
     if (target === undefined) continue;
     const blocked = s.entities.some(e => {
-      if (e.broken || e.star || e.lane !== lane || e.kind === "token" || e.kind === "rocket") return false;
+    if (e.broken || e.star || e.lane !== lane || e.kind === "token" || e.kind === "rocket" || e.kind === "signal") return false;
       const clearance = e.len / 2 + PLAYER_HALF_D;
       return e.z >= -clearance - (s.speed + e.vz) * 0.12 && e.z <= clearance;
     });
@@ -936,13 +999,16 @@ function obstructed(s: SimState, coin: Entity) {
   const y = coin.y ?? COIN_Y;
   for (const e of s.entities) {
     if (e.lane !== coin.lane || e.broken) continue;
-    if (e.kind === "coin" || e.kind === "token" || e.kind === "rocket") continue;
+    if (e.kind === "coin" || e.kind === "token" || e.kind === "rocket" || e.kind === "signal") continue;
     const front = e.z + e.len / 2;
     const ramp = e.ramp ?? 0;
     if (coin.z < e.z - e.len / 2 - COIN_R || coin.z > front + ramp + COIN_R) continue;
     const floor = e.y ?? 0;
     if (e.kind === "train") {
-      const height = ramp ? TRAIN_H * Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : trainHeight(e);
+      const base = e.rampBase ?? 0;
+      const top = e.rampBase === undefined ? TRAIN_H : trainHeight(e);
+      const height = ramp && coin.z >= front ? base + (top - base) *
+        Math.min(1, (front + ramp - coin.z + COIN_R) / (ramp - PLAYER_HALF_D)) : trainHeight(e);
       if (y - COIN_R <= height) return true;
     } else if (e.kind === "bar" ? y + COIN_R >= floor + BAR_BOTTOM && (!e.jumpableBar || y - COIN_R <= floor + BAR_BOTTOM + 1) : y - COIN_R <= floor + BARRIER_H && y + COIN_R >= floor) {
       return true;
@@ -958,32 +1024,43 @@ function resolveFloor(s: SimState, oldX: number, oldY: number, scroll: number) {
     solo.roof = false;
     solo.slope = 0;
   }
+  let bestHeight = -1;
+  let bestClimbing = false;
+  let bestSlope = 0;
   for (const train of s.entities) {
     if (train.kind !== "train" || distant(train)) continue;
     const front = train.z + train.len / 2;
     const ramp = train.ramp ?? 0;
     if (front > train.len + PLAYER_HALF_D || front < -Math.max(ramp, PLAYER_HALF_D)) continue;
-    const center = LANES[train.lane]!;
+    const center = entityX(train);
     if (Math.abs(s.x - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) continue;
     const climbing = front < -PLAYER_HALF_D;
-    const slope = ramp ? TRAIN_H / (ramp - PLAYER_HALF_D) : 0;
     const roofHeight = trainHeight(train);
-    const height = climbing ? (front + ramp) * slope : roofHeight;
+    const base = train.rampBase ?? 0;
+    const slope = ramp ? ((train.rampBase === undefined ? TRAIN_H : roofHeight) - base) / (ramp - PLAYER_HALF_D) : 0;
+    const height = climbing ? base + (front + ramp) * slope : roofHeight;
     if (s.y > height) continue;
     // Compare the feet to the previous surface, even if a fast ramp overtakes a jump.
-    const previous = ramp ? Math.min(roofHeight, (front + ramp - scroll) * slope) : roofHeight;
+    const previous = ramp ? Math.min(roofHeight, base + (front + ramp - scroll) * slope) : roofHeight;
     if (oldY + 1e-6 < previous) {
       if (climbing && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) s.x = oldX;
       continue;
     }
-    s.y = height;
+    if (height > bestHeight) {
+      bestHeight = height;
+      bestClimbing = climbing;
+      bestSlope = slope;
+    }
+    if (!s.course) break;
+  }
+  if (bestHeight >= 0) {
+    s.y = bestHeight;
     s.vy = 0;
-    s.onTrain = !climbing;
+    s.onTrain = !bestClimbing || (!!s.course && !solo);
     if (solo) {
       solo.roof = s.onTrain;
-      solo.slope = climbing ? slope : 0;
+      solo.slope = bestClimbing ? bestSlope : 0;
     }
-    break;
   }
 }
 
@@ -1059,7 +1136,12 @@ function advance(s: SimState, dt: number): void {
     if (travel >= gap) train.vz = 0;
   }
   compact(s, s.speed * dt);
-  if (!solo) sweepLegacyRows(s);
+  if (s.course) {
+    for (const e of s.entities) {
+      if (e.fromSiding) e.railOffset = sidingOffset(e.z + e.len / 2, e.fromSiding);
+      if (e.movesVertically) e.y = gateLift(-e.z, e.movesVertically);
+    }
+  } else if (!solo) sweepLegacyRows(s);
   if (!flying) resolveFloor(s, oldX, oldY, s.speed * dt);
   if (s.slideT > 0 && grounded(s)) s.slideT = Math.max(0, s.slideT - dt);
 
@@ -1067,10 +1149,10 @@ function advance(s: SimState, dt: number): void {
     addCoinLine(s, s.solo.infill.lane, SPAWN_Z);
     delete s.solo.infill;
   }
-  if (s.solo && s.distance >= s.nextSpawnAt) {
-    spawnSolo(s, s.solo);
-  } else if (s.distance >= s.nextSpawnAt) {
-    spawnClassic(s);
+  if (s.distance >= s.nextSpawnAt) {
+    if (s.course && !solo?.training) spawnCourse(s, s.course);
+    else if (solo) spawnSolo(s, solo);
+    else spawnClassic(s);
   }
 
   // Resolve pickups before hazards. Visible stars stay safe after the event.
@@ -1099,8 +1181,8 @@ function advance(s: SimState, dt: number): void {
       if (solo.trackVariations && !protectedRun && !s.dead && !e.broken && e.kind === "train" && !e.ramp
         && front >= -0.7 && front <= 0.45 && s.y < trainHeight(e) * 0.65 && s.time < s.dizzyUntil
         && s.time - (solo.lastRecovery ?? -10) > 4
-        && Math.abs(s.x - LANES[e.lane]!) > OBSTACLE_HALF_W + PLAYER_HALF_W
-        && Math.abs(s.x - LANES[e.lane]!) < OBSTACLE_HALF_W + PLAYER_HALF_W + 0.55) {
+        && Math.abs(s.x - entityX(e)) > OBSTACLE_HALF_W + PLAYER_HALF_W
+        && Math.abs(s.x - entityX(e)) < OBSTACLE_HALF_W + PLAYER_HALF_W + 0.55) {
         solo.lastRecovery = s.time;
         s.dizzyUntil = Math.max(s.time, s.dizzyUntil - 0.55);
       }
@@ -1162,7 +1244,7 @@ function advance(s: SimState, dt: number): void {
           solo.boardUntil = 0;
           if (e.kind !== "train") solo.boardContact = e.id;
         }
-        const center = LANES[e.lane]!;
+        const center = entityX(e);
         const side = oldX - center;
         const halfWidth = OBSTACLE_HALF_W + PLAYER_HALF_W;
         const lateral = side * (s.x - oldX) < 0 && Math.abs(s.x - center) < Math.abs(side);
@@ -1196,7 +1278,7 @@ function advance(s: SimState, dt: number): void {
       continue;
     }
     if (e.kind === "train") {
-      const center = LANES[e.lane] ?? 0;
+      const center = entityX(e);
       const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;
       if (alreadyAlongside && Math.abs(oldX - center) > OBSTACLE_HALF_W + PLAYER_HALF_W) {
         s.x = oldX;
@@ -1228,6 +1310,23 @@ function advance(s: SimState, dt: number): void {
       s.boostUntil = s.time + BOOST_WINDOW;
     } else {
       s.dizzyUntil = s.time + DIZZY_DURATION;
+    }
+  }
+  if (s.course && !s.dead && s.time >= s.dizzyUntil && s.time - (s.nearMissAt ?? -10) >= 2.5) {
+    for (const e of s.entities) {
+      if (e.contacted || e.passed || (e.kind !== "train" && e.kind !== "bar" && e.kind !== "barrier")) continue;
+      const front = e.z + e.len / 2;
+      if (front < PLAYER_HALF_D || front > PLAYER_HALF_D + s.speed * dt) continue;
+      e.passed = true;
+      const sideGap = Math.abs(s.x - entityX(e)) - OBSTACLE_HALF_W - PLAYER_HALF_W;
+      const heightGap = e.kind === "train" ? s.y - trainHeight(e)
+        : e.kind === "bar" ? (e.y ?? 0) + BAR_BOTTOM - (s.y + (s.slideT > 0 && grounded(s) ? SLIDE_H : PLAYER_H))
+          : s.y - (e.y ?? 0) - BARRIER_H;
+      if ((sideGap > 0 && sideGap <= 0.64 && Math.abs(heightGap) < 3) ||
+          (sideGap <= 0 && heightGap > 0.04 && heightGap <= 0.53)) {
+        s.nearMissAt = s.time;
+        break;
+      }
     }
   }
 }

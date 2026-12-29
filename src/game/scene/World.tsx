@@ -8,6 +8,7 @@ import type { Preferences } from "../Settings";
 import type { SimState } from "../sim/sim";
 import { MetroArchitecture } from "./MetroArchitecture";
 import { TrackTransitions } from "./TrackTransitions";
+import { TrackTunnels } from "./TrackTunnels";
 import { TrackSurface } from "./TrackSurface";
 import { trackAnchorZ, TRACK_PERIOD as TRACK_LEN } from "./track-space";
 import { DistrictScenery, type DistrictTheme } from "./DistrictScenery";
@@ -141,6 +142,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
         : <DistrictScenery sim={sim} quality={quality} factor={factor} accent={map.accent_color} eventClock={eventClock}
             theme={district} />}
       {!isMetro && !isNatal && <TrackTransitions sim={sim} factor={quality === "Baixa" ? 0 : factor} />}
+      {!!sim.current.course && !isMetro && !isNatal && <TrackTunnels sim={sim} low={low} futuristic={isFuture} />}
 
       {(isNatal || isDesert) && <WaysideProps sim={sim} natal={isNatal} low={low} />}
 

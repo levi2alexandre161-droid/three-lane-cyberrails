@@ -18,6 +18,7 @@ import {
   LANES,
   LANE_W,
   TRAIN_H,
+  entityX,
   trainHeight,
   LOW_PLATFORM_H,
   type SimState,
@@ -216,6 +217,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     const bounds = pool.bounds;
     for (const mesh of pool.all) mesh.count = 0;
     let approaching = 0;
+    let merging = 0;
     if (gift.current) gift.current.visible = false;
     if (rocket.current) rocket.current.visible = false;
     let blue = 0;
@@ -232,22 +234,34 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     if (marks) marks.count = 0;
     for (const e of s.entities) {
       if (e.broken) continue;
-      const x = LANES[e.lane] ?? 0;
+      const x = entityX(e);
+      if (e.kind === "signal") continue;
       if (e.kind === "train") {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
         const end = e.z + e.len / 2;
-        if (e.platform !== "white-low" && e.vz > 0 && end < 0) approaching |= 1 << e.lane;
+        if (e.platform !== "white-low" && (e.vz > 0 || !!e.fromSiding) && end < 0) approaching |= 1 << e.lane;
+        if (e.fromSiding && e.railOffset && end < 0) merging |= 1 << e.lane;
         // Include the ramp, warning marker, roof and the edges of the contact shadow.
         bounds.min.set(x - 1.2, Math.min(0, y), e.z - e.len / 2 - 0.4);
         bounds.max.set(x + 1.2, y + TRAIN_H + 0.3, end + (e.ramp ?? 0) + 0.4);
         if (!view.intersectsBox(bounds)) continue;
+        const roof = trainHeight(e);
+        if (e.ramp && ramps.current) {
+          const base = e.rampBase ?? 0;
+          const height = (e.rampBase === undefined ? TRAIN_H : roof) - base;
+          dummy.position.set(x, base + height / 2, e.z + (e.len + e.ramp) / 2);
+          dummy.rotation.set(-Math.atan2(e.ramp, height), 0, 0);
+          dummy.scale.set(1.95, Math.hypot(e.ramp, height), 1);
+          dummy.updateMatrix();
+          if (e.platform === "blue" && blueRamps.current) blueRamps.current.setMatrixAt(blue++, dummy.matrix);
+          else ramps.current.setMatrixAt(ri++, dummy.matrix);
+        }
         if (e.platform === "white-low") {
           place(pool.whitePlatform, m, x, LOW_PLATFORM_H / 2, e.z, 1.9, LOW_PLATFORM_H, e.len);
           continue;
         }
         const body = pool.bodies[e.variant % pool.bodies.length]!;
-        const roof = trainHeight(e);
         place(body, m, x, y + roof / 2 + 0.15, e.z, 1.95, roof - 0.3, e.len);
         place(pool.under, m, x, y + 0.3, e.z, 1.6, 0.4, 0.96 * e.len);
         if (e.z + e.len / 2 > -65) {
@@ -275,20 +289,10 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
           place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.64, 0.11, 0.05);
           place(marks, m, x, y + 1.52, e.z + e.len / 2 + 0.04, 0.11, 0.64, 0.05);
         }
-        if (e.vz > 0) {
+        if (e.vz > 0 || e.fromSiding) {
           const front = e.z + e.len / 2;
           if (front > -68) for (const side of [-1, 1])
             place(pool.headlights, m, x + side * 0.64, y + 0.3 + (roof - 0.3) * 0.33, front + 0.004, 0.2, 0.115, 0.008);
-        }
-        if (e.ramp && ramps.current) {
-          const height = TRAIN_H;
-          dummy.position.set(x, height / 2, e.z + (e.len + e.ramp) / 2);
-          dummy.rotation.set(-Math.atan2(e.ramp, height), 0, 0);
-          dummy.scale.set(1.95, Math.hypot(e.ramp, height), 1);
-          dummy.updateMatrix();
-          if (e.platform === "blue" && blueRamps.current)
-            blueRamps.current.setMatrixAt(blue++, dummy.matrix);
-          else ramps.current.setMatrixAt(ri++, dummy.matrix);
         }
       } else if (e.kind === "barrier") {
         if (bi++ >= BARRIERS) continue;
@@ -317,7 +321,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
           place(marks, m, x, y + BAR_BOTTOM + 0.68, e.z + 0.13, 0.55, 0.1, 0.05);
         }
         for (let side = -1; side <= 1; side += 2)
-          place(pool.posts, m, x + side, y + 1.2, e.z, 0.14, 2.4, 0.14);
+          place(pool.posts, m, x + side, e.movesVertically ? 2.35 : y + 1.2, e.z, 0.14, e.movesVertically ? 4.7 : 2.4, 0.14);
         place(pool.arch, m, x, y + BAR_BOTTOM + 0.5, e.z, 2.14, 1, 0.16);
         place(pool.edge, m, x, y + BAR_BOTTOM + 0.04, e.z, 2.14, 0.08, 0.2);
         if (holiday) {
@@ -368,7 +372,11 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     if (strips) for (let lane = 0; lane < strips.length; lane++) {
       const strip = strips[lane] as Mesh<PlaneGeometry, MeshBasicMaterial>;
       strip.visible = !s.dead && !!(approaching & (1 << lane));
-      if (strip.visible) strip.material.opacity = 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
+      if (strip.visible) {
+        strip.material.color.setHex(merging & (1 << lane) ? 0xffb62e : 0xff1010);
+        strip.material.opacity = s.course ? 0.19 + 0.09 * Math.cos(s.time * Math.PI * 3)
+          : 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
+      }
     }
     if (blueRamps.current) {
       blueRamps.current.count = blue;

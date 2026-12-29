@@ -40,6 +40,14 @@ function roomError(error: unknown, action: "criar" | "entrar") {
     : new Error(`Não foi possível ${action} a sala. Tente novamente.`);
 }
 
+async function advertiseCourseVersion(code: string, uid: string) {
+  try {
+    await update(ref(realtime(), `duels/${code}/players/${uid}`), { courseVersion: 2 });
+  } catch {
+    // Room creation is already committed. Without the optional flag both players use the old course.
+  }
+}
+
 export async function createRoom(uid: string, player: DuelPlayer, map: MapRow) {
   await checkRoomAuthentication(uid);
   try {
@@ -83,7 +91,10 @@ export async function createRoom(uid: string, player: DuelPlayer, map: MapRow) {
         if (collision) continue;
         throw error;
       }
-      if (result.committed) return code;
+      if (result.committed) {
+        await advertiseCourseVersion(code, uid);
+        return code;
+      }
     }
     throw deniedRead ?? new Error("Não há código livre agora. Tente novamente.");
   } catch (error) {
@@ -109,6 +120,7 @@ export async function joinRoom(uid: string, player: DuelPlayer, code: string) {
     );
     if (!result.committed) throw new Error("Sala cheia.");
     await update(ref(realtime(), `duels/${code}/players/${uid}`), player);
+    await advertiseCourseVersion(code, uid);
   } catch (error) {
     throw roomError(error, "entrar");
   }

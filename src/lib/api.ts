@@ -29,6 +29,7 @@ import { skinRow } from "@/game/catalog";
 import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
 import { runReward } from "@/game/sim/reward";
 import type { YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
+import { COURSE_VERSION, type CourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { auth, db, realtime } from "./firebase";
 import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
@@ -235,14 +236,21 @@ export interface RunResult {
 
 export async function startYesCoin(uid: string, mapId: string, christmas: boolean) {
   requireHybridUser(uid);
-  const ticket = await hybridRequest<{ id: string; seed: number; speedMul: number; christmas: boolean }>(
-    "run.start", { mode: "yescoin", mapId, ...(christmas ? { christmasMap: mapId } : {}) }, uid,
-  ).catch((error: unknown) => {
-    if (error instanceof BackendError && error.code === "INVALID_MAP") {
-      throw new GameError("O YesCoin online ainda está indisponível neste servidor.");
+  type Ticket = { id: string; seed: number; speedMul: number; christmas: boolean; courseVersion?: CourseVersion };
+  const input = { mode: "yescoin", mapId, ...(christmas ? { christmasMap: mapId } : {}) };
+  let ticket: Ticket;
+  try {
+    ticket = await hybridRequest<Ticket>("run.start", { ...input, courseVersion: COURSE_VERSION }, uid);
+  } catch (error) {
+    if (!(error instanceof BackendError) || error.code !== "INVALID_MAP") throw error;
+    try {
+      ticket = await hybridRequest<Ticket>("run.start", input, uid);
+    } catch (legacyError) {
+      if (legacyError instanceof BackendError && legacyError.code === "INVALID_MAP")
+        throw new GameError("O YesCoin online ainda está indisponível neste servidor.");
+      throw legacyError;
     }
-    throw error;
-  });
+  }
   requireHybridUser(uid);
   if (!Number.isSafeInteger(ticket.seed) || !Number.isFinite(ticket.speedMul) || ticket.speedMul <= 0 || typeof ticket.christmas !== "boolean") {
     throw new GameError("O YesCoin online ainda está indisponível neste servidor.");

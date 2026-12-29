@@ -18,6 +18,7 @@ export interface DuelPlayer {
   skin: string;
   ready: boolean;
   connected: boolean;
+  courseVersion?: 2;
 }
 export interface GhostState {
   x?: number;

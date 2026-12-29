@@ -15,6 +15,7 @@ export const edgeFiles = [
   "_shared/capes.ts",
   "_shared/firebase-auth.ts",
   "_shared/runner/competitive.ts",
+  "_shared/runner/course.ts",
   "_shared/runner/sim.ts",
   "_shared/runner/soloEvents.ts",
   "_shared/runner/yescoin.ts",

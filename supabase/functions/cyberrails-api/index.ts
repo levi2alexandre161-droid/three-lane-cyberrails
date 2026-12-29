@@ -6,6 +6,7 @@ import { skinPrices, trailPrices, holidayPrices } from "./rewards.ts";
 import { verifyFirebaseUser } from "../_shared/firebase-auth.ts";
 import { isFeatureMap } from "./maps.ts";
 import { yesCoinRankingKey } from "./run-archive.ts";
+import { courseVersion, type CourseVersion } from "../_shared/runner/course.ts";
 import { isYesCoinReplay, replayYesCoin, yesCoinMs, YESCOIN_MAX_MOVES_LENGTH } from "../_shared/runner/yescoin.ts";
 
 const DEFAULT_MAP_ID = "00000000-0000-0000-0000-000000000001";
@@ -254,7 +255,7 @@ export function handler(
           if (yesCoin) {
             const config = run.original_fields.yescoin_config;
             if (!Number.isSafeInteger(config?.seed) || !Number.isFinite(config?.speedMul) || config.speedMul <= 0) return null;
-            const verified = replayYesCoin(config.seed, config.speedMul, !!run.original_fields.christmas_map, replay);
+            const verified = replayYesCoin(config.seed, config.speedMul, !!run.original_fields.christmas_map, replay, courseVersion(config.courseVersion));
             if (!verified) return null;
             ({ stars, tokens, collected } = verified);
           }
@@ -310,9 +311,10 @@ export function handler(
       }
       if (body.action === "run.start") {
         if (pauseNewRuns()) return reply(503, { error: "RUN_ADMISSION_PAUSED" });
-        const { christmasMap: map, mode, mapId } = body.input ?? {};
+        const { christmasMap: map, mode, mapId, courseVersion: requestedCourse } = body.input ?? {};
         const yesCoin = mode === "yescoin";
-        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode" && k !== "mapId")
+        if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode" && k !== "mapId" && k !== "courseVersion")
+          || (requestedCourse !== undefined && (!yesCoin || (requestedCourse !== 1 && requestedCourse !== 2)))
           || (mode !== undefined && mode !== "solo" && mode !== "duel" && !yesCoin)
           || (yesCoin ? typeof mapId !== "string" || !mapId || mapId.length > 128 || (map !== undefined && map !== mapId) : mapId !== undefined)
           || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
@@ -326,7 +328,7 @@ export function handler(
             const maps = await tx`SELECT id FROM cyberrails_game.maps WHERE id=${map} AND lower(name)='natal' AND published AND (is_free OR id=ANY(${p.owned_maps}::text[]))`;
             if (p.equipped_map !== map || !maps.length) return null;
           }
-          let config: { seed: number; speedMul: number } | undefined;
+          let config: { seed: number; speedMul: number; courseVersion: CourseVersion } | undefined;
           if (yesCoin) {
             let speedMul = 1;
             if (mapId !== DEFAULT_MAP_ID && !isFeatureMap(mapId)) {
@@ -336,7 +338,7 @@ export function handler(
               const storedSpeed = Number(selected.speed_mul);
               if (Number.isFinite(storedSpeed) && storedSpeed > 0) speedMul = storedSpeed;
             } else if (map !== undefined) return null;
-            config = { seed: crypto.getRandomValues(new Uint32Array(1))[0]!, speedMul };
+            config = { seed: crypto.getRandomValues(new Uint32Array(1))[0]!, speedMul, courseVersion: courseVersion(requestedCourse) };
           }
           const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {}),
             ...(mode === "solo" ? encodeFields({ run_map: p.equipped_map || DEFAULT_MAP_ID }) : {}),

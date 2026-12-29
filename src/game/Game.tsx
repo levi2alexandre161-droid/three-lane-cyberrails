@@ -1,6 +1,7 @@
 import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs, type YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
+import { COURSE_VERSION, courseVersion, DUEL_TICK, type CourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -42,6 +43,7 @@ import { FullscreenButton } from "./Fullscreen";
 import { NewsDialog } from "./NewsDialog";
 import { creatorOptions, isCreator, type CreatorOptions } from "./creator";
 import { GameSettings, readPreferences } from "./Settings";
+import { INTERFACE_SCALE } from "./interface-size";
 import { SoloHud, wasdCodes, type WasdCode } from "./SoloHud";
 import { clockReading, clockWidthFactor, readHudLayout, type HudSelection } from "./solo-hud-layout";
 import { MovementTutorial } from "./MovementTutorial";
@@ -56,7 +58,7 @@ import { useOnlinePresence } from "./online/OnlinePresence";
 import { useDuel } from "./online/useDuel";
 import { createRoom } from "./online/rooms";
 import { inviteFriend } from "./online/friends";
-import { duelResult } from "./online/rules";
+import { duelCourseVersion, duelResult } from "./online/rules";
 import type { DuelRoom } from "./online/types";
 import type { MapRow } from "@/lib/types";
 import { SOLO_EVENTS } from "./sim/soloEvents";
@@ -250,6 +252,7 @@ export function Game() {
   }, [online, queryClient]);
   const actions = useRef<Action[]>([]);
   const coinReplay = useRef<YesCoinRecorder | null>(null);
+  const duelClock = useRef({ elapsed: 0, pending: [] as Action[] });
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
   const [phase, setPhaseState] = useState<Phase>("menu");
   const [preparing, setPreparing] = useState(false);
@@ -310,12 +313,24 @@ export function Game() {
     setCreatorRun(null);
     setRunGear(null);
     setDuelMap(room.map);
-    sim.current = createSim(room.seed, room.map.speed_mul);
+    sim.current = createSim(room.seed, room.map.speed_mul, duelCourseVersion(room.players));
+    duelClock.current = { elapsed: 0, pending: [] };
     actions.current.length = 0;
     setResult(null);
     setPhase("running");
     runId.current = user ? startRun(user.id, undefined, "duel").catch(() => null) : Promise.resolve(null);
   }, [user, setPhase]);
+  const stepDuel = (delta: number, input: Action[]) => {
+    const run = duelClock.current;
+    run.elapsed += delta;
+    run.pending.push(...input);
+    while (run.elapsed + 1e-9 >= DUEL_TICK && !sim.current.dead) {
+      for (const action of run.pending) applyAction(sim.current, action);
+      run.pending.length = 0;
+      step(sim.current, DUEL_TICK);
+      run.elapsed -= DUEL_TICK;
+    }
+  };
   const duel = useDuel(user?.id, beginDuel);
   const { activity: setOnlineActivity } = useOnlinePresence();
   useEffect(() => {
@@ -371,6 +386,7 @@ export function Game() {
     let seed = Date.now() >>> 0;
     let speedMul = Number(map.speed_mul) || 1;
     let winter = christmas && !practice.current;
+    let version: CourseVersion = COURSE_VERSION;
     const legacyYesCoin = mode === "yescoin" && !hybridEnabled;
     const onlineRun = !legacyYesCoin && !practice.current && !!user && online && navigator.onLine;
     if (onlineRun && user) {
@@ -381,6 +397,7 @@ export function Game() {
         if (mode === "yescoin") {
           const ticket = await startYesCoin(user.id, map.id, christmas);
           ({ id: receipt, seed, speedMul, christmas: winter } = ticket);
+          version = courseVersion(ticket.courseVersion);
         } else receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
       } catch (error) {
         practice.current = wasPractice;
@@ -404,8 +421,8 @@ export function Game() {
     });
     coinReplay.current = mode === "yescoin" ? new YesCoinRecorder() : null;
     sim.current = mode === "yescoin"
-      ? createYesCoinSim(seed, speedMul, winter)
-      : createSoloSim(Date.now(), speedMul, training === "off", winter, mode);
+      ? createYesCoinSim(seed, speedMul, winter, version)
+      : createSoloSim(Date.now(), speedMul, training === "off", winter, mode, version);
     if (sim.current.solo) sim.current.solo.trackVariations = true;
     if (training !== "off" && sim.current.solo) {
       sim.current.solo.training = training;
@@ -782,6 +799,7 @@ export function Game() {
         phase={phaseRef}
         actions={actions}
         coinReplay={coinReplay}
+        {...(duel.code && sim.current.course ? { rankedStep: stepDuel } : {})}
         onFrame={onFrame}
         onLaunched={finishIntro}
         onDeath={onDeath}
@@ -859,6 +877,7 @@ export function Game() {
       {!duel.code && (phase === "paused" || (phase === "running" && !creatorRun?.cleanHud)) &&
         <SoloHud layout={hudLayout} onSave={setHudLayout} selection={hudSelection} onSelect={setHudSelection}
           showKeys={settings.showWasd !== false} pressed={pressedKeys} clock={timeEl} reading={reading}
+          interfaceScale={INTERFACE_SCALE[settings.interfaceSize ?? "medium"]}
           offset={settings.hudOffset ?? 0} large={settings.hudSize === "large"} paused={phase === "paused"} />}
 
       {phase === "running" && !creatorRun?.cleanHud && (
@@ -972,12 +991,12 @@ export function Game() {
               <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto touch-pan-y" onKeyDown={e => e.stopPropagation()}>
                 <DialogTitle>Como jogar</DialogTitle>
               <h3 className="text-3xl font-bold leading-tight">
-                Corra. Desvie. <span className="text-brand">Não pegue moedas.</span>
+                Corra. Desvie. <span className="text-brand">Escolha seu modo.</span>
               </h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                No Solo, a primeira moeda comum para o cronômetro No Coin. Use a prancha no botão
-                da corrida ou na tecla B para manter o tempo ao coletar. O foguete da pista leva
-                você por cima dos obstáculos. O Escudo Dourado bloqueia um contato.
+                No NoCoin, a primeira moeda comum encerra a corrida. No YesCoin, colete moedas para o placar.
+                Ative a prancha no botão da corrida ou na tecla B. O foguete leva você por cima dos
+                obstáculos. O Escudo Dourado bloqueia um contato.
               </p>
 
               <p className="mt-4 text-center text-xs text-muted-foreground">

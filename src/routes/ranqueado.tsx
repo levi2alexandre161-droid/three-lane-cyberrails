@@ -9,6 +9,7 @@ import { ProgressionPanel } from "@/game/ProgressionPanel";
 import { DEFAULT_MAP, useMe } from "@/lib/data";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
+import { COURSE_VERSION, courseVersion, type CourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { useSwipeActions } from "@/game/useSwipeActions";
 import { createSim, grounded, SLIDE_TIME, type Action } from "@/game/sim/sim";
 import type { GhostState } from "@/game/online/types";
@@ -38,11 +39,12 @@ type Match = {
   serverTime: number;
   submitted: boolean;
   botVersion?: number;
+  courseVersion?: CourseVersion | undefined;
   direct?: boolean;
   result: Result | null;
 };
 type Reply = { queued: boolean; match: Match | null };
-type RecordedRival = { seed: number; ticks: number; moves: string; name: string; skin: string | null };
+type RecordedRival = { seed: number; ticks: number; moves: string; name: string; skin: string | null; courseVersion?: CourseVersion };
 type Tournament = { start: string; end: string; attempts: number; board: { uid: string; display_name: string; ticks: number }[] };
 
 function RankedPage() {
@@ -110,8 +112,9 @@ function RankedSession() {
     if (!reply.match) return;
     if (started.current !== reply.match.id) {
       started.current = reply.match.id;
-      sim.current = createSim(reply.match.seed);
-      bot.current = createSim(reply.match.seed);
+      const track = courseVersion(reply.match.courseVersion);
+      sim.current = createSim(reply.match.seed, 1, track);
+      bot.current = createSim(reply.match.seed, 1, track);
       ghost.current = null;
       setLastKey(null);
       actions.current = [];
@@ -235,7 +238,7 @@ function RankedSession() {
     try {
       const reply = await hybridRequest<Reply>(
         "ranked.start",
-        { mode, ...(isBotMode(mode) ? { botVersion: 2 } : {}) },
+        { mode, courseVersion: COURSE_VERSION, ...(isBotMode(mode) ? { botVersion: 2 } : {}) },
         uid,
       );
       if (!reply.match && !(mode === "online" && reply.queued)) {
@@ -257,7 +260,8 @@ function RankedSession() {
     setBusy(true);
     setError("");
     try {
-      const rival = await hybridRequest<RecordedRival>("replay.best", code ? { code } : {}, uid);
+      const rival = await hybridRequest<RecordedRival>("replay.best",
+        { courseVersion: COURSE_VERSION, ...(code ? { code } : {}) }, uid);
       replay.current = rival;
       replayCursor.current.offset = 0;
       setResult(null);
@@ -265,7 +269,7 @@ function RankedSession() {
       const now = Date.now();
       accept({ queued: false, match: {
         id: "ghost:" + now, seed: rival.seed, mode: "ghost", starts: now + 3000,
-        serverTime: now, submitted: false, result: null,
+        serverTime: now, submitted: false, result: null, courseVersion: rival.courseVersion,
       } });
     } catch (failure) {
       setError(failure instanceof BackendError && failure.status === 404

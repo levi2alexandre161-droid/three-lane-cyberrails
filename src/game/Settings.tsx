@@ -2,6 +2,7 @@ import { Settings, Volume2, Monitor } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { applyInterfaceSize, INTERFACE_SCALE, INTERFACE_SIZES, interfaceSize, PREFERENCES_KEY, type InterfaceSize } from "./interface-size";
 
 const qualities = ["Baixa", "Média", "Alta"] as const;
 const levels = ["Baixo", "Médio", "Alto"] as const;
@@ -13,6 +14,7 @@ export interface Preferences {
   showFps: boolean;
   music: number;
   effects: number;
+  interfaceSize?: InterfaceSize;
   cinematicVolume?: number;
   swipeThreshold?: number;
   particles?: number;
@@ -29,7 +31,6 @@ export interface Preferences {
   showWasd?: boolean;
   clockPhoto?: string;
 }
-const key = "cyberrails.settings.v1";
 const defaults: Preferences = {
   quality: "Alta",
   visuals: "Alto",
@@ -37,11 +38,12 @@ const defaults: Preferences = {
   showFps: false,
   music: 30,
   effects: 65,
+  interfaceSize: "medium",
 };
 
 export function readPreferences(): Preferences {
   try {
-    const data = JSON.parse(localStorage.getItem(key) ?? "null");
+    const data = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "null");
     if (
       data &&
       qualities.includes(data.quality) &&
@@ -52,6 +54,7 @@ export function readPreferences(): Preferences {
       return {
         ...defaults, quality: data.quality, visuals: levels.includes(data.visuals) ? data.visuals : defaults.visuals,
         limit: data.limit, showFps: data.showFps, music: data.music, effects: data.effects,
+        interfaceSize: interfaceSize(data.interfaceSize),
         swipeThreshold: Number.isInteger(data.swipeThreshold) && data.swipeThreshold >= 14 && data.swipeThreshold <= 48 ? data.swipeThreshold : 26,
         particles: Number.isInteger(data.particles) && data.particles >= 0 && data.particles <= 100 ? data.particles : 100,
         hideCosmetics: data.hideCosmetics === true,
@@ -85,8 +88,9 @@ export function GameSettings({
   function update(change: Partial<Preferences>) {
     const next = { ...value, ...change };
     onChange(next);
+    if (change.interfaceSize) applyInterfaceSize(change.interfaceSize);
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next));
     } catch {
       /* Keep session settings. */
     }
@@ -109,6 +113,21 @@ export function GameSettings({
           Configurações
         </DialogTitle>
         <ThemeToggle />
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold">Tamanho da interface</legend>
+          <div className="grid grid-cols-3 gap-1">
+            {(Object.keys(INTERFACE_SIZES) as InterfaceSize[]).map(size => (
+              <Button type="button" key={size} size="sm" aria-pressed={size === interfaceSize(value.interfaceSize)}
+                variant={size === interfaceSize(value.interfaceSize) ? "hero" : "secondary"}
+                className="min-h-[44px] px-1" onClick={() => update({ interfaceSize: size })}>{INTERFACE_SIZES[size]}</Button>
+            ))}
+          </div>
+          <div className="interface-sample mt-2 rounded-lg border bg-muted/35" aria-label="Prévia do tamanho da interface"
+            style={{ "--sample-scale": INTERFACE_SCALE[interfaceSize(value.interfaceSize)] } as React.CSSProperties}>
+            <span>00:12.34</span>
+            <span>Pausar</span>
+          </div>
+        </fieldset>
         <fieldset>
           <legend className="mb-2 flex items-center gap-2 text-sm font-semibold">
             <Monitor size={16} />

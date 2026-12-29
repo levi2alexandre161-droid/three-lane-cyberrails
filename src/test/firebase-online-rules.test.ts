@@ -34,6 +34,24 @@ describe.skipIf(!enabled)('Firebase new social and room permissions (local emula
     const player = { name:'alice',skin:'volt',ready:false,connected:true };
     await assertSucceeds(set(ref(context('alice').database(),'duels/1234'),{ host:'alice',seed:42,map:DEFAULT_MAP,createdAt:realtimeTimestamp(),players:{alice:player} }));
   };
+  it("allows each player to advertise the shared course before the race and freezes the version", async () => {
+    await seedRoom();
+    const alice = context("alice").database();
+    const bob = context("bob").database();
+    const host = ref(alice, "duels/1234/players/alice/courseVersion");
+    await assertFails(set(ref(bob, "duels/1234/players/alice/courseVersion"), 2));
+    await assertFails(set(host, 3));
+    await assertSucceeds(set(host, 2));
+    await assertFails(set(host, null));
+    await assertSucceeds(set(ref(bob, "duels/1234/guest"), "bob"));
+    await assertSucceeds(set(ref(bob, "duels/1234/players/bob"), {
+      name: "Bob", skin: "corredor", ready: false, connected: true,
+    }));
+    await env.withSecurityRulesDisabled(async admin => {
+      await set(ref(admin.database(), "duels/1234/startAt"), Date.now() + 3000);
+    });
+    await assertFails(set(ref(bob, "duels/1234/players/bob/courseVersion"), 2));
+  });
   const seedWinterAccount = (elapsed: number) => env.withSecurityRulesDisabled(async (admin) => {
     const db = admin.firestore();
     await setDoc(doc(db, "profiles", "alice"), {

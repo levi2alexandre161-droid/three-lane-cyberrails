@@ -5,6 +5,7 @@ import { handler } from "../functions/cyberrails-api/index.ts";
 import { botTick, encodeMove, rankIndex, RANKED_LIMIT, tickRanked } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
+import type { CourseVersion } from "../functions/_shared/runner/course.ts";
 import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
@@ -154,8 +155,8 @@ Deno.test(
         await sql`update cyberrails_game.ranking_cache set original_fields=original_fields || ${sql.json(patch)}
           where id=${"competitive:match:" + id}`;
       }
-      function trace(play: boolean) {
-        const sim = createSim(1);
+      function trace(play: boolean, track: CourseVersion = 1) {
+        const sim = createSim(1, 1, track);
         let moves = "";
         let ticks = 0;
         while (!sim.dead && ticks < RANKED_LIMIT) {
@@ -635,13 +636,14 @@ Deno.test(
       const sourceUid = "coin-check";
       const otherUid = "coin-other";
       for (const uid of [sourceUid, otherUid]) await call(uid, "profile.ensure");
-      const prepareCoinRun = async (uid: string, seed: number) => {
-        const run = await call(uid, "run.start", admission);
+      const prepareCoinRun = async (uid: string, seed: number, track: CourseVersion = 1) => {
+        const run = await call(uid, "run.start", { ...admission, courseVersion: track });
         assert(Number.isSafeInteger(run.seed) && run.speedMul === 1 && !run.christmas);
-        const config = sql.json({ yescoin_config: { seed, speedMul: 1 } });
+        assert.equal(run.courseVersion, track);
+        const config = sql.json({ yescoin_config: { seed, speedMul: 1, courseVersion: track } });
         await sql`update cyberrails_game.runs set started_at=${new Date(Date.now() - 120000).toISOString()},
           original_fields=original_fields || ${config} where id=${run.id}`;
-        const state = createYesCoinSim(seed, 1, false);
+        const state = createYesCoinSim(seed, 1, false, track);
         const recorder = new YesCoinRecorder();
         for (let i = 0; i < 7200 && !state.dead; i++) recorder.frame(state, 1 / 60, []);
         assert(state.dead);
@@ -672,6 +674,23 @@ Deno.test(
       assert.equal((await call(sourceUid, "profile.get")).best_time_ms, coinRunBaseline.best_time_ms);
       assert.equal((await call(sourceUid, "ranking.mine")).ranking, null);
       assert.deepEqual(await call(sourceUid, "run.history"), []);
+
+      const modern = await prepareCoinRun(sourceUid, 3, 2);
+      await call(sourceUid, "run.finish", { ...modern.input, replay: { ...modern.input.replay, ticks: modern.input.replay.ticks - 1 } }, 409);
+      assert.equal((await call(sourceUid, "run.finish", modern.input)).yescoin_collected, modern.score);
+
+      const legacyQueue = await call(sourceUid, "ranked.start", { mode: "online" });
+      const modernQueue = await call(otherUid, "ranked.start", { mode: "online", courseVersion: 2 });
+      assert(legacyQueue.queued && modernQueue.queued);
+      assert.equal(modernQueue.match, null);
+      await call(sourceUid, "ranked.cancel");
+      await call(otherUid, "ranked.cancel");
+      const easyModern = (await call(sourceUid, "ranked.start", { mode: "easy", botVersion: 2, courseVersion: 2 })).match;
+      assert.equal(easyModern.courseVersion, 2);
+      await readyMatch(easyModern.id);
+      const modernIdle = trace(false, 2);
+      assert.equal((await call(sourceUid, "ranked.submit", { id: easyModern.id, ...modernIdle })).match.result.delta, 0);
+      assert.equal((await call(sourceUid, "replay.best", { courseVersion: 2 })).courseVersion, 2);
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

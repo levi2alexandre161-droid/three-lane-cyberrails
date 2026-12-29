@@ -68,7 +68,7 @@ it("mostra a abertura da partida e monta a corrida ao escolher IA", async () => 
   showRanked();
   fireEvent.click(await screen.findByRole("button", { name: /IA Fácil/ }));
   expect(screen.getByRole("status")).toHaveTextContent(/Abrindo partida.*Fácil/);
-  expect(request).toHaveBeenCalledWith("ranked.start", { mode: "easy", botVersion: 2 }, "player");
+  expect(request).toHaveBeenCalledWith("ranked.start", { mode: "easy", botVersion: 2, courseVersion: 2 }, "player");
   allowStart({
     queued: false,
     match: {

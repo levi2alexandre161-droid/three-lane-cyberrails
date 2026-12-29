@@ -9,6 +9,7 @@ import {
   rankedOutcome,
   type RankedMode,
 } from "../_shared/runner/competitive.ts";
+import { courseVersion, type CourseVersion } from "../_shared/runner/course.ts";
 import { fields, requireThat, store, text, unpack, type Tx } from "./storage.ts";
 import { creditCompetitiveProgress } from "./progression.ts";
 import { weekStart } from "./run-archive.ts";
@@ -23,11 +24,12 @@ const PAIR_COOLDOWN = 15 * 60_000;
 type Stats = { wins: number; losses: number; draws: number };
 type Rating = { points: number; online: Stats; ai: Stats; day: string; attempts: number };
 type Result = { outcome: "win" | "loss" | "draw"; delta: number; points: number; tournamentTicks?: number };
-type Ticket = { uid: string; points: number; queuedAt: number; expires: number };
+type Ticket = { uid: string; points: number; queuedAt: number; expires: number; courseVersion?: CourseVersion };
 type Match = {
   id: string;
   mode: RankedMode;
   botVersion?: number;
+  courseVersion?: CourseVersion;
   direct?: boolean;
   players: string[];
   seed: number;
@@ -50,7 +52,7 @@ const ratingOf = (original: Record<string, unknown>): Rating =>
   };
 const publicRating = ({ points, online, ai }: Rating) => ({ points, online, ai });
 
-async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: number, botVersion?: number, week?: string, direct = false) {
+async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: number, botVersion?: number, week?: string, direct = false, track: CourseVersion = 1) {
   const { put, remove } = store(tx);
   const starts = now + (direct ? 25_000 : START_MS);
   const match: Match = {
@@ -58,6 +60,7 @@ async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: num
     seed: week ? Math.floor(Date.parse(week) / 86_400_000)
       : crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
     ...(botVersion ? { botVersion } : {}),
+    courseVersion: track,
     ...(week ? { week } : {}),
     ...(direct ? { direct } : {}),
   };
@@ -103,7 +106,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     const ready = match.players.every((player) => Object.hasOwn(match.scores, player));
     if (!ready && now < match.expires) return;
 
-    const bot = isBotMode(match.mode) ? botScore(match.seed, match.mode, match.botVersion) : null;
+    const bot = isBotMode(match.mode) ? botScore(match.seed, match.mode, match.botVersion, courseVersion(match.courseVersion)) : null;
     for (const player of [...match.players].sort()) {
       const row = await profile(player);
       const rating = ratingOf(row.original_fields);
@@ -139,6 +142,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     seed: match.seed,
     mode: match.mode,
     botVersion: match.botVersion ?? 1,
+    courseVersion: courseVersion(match.courseVersion),
     starts: match.starts,
     expires: match.expires,
     serverTime: now,
@@ -191,14 +195,14 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
           409,
           "O tempo da corrida ainda não foi atingido.",
         );
-        const replay = inspectRankedReplay(match.seed, ticks, moves);
+        const replay = inspectRankedReplay(match.seed, ticks, moves, courseVersion(match.courseVersion));
         requireThat(replay, 400, "Os comandos registrados não reproduzem o resultado.");
         match.scores[uid] = replay.ticks;
         (match.metrics ??= {})[uid] = { distance: replay.distance, precision: replay.precision };
-        const replayKey = "replay:best:" + uid;
+        const replayKey = courseVersion(match.courseVersion) === 2 ? "replay:best:v2:" + uid : "replay:best:" + uid;
         const previousReplay = await get(TABLE, replayKey);
         if (!match.direct && replay.ticks > (previousReplay?.ticks ?? 0)) await put(TABLE, replayKey, {
-          seed: match.seed, ticks: replay.ticks, moves, savedAt: now, version: 1,
+          seed: match.seed, ticks: replay.ticks, moves, savedAt: now, version: 1, courseVersion: courseVersion(match.courseVersion),
         });
         await put(TABLE, matchId(match.id), { ...match });
       }
@@ -221,15 +225,18 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   requireThat(action === "ranked.start" || action === "ranked.queue", 404);
   const mode = action === "ranked.queue" ? "online" : (input.mode as RankedMode);
   requireThat(MODES.includes(mode));
+  let track = mode === "tournament" ? 1 as const : courseVersion(input.courseVersion);
   const rating = ratingOf((await profile(uid)).original_fields);
   const players = [uid];
   if (mode === "online") {
     const previous = (await get(TABLE, queueId(uid))) as Ticket | null;
     if (action === "ranked.queue" && (!previous || previous.expires <= now))
       return { match: null, queued: false };
+    if (action === "ranked.queue") track = courseVersion(previous?.courseVersion);
     const tickets = await tx`select id,original_fields from cyberrails_game.ranking_cache
       where id like 'competitive:queue:%'
         and (original_fields->'expires'->>'integerValue')::bigint > ${now}
+        and coalesce(original_fields->'courseVersion'->>'integerValue', '1') = ${String(track)}
         and id <> ${queueId(uid)}
       order by (original_fields->'queuedAt'->>'integerValue')::bigint limit 60`;
     for (const row of tickets) {
@@ -248,6 +255,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
         points: rating.points,
         queuedAt: previous && previous.expires > now ? previous.queuedAt : now,
         expires: now + WAIT_MS,
+        courseVersion: track,
       });
       return { match: null, queued: true };
     }
@@ -274,7 +282,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   }
   const match = await createMatch(tx, players, mode, now,
     mode !== "online" && input.botVersion === 2 ? 2 : undefined,
-    mode === "tournament" ? week : undefined);
+    mode === "tournament" ? week : undefined, false, track);
   if (players[1]) await put(TABLE, pairKey(uid, players[1]), { at: now });
   return { match: view(match), queued: false };
 }

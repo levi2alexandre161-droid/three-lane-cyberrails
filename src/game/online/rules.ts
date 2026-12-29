@@ -1,3 +1,6 @@
+import { COURSE_VERSION, type CourseVersion } from "../../../supabase/functions/_shared/runner/course";
+import type { DuelPlayer } from "./types";
+
 export const DUEL_BONUS = 1000;
 export const SYNC_MS = 80;
 export function normalizeFriendCode(raw: string) {
@@ -18,4 +21,8 @@ export function countdown(startAt: number, now: number) {
 export function duelResult(mine: number, theirs: number, bothFinished: boolean) {
   if (!bothFinished) return "waiting";
   return mine === theirs ? "draw" : mine > theirs ? "win" : "loss";
+}
+export function duelCourseVersion(players: Record<string, DuelPlayer>): CourseVersion {
+  const participants = Object.values(players);
+  return participants.length === 2 && participants.every(player => player.courseVersion === COURSE_VERSION) ? COURSE_VERSION : 1;
 }

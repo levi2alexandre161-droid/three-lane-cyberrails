@@ -35,6 +35,7 @@ import { nextFrameDeadline, planPresentation, willPresent } from "./presentation
 import { CinematicSet } from "./CinematicSet";
 import { DOG_RIGHT_OFFSET, RailPatrol } from "./RailPatrol";
 import type { YesCoinRecorder } from "../../../supabase/functions/_shared/runner/yescoin";
+import { TrackSignals } from "./TrackSignals";
 import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, samplePaint, smooth, sprayAngle, type SceneSound } from "./cinematic-timing";
 import type { Insignia } from "@/lib/insignias";
 
@@ -490,6 +491,7 @@ export default function GameCanvas(
   const factor = batterySaver ? 0 : Math.min(reduced ? 0.5 : 1, baseFactor) * (props.settings.particles ?? 100) / 100;
   const low = baseFactor === 0 || quality === "Baixa" || !!batterySaver;
   const wrap = useRef<HTMLDivElement>(null);
+  const precision = useRef<HTMLSpanElement>(null);
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
     <div ref={wrap} className="absolute inset-0">
@@ -508,10 +510,22 @@ export default function GameCanvas(
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
         <Entities sim={props.sim} map={props.map} low={low} detailed={quality === "Alta" && !low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
+        {props.sim.current.course && <TrackSignals sim={props.sim} />}
+        <NearMiss sim={props.sim} phase={props.phase} label={precision} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}
         {props.ghost && <GhostRunner state={props.ghost.state} sim={props.sim} skin={props.ghost.skin} title={props.ghost.title} phase={props.phase} ai={props.ghost.ai ?? false} />}
       </Canvas>
+      <span ref={precision} hidden className="rail-near-miss pointer-events-none absolute bottom-[18%] left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-teal-300/60 bg-slate-950/90 px-3 py-1 font-semibold text-teal-100">Desvio por pouco</span>
     </div>
   );
+}
+
+function NearMiss({ sim, phase, label }: Pick<Shared, "sim" | "phase"> & { label: { current: HTMLSpanElement | null } }) {
+  useFrame(() => {
+    const state = sim.current;
+    const hidden = phase.current !== "running" || state.dead || state.time - (state.nearMissAt ?? -10) > 0.85;
+    if (label.current && label.current.hidden !== hidden) label.current.hidden = hidden;
+  });
+  return null;
 }

@@ -1,4 +1,5 @@
 import { applyAction, createSim, grounded, step, type Action, type SimState } from "./sim.ts";
+import type { CourseVersion } from "./course.ts";
 
 export const RANKS = [
   { name: "Bronze", min: 0, color: "#ed9356" },
@@ -46,7 +47,7 @@ export function replayRanked(seed: number, ticks: number, moves: string): number
   return inspectRankedReplay(seed, ticks, moves)?.ticks ?? null;
 }
 
-export function inspectRankedReplay(seed: number, ticks: number, moves: string) {
+export function inspectRankedReplay(seed: number, ticks: number, moves: string, version: CourseVersion = 1) {
   if (
     !Number.isInteger(ticks) ||
     ticks < 1 ||
@@ -55,7 +56,7 @@ export function inspectRankedReplay(seed: number, ticks: number, moves: string) 
     !/^(?:[0-9a-z]{3}[0-3])*$/.test(moves)
   )
     return null;
-  const state = createSim(seed);
+  const state = createSim(seed, 1, version);
   const avoided = new Set<number>();
   let next = 0;
   let at = moves ? parseInt(moves.slice(0, 3), 36) : Infinity;
@@ -71,7 +72,7 @@ export function inspectRankedReplay(seed: number, ticks: number, moves: string) 
     const jumping = state.vy;
     const sliding = state.slideT;
     const threat = action && state.entities.find(entity =>
-      entity.lane === lane && !entity.broken && entity.kind !== "coin" && entity.kind !== "token" &&
+      entity.lane === lane && !entity.broken && (entity.kind === "train" || entity.kind === "bar" || entity.kind === "barrier") &&
       !entity.ramp && entity.z + entity.len / 2 < -2 &&
       entity.z + entity.len / 2 > -state.speed * 0.45);
     tickRanked(state, action);
@@ -108,7 +109,7 @@ function repositionRival(
     lane <= 2 &&
     !state.entities.some(
       (entity) =>
-        entity.lane === lane &&
+        entity.lane === lane && entity.kind !== "signal" &&
         !entity.broken &&
         entity.z - entity.len / 2 < 0.6 &&
         -entity.z - entity.len / 2 < (state.speed + Math.max(0, entity.vz)) * 1.5,
@@ -133,6 +134,7 @@ export function botTick(state: SimState, difficulty: BotDifficulty, tick: number
       let distance = Infinity;
       let kind = "";
       for (const entity of state.entities) {
+        if (entity.kind === "signal") continue;
         const front = -entity.z - entity.len / 2;
         if (entity.lane !== lane || entity.z - entity.len / 2 > 0.5 || front >= distance) continue;
         distance = front - entity.vz * 0.28;
@@ -154,8 +156,8 @@ export function botTick(state: SimState, difficulty: BotDifficulty, tick: number
   return action;
 }
 
-export function botScore(seed: number, difficulty: BotDifficulty, version = 1) {
-  const state = createSim(seed);
+export function botScore(seed: number, difficulty: BotDifficulty, version = 1, track: CourseVersion = 1) {
+  const state = createSim(seed, 1, track);
   for (let tick = 0; tick < RANKED_LIMIT; tick++) {
     botTick(state, difficulty, tick, version);
     if (state.dead) return tick + 1;

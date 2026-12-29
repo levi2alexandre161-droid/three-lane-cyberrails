@@ -18,6 +18,7 @@ import { AuthProvider } from "../lib/auth";
 import { OnlinePresence } from "../game/online/OnlinePresence";
 import { themeBootstrap } from "../components/ThemeToggle";
 import { Toaster } from "../components/ui/sonner";
+import { applyInterfaceSize, readInterfaceSize } from "../game/interface-size";
 
 function NotFoundComponent() {
   return (
@@ -135,6 +136,7 @@ function RootComponent() {
   const online = useOnline();
   const path = useRouterState({ select: state => state.location.pathname });
   useEffect(() => {
+    applyInterfaceSize(readInterfaceSize());
     if (import.meta.env.PROD && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(console.error);
     }
