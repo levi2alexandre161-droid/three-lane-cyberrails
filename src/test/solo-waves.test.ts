@@ -12,7 +12,7 @@ import {
   step,
   type SimState,
 } from "../game/sim/sim";
-import { MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
+import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
 
 function course() {
   const s = createSoloSim(1);
@@ -126,6 +126,28 @@ describe("pista mista nas partidas Solo", () => {
 });
 
 describe("novos treinos de três fileiras", () => {
+  it.each([0.7, 1, 1.6])("afasta as barreiras apenas nas versões novas e no treino a %sx", speedMul => {
+    const position = (version: typeof SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION,
+      mode: "nocoin" | "yescoin", training = false) => {
+      const s = createSoloSim(22, speedMul, false, false, mode, version);
+      s.solo!.mixedWave = 5;
+      if (training) s.solo!.training = "rows-bar";
+      s.nextSpawnAt = 0;
+      ticks(s, 1);
+      const gate = s.entities.find(e => e.lane === 1 && e.kind === "bar")!;
+      const ground = s.entities.filter(e => e.lane === 1 && e.kind === "coin" && e.y === undefined);
+      const arc = s.entities.filter(e => e.lane === 1 && e.kind === "coin" && e.y !== undefined);
+      return { gap: ground[2]!.z - gate.z, coins: ground.map(e => e.z), arc: arc.map(e => e.z - gate.z) };
+    };
+    const previous = position(EXPANDED_SOLO_COURSE_VERSION, "yescoin");
+    const current = position(SOLO_COURSE_VERSION, "yescoin");
+    expect(current.gap).toBeGreaterThan(previous.gap);
+    expect(current.coins).toEqual(previous.coins);
+    expect(current.arc).toEqual(previous.arc);
+    expect(position(SOLO_COURSE_VERSION, "nocoin")).toEqual(current);
+    expect(position(EXPANDED_SOLO_COURSE_VERSION, "nocoin", true)).toEqual(current);
+  });
+
   it.each([0.7, 1, 1.6])("permite a Nerdola com um pulo só a %sx, inclusive a 30 FPS", speedMul => {
     for (const time of [0, 120]) for (const fps of [30, 60, 144]) {
       const dt = 1 / fps;
@@ -180,7 +202,7 @@ describe("novos treinos de três fileiras", () => {
         expect(gate.z).toBeLessThan(ground[2]!.z);
         expect(high).toHaveLength(3);
         expect(high[1]!.z).toBe(gate.z);
-        expect((ground[2]!.z - gate.z) / s.speed).toBeLessThan(0.29);
+        expect((ground[2]!.z - gate.z) / s.speed).toBeLessThan(0.33);
         expect(high[1]!.y! - COIN_R).toBeGreaterThan(BAR_BOTTOM + 1);
         expect(high[0]!.y).toBe(high[2]!.y);
         expect(high[0]!.y).toBeLessThan(high[1]!.y!);
@@ -217,7 +239,7 @@ describe("novos treinos de três fileiras", () => {
         return { clear, jumped, slid };
       }
       expect(attempt(0), `tempo inicial ${time}`).toEqual({ clear: true, jumped: true, slid: true });
-      expect(attempt(0.20).clear, `tempo inicial ${time}, após hesitar`).toBe(false);
+      expect(attempt(0.24).clear, `tempo inicial ${time}, após hesitar`).toBe(false);
       expect(attempt(Infinity).clear, `tempo inicial ${time}, só pulando`).toBe(false);
     }
   });

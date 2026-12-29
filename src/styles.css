@@ -333,23 +333,29 @@
 .solo-pause, .clean-game .rail-dock :is(button,select), .clean-game .rail-dock > a { min-block-size: 44px; }
 .rail-near-miss { font-size: .8125rem; }
 
-.rail-menu {
+.rail-lobby > .rail-stage {
+  position: fixed;
+  z-index: -1;
+  pointer-events: none;
+}
+.rail-menu,
+.rail-duel-lobby {
   --edge: clamp(8px, 2vw, 28px);
-  --top: max(var(--edge), env(safe-area-inset-top));
-  --bottom: max(var(--edge), env(safe-area-inset-bottom));
-  position:absolute; inset:0; display:grid;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  padding-block: max(var(--edge), env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-bottom));
+  padding-inline: max(var(--edge), env(safe-area-inset-left)) max(var(--edge), env(safe-area-inset-right));
+}
+.rail-menu {
+  display: grid;
   grid-template:
     "header header header" auto
     "left . right" minmax(max-content,1fr)
     "dock dock dock" auto / auto minmax(0,1fr) auto;
-  overflow: hidden auto;
-  overscroll-behavior-y:contain;
-  scroll-padding-block: var(--top) var(--bottom);
-  padding-block: var(--top) var(--bottom);
-  padding-inline: max(var(--edge), env(safe-area-inset-left)) max(var(--edge), env(safe-area-inset-right));
   gap: 6px;
   background:linear-gradient(#060518cf, transparent 24%, transparent 68%, #060518cf);
 }
+.rail-duel-lobby { --edge: 1rem; }
 .rail-header {
   grid-area: header;
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:.375rem;

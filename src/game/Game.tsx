@@ -5,12 +5,12 @@ import { MomentsGallery } from "@/components/MomentsGallery";
 import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs, type YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
-import { SOLO_COURSE_VERSION, soloCourseVersion, DUEL_TICK, expandedSection, type SetpieceKind, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
+import { SOLO_COURSE_VERSION, soloCourseVersion, DUEL_TICK, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Users, Swords, CircleHelp, Camera, Compass, Film,
+  Users, Swords, CircleHelp, Camera, Film,
   Volume2,
   VolumeX,
   Pause,
@@ -55,7 +55,7 @@ import { PlayerNickname } from "@/components/PlayerNickname";
 import { SuggestionBox } from "@/components/CommunityTools";
 import { canRetryRun, flushPendingRuns, queueRun, sendPendingRun } from "@/lib/run-outbox";
 import { RankDisplay, type RankedProfile } from "./RankDisplay";
-import GameCanvas, { type CaptureRequest, type ExploreCamera, type Phase } from "./scene/GameCanvas";
+import GameCanvas, { type CaptureRequest, type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
 import { useOnlinePresence } from "./online/OnlinePresence";
@@ -81,7 +81,6 @@ import {
   type SimState,
   type SoloCoinMode,
   TRAINING_LABELS,
-  placeCourseSection,
   type TrainingMode,
 } from "./sim/sim";
 
@@ -261,9 +260,6 @@ export function Game() {
   const playback=useRef<{frames:SimState[]; original:SimState; cursor:number; time:number}|null>(null);
   const capture = useRef<CaptureRequest["current"]>(null);
   const [capturing,setCapturing]=useState(false);
-  const exploreCamera=useRef<ExploreCamera>({x:0,z:7,heading:0});
-  const exploreDrag=useRef<{id:number;x:number;y:number}|null>(null);
-  const [visit,setVisit]=useState<SetpieceKind>("station");
   const precisionStatus=useRef<HTMLSpanElement>(null);
   const coinReplay = useRef<YesCoinRecorder | null>(null);
   const duelClock = useRef({ elapsed: 0, pending: [] as Action[] });
@@ -359,26 +355,6 @@ export function Game() {
       ).finally(()=>setCapturing(false));
     };
   }
-  function visitScenery(kind:SetpieceKind) {
-    const state=createSim(1);
-    placeCourseSection(state,expandedSection(kind,false,16));
-    for(const entity of state.entities) entity.z+=102;
-    for(const marker of state.scenery ?? []) marker.at-=102;
-    sim.current=state;
-    exploreCamera.current={x:0,z:7,heading:0};
-    setVisit(kind);
-    setPhase("explore");
-  }
-  const lookAround = useCallback((command:"left"|"right"|"forward"|"back")=>{
-    const view=exploreCamera.current;
-    if (command==="left" || command==="right") view.heading+=command==="left"?-.2:.2;
-    else {
-      const move=command==="forward"?2:-2;
-      view.z=Math.max(-48,Math.min(9,view.z-Math.cos(view.heading)*move));
-      view.x=Math.max(-5,Math.min(5,view.x+Math.sin(view.heading)*move));
-    }
-  },[]);
-
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
     solo.current = null;
@@ -774,12 +750,6 @@ export function Game() {
     const down = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (phaseRef.current === "explore") {
-        const action = KEYS[e.code];
-        if (e.code === "Escape") setPhase("menu");
-        else if (action) { e.preventDefault(); lookAround(action==="jump"?"forward":action==="slide"?"back":action); }
-        return;
-      }
       if (phaseRef.current === "replay") {
         if (e.code === "Escape") stopReplay();
         return;
@@ -861,7 +831,7 @@ export function Game() {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound, useBoard, lookAround, stopReplay]);
+  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound, useBoard, stopReplay]);
 
   const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold, !!hudSelection);
 
@@ -880,7 +850,7 @@ export function Game() {
 
   return (
     <div
-      className={`clean-game fixed inset-0 overflow-hidden select-none ${phase === "menu" ? "h-dvh touch-pan-y" : "touch-none"}`}
+      className={`clean-game select-none ${phase === "menu" ? "rail-lobby relative isolate" : "fixed inset-0 overflow-hidden touch-none"}`}
       {...swipeHandlers}
     >
       <div ref={animeAnnouncement} hidden role="status" className="pointer-events-none absolute inset-x-4 top-32 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-center text-sm text-amber-100" />
@@ -897,7 +867,6 @@ export function Game() {
         runnerStyle={runnerStyle}
         victory={!!result?.newRecord || !!(duel.code && result && duelResult(result.ms,duel.opponentState?.score ?? 0,!!duel.opponentState?.finished)==="win")}
         replayFrame={replayFrame}
-        exploreCamera={exploreCamera}
         capture={capture}
         coinReplay={coinReplay}
         {...(duel.code && sim.current.course ? { rankedStep: stepDuel } : {})}
@@ -926,37 +895,6 @@ export function Game() {
         <span className="clear-panel rounded-md px-3 py-2 text-sm">Repetição</span>
         <Button variant="secondary" onClick={stopReplay}>Pular</Button>
       </div>}
-      {phase === "explore" && <section aria-label="Exploração do mapa" className="absolute inset-0 z-20 flex flex-col justify-between p-3 touch-none"
-        onPointerDown={event=>{
-          if ((event.target as Element).closest("button,select")) return;
-          exploreDrag.current={id:event.pointerId,x:event.clientX,y:event.clientY};
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event=>{
-          const drag=exploreDrag.current;
-          if (!drag || drag.id!==event.pointerId) return;
-          exploreCamera.current.heading+=(drag.x-event.clientX)*.013;
-          exploreCamera.current.z=Math.min(9,Math.max(-48,exploreCamera.current.z+(event.clientY-drag.y)*.045));
-          drag.x=event.clientX;drag.y=event.clientY;
-        }}
-        onPointerUp={()=>{exploreDrag.current=null;}} onPointerCancel={()=>{exploreDrag.current=null;}}>
-        <div className="clear-panel flex flex-wrap items-center justify-between gap-2 rounded-lg p-2">
-          <label className="grid gap-1 text-xs">Local para explorar
-            <select className="min-h-11 rounded-md bg-background px-2 text-sm" value={visit}
-              onChange={event=>visitScenery(event.currentTarget.value as SetpieceKind)}>
-              <option value="station">Estação</option><option value="crossing">Trilhos cruzados</option>
-              <option value="lift">Plataforma elevatória</option><option value="secret">Passagem</option>
-              <option value="ocean">Ponte sobre o mar</option><option value="hologram">Trem holográfico</option>
-            </select>
-          </label>
-          <Button variant="secondary" onClick={()=>setPhase("menu")}>Voltar ao menu</Button>
-        </div>
-        <div className="mx-auto grid grid-cols-4 gap-1.5">
-          {([["left","←","Olhar para a esquerda"],["forward","↑","Avançar"],["back","↓","Recuar"],["right","→","Olhar para a direita"]] as const).map(([direction,label,name])=>
-            <Button key={direction} aria-label={name} className="min-h-11 min-w-11" variant="secondary" onClick={()=>lookAround(direction)}>{label}</Button>)}
-        </div>
-      </section>}
-
       {(phase === "launch" || phase === "defeat") && (
         <Button type="button" variant="secondary"
           className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-20 min-h-11"
@@ -1067,8 +1005,8 @@ export function Game() {
         </div>}
 
       {/* MENU */}
-      {phase === "menu" && (
-        <main aria-label="Lobby do Cyber Rails" className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
+      {phase === "menu" && !duel.code && (
+        <main aria-label="Lobby do Cyber Rails" className="rail-menu">
           <header className="rail-header">
             <div className="rail-brand">
               <Logo />
@@ -1257,16 +1195,15 @@ export function Game() {
                 </div>
               ) : <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />}
 
-            {!duel.code && <div className="rail-social grid grid-cols-2 gap-2">
-              <Button variant="secondary" onClick={()=>visitScenery("station")}><Compass /> Explorar</Button>
+            <div className="rail-social grid grid-cols-2 gap-2 [&>button]:col-start-2">
               <MomentsGallery uid={user?.id} />
-            </div>}
+            </div>
           </footer>
         </main>
       )}
 
       {/* PAUSE */}
-      {duel.code && phase === "menu" && <div className="absolute inset-0 z-20 grid place-items-center bg-background/65 p-4 touch-pan-y">
+      {duel.code && phase === "menu" && <div className="rail-duel-lobby grid place-items-center bg-background/65">
         <section className="clear-panel w-full max-w-sm space-y-4 p-6 text-center" aria-label="Lobby do duelo">
           <h2 className="text-2xl font-bold">Sala {duel.code}</h2>
           <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(duel.code!).then(() => toast.success("Código copiado!")).catch(() => toast.error("Não foi possível copiar."))}>Copiar código da sala</Button>

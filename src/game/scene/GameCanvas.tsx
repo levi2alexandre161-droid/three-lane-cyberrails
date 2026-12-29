@@ -41,8 +41,7 @@ import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, s
 import type { Insignia } from "@/lib/insignias";
 
 
-export type Phase = "menu" | "launch" | "running" | "paused" | "defeat" | "sinking" | "over" | "replay" | "explore";
-export type ExploreCamera = { x:number; z:number; heading:number };
+export type Phase = "menu" | "launch" | "running" | "paused" | "defeat" | "sinking" | "over" | "replay";
 export type CaptureRequest = { current: ((photo: Blob | null) => void) | null };
 
 interface Shared {
@@ -59,7 +58,6 @@ interface Shared {
   runnerStyle?: RunnerStyle;
   victory?: boolean;
   replayFrame?: (dt:number) => void;
-  exploreCamera?: { current: ExploreCamera };
   capture?: CaptureRequest;
 }
 
@@ -97,7 +95,7 @@ function Stepper({
   trail,
   rank,
   factor,
-  title, rankedStep, coinReplay, runnerStyle, victory, replayFrame, exploreCamera,
+  title, rankedStep, coinReplay, runnerStyle, victory, replayFrame,
   hideCosmetics,
   cameraShake,
 }: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
@@ -139,14 +137,6 @@ function Stepper({
     const dt = Math.min(deltaRaw, 0.05);
     if (phase.current === "replay") replayFrame?.(dt);
     const s = sim.current;
-    if (phase.current === "explore" && exploreCamera) {
-      const view = exploreCamera.current;
-      if (player.current) player.current.visible = false;
-      camera.position.set(view.x, 2.4, view.z);
-      LOOK.set(view.x + Math.sin(view.heading) * 10, 2.1, view.z - Math.cos(view.heading) * 10);
-      camera.lookAt(LOOK);
-      return;
-    }
     if (phase.current === "running") {
       const replay = coinReplay?.current;
       if (!rankedStep && !replay) for (const a of actions.current) {
@@ -534,7 +524,7 @@ export default function GameCanvas(
   const precision = useRef<HTMLSpanElement>(null);
   const eventClock = useMemo(() => createEventClock(1), []);
   return (
-    <div ref={wrap} className="absolute inset-0">
+    <div ref={wrap} className="rail-stage absolute inset-0">
       <Canvas
         shadows={false}
         dpr={low || reduced ? 1 : [0.7, quality === "Alta" ? 1.5 : 1.35]}
@@ -550,7 +540,7 @@ export default function GameCanvas(
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
         <Entities sim={props.sim} map={props.map} low={low} detailed={quality === "Alta" && !low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
-        {(props.sim.current.course || props.sim.current.solo?.training==="precision" || props.phase.current==="explore") && <TrackSignals sim={props.sim} />}
+        {(props.sim.current.course || props.sim.current.solo?.training==="precision") && <TrackSignals sim={props.sim} />}
         <NearMiss sim={props.sim} phase={props.phase} label={precision} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}

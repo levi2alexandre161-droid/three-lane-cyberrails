@@ -1,5 +1,5 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, gateLift, liftHeight, nextCourseSection, sidingOffset, validSection,
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, gateLift, liftHeight, nextCourseSection, sidingOffset, validSection,
   type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion, type Setpiece } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
@@ -117,6 +117,7 @@ interface SoloState {
   mixedWave?: number;
   oncomingWaves?: true;
   expanded?: number;
+  spacedRowBarriers?: true;
   precisionEnd?: number;
   precisionMisses?: number;
   precisionPassed?: number;
@@ -210,14 +211,14 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
 }
 
 export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
-  const mixed = version === MIXED_SOLO_COURSE_VERSION || version === ONCOMING_SOLO_COURSE_VERSION || version === SOLO_COURSE_VERSION;
   return {
-    ...createSim(seed, speedMul, mixed ? COURSE_VERSION : version),
+    ...createSim(seed, speedMul, version === 1 ? 1 : COURSE_VERSION),
     solo: {
       ...(coinMode ? { coinMode } : {}),
-      ...(mixed ? { mixedWave: 0 } : {}),
-      ...(version === SOLO_COURSE_VERSION || version === ONCOMING_SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
-      ...(version === SOLO_COURSE_VERSION ? { expanded: 0 } : {}),
+      ...(version >= MIXED_SOLO_COURSE_VERSION ? { mixedWave: 0 } : {}),
+      ...(version >= ONCOMING_SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
+      ...(version >= EXPANDED_SOLO_COURSE_VERSION ? { expanded: 0 } : {}),
+      ...(version === SOLO_COURSE_VERSION ? { spacedRowBarriers: true } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -838,7 +839,9 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
 function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
   const spacing = 1.35;
   // Size the transition in seconds so a quick dive works even at high speed.
-  const barZ = SPAWN_Z - spacing * 2 - Math.max(speed * 0.24, 2.3);
+  const spaced = s.solo?.spacedRowBarriers || s.solo?.training;
+  const barGap = spaced ? Math.max(speed * 0.28, 2.6) : Math.max(speed * 0.24, 2.3);
+  const barZ = SPAWN_Z - spacing * 2 - barGap;
   for (let lane = 0; lane < LANES.length; lane++) {
     const ground = s.nextId;
     for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * spacing, COIN_R * 2, 0, ground, 0);

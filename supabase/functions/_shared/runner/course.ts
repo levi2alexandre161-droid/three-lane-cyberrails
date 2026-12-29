@@ -3,10 +3,11 @@ export const COURSE_VERSION = 2;
 export const courseVersion = (value: unknown): CourseVersion => value === 2 ? 2 : 1;
 export const MIXED_SOLO_COURSE_VERSION = 3;
 export const ONCOMING_SOLO_COURSE_VERSION = 4;
-export const SOLO_COURSE_VERSION = 5;
-export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
+export const EXPANDED_SOLO_COURSE_VERSION = 5;
+export const SOLO_COURSE_VERSION = 6;
+export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
 export const soloCourseVersion = (value: unknown): SoloCourseVersion =>
-  value === SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
+  value === SOLO_COURSE_VERSION || value === EXPANDED_SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
 export const DUEL_TICK = 1 / 60;
 
 type Pattern = "straight" | "siding" | "fork" | "steps" | "gates" | "slalom" | "yard";
