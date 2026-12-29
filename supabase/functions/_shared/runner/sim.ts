@@ -1,5 +1,5 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, SOLO_COURSE_VERSION, gateLift, nextCourseSection, sidingOffset,
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, gateLift, nextCourseSection, sidingOffset,
   type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
@@ -114,6 +114,7 @@ interface SoloState {
   training?: TrainingMode;
   trainingWave?: number;
   mixedWave?: number;
+  oncomingWaves?: true;
   boardUsed: boolean;
   boardUntil: number;
   rocketUntil: number;
@@ -200,12 +201,13 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
 }
 
 export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
-  const mixed = version === SOLO_COURSE_VERSION;
+  const mixed = version === MIXED_SOLO_COURSE_VERSION || version === SOLO_COURSE_VERSION;
   return {
     ...createSim(seed, speedMul, mixed ? COURSE_VERSION : version),
     solo: {
       ...(coinMode ? { coinMode } : {}),
       ...(mixed ? { mixedWave: 0 } : {}),
+      ...(version === SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -458,7 +460,30 @@ function spawnCourse(s: SimState, course: Course) {
 
 const TRAINING_WAVES = ["rows", "rows-bar", "nerdola"] as const;
 const MIXED_WAVES = ["classic", "course", "rows", "course", "rows-bar", "course", "nerdola", "course"] as const;
+const MIXED_WAVES_WITH_ONCOMING = ["oncoming", ...MIXED_WAVES] as const;
 const MIXED_RECOVERY = 1.2;
+
+function spawnOncoming(s: SimState) {
+  const vz = MAX_APPROACH;
+  // Start farther away so the moving train reaches the player at the reserved wave time.
+  const eta = arrival(s, -SPAWN_Z, 0);
+  const front = SPAWN_Z - vz * (eta - s.time);
+  const back = -front + SOLO_TRAIN_LENGTH;
+  const leaves = arrival(s, back + PLAYER_HALF_D, vz);
+  const lanes = [0, 1, 2].filter(lane =>
+    barrierGap(nearestBarrier(s, lane, front, true), front) > vz * (leaves - s.time));
+  if (!lanes.length) {
+    s.nextSpawnAt = s.distance + s.speed * 0.15;
+    return;
+  }
+  const lane = lanes[Math.floor(rand(s) * lanes.length)]!;
+  add(s, "train", lane, front - SOLO_TRAIN_LENGTH / 2, SOLO_TRAIN_LENGTH, vz);
+  // The next row must spawn behind the train and leave time to recover after it passes.
+  const tailAtSpawn = arrival(s, back + SPAWN_Z, vz);
+  const clearance = back + SPAWN_Z - vz * (tailAtSpawn - s.time);
+  const depth = back + SPAWN_Z - vz * (leaves - s.time);
+  s.nextSpawnAt = s.distance + Math.max(clearance + 1, depth + speedAt(s, leaves) * MIXED_RECOVERY);
+}
 
 function spawnNamedWave(s: SimState, wave: Exclude<TrainingMode, "mixed">, recovery: number) {
   const first = s.entities.length;
@@ -475,9 +500,11 @@ function spawnMixedSolo(s: SimState, solo: SoloState, course: Course, index: num
     spawnSolo(s, solo);
     return;
   }
-  const wave = MIXED_WAVES[index % MIXED_WAVES.length]!;
+  const waves = solo.oncomingWaves ? MIXED_WAVES_WITH_ONCOMING : MIXED_WAVES;
+  const wave = waves[index % waves.length]!;
   const firstId = s.nextId;
-  if (wave === "course") spawnCourse(s, course);
+  if (wave === "oncoming") spawnOncoming(s);
+  else if (wave === "course") spawnCourse(s, course);
   else if (wave === "classic") spawnSolo(s, solo);
   else spawnNamedWave(s, wave, MIXED_RECOVERY);
   if (s.nextId !== firstId) solo.mixedWave = index + 1;
@@ -840,11 +867,12 @@ function spawnSoftRow(s: SimState): void {
 }
 
 // The track scrolls equally for every object. Only the train's own travel closes this gap.
-function nearestBarrier(s: SimState, lane: number, front: number) {
+function nearestBarrier(s: SimState, lane: number, front: number, includeMovingGates = false) {
   let barrier: Entity | undefined;
   let gap = Infinity;
   for (const e of s.entities) {
-    if (e.y || e.lane !== lane || (e.kind !== "barrier" && e.kind !== "bar")) continue;
+    if (e.lane !== lane || (e.kind !== "barrier" && e.kind !== "bar")) continue;
+    if (e.y && !(includeMovingGates && (e.movesVertically || e.signalGate))) continue;
     const distance = e.z - e.len / 2 - front;
     if (distance >= -1e-8 && distance < gap) {
       gap = Math.max(0, distance);

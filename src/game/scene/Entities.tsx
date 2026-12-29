@@ -240,8 +240,10 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
         const end = e.z + e.len / 2;
-        if (e.platform !== "white-low" && (e.vz > 0 || !!e.fromSiding) && end < 0) approaching |= 1 << e.lane;
-        if (e.fromSiding && e.railOffset && end < 0) merging |= 1 << e.lane;
+        if (e.platform !== "white-low" && end < 0) {
+          if (e.fromSiding) merging |= 1 << e.lane;
+          else if (e.vz > 0) approaching |= 1 << e.lane;
+        }
         // Include the ramp, warning marker, roof and the edges of the contact shadow.
         bounds.min.set(x - 1.2, Math.min(0, y), e.z - e.len / 2 - 0.4);
         bounds.max.set(x + 1.2, y + TRAIN_H + 0.3, end + (e.ramp ?? 0) + 0.4);
@@ -371,11 +373,12 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
     const strips = warnings.current?.children;
     if (strips) for (let lane = 0; lane < strips.length; lane++) {
       const strip = strips[lane] as Mesh<PlaneGeometry, MeshBasicMaterial>;
-      strip.visible = !s.dead && !!(approaching & (1 << lane));
+      const oncoming = (approaching & (1 << lane)) !== 0;
+      strip.visible = !s.dead && !!((approaching | merging) & (1 << lane));
       if (strip.visible) {
-        strip.material.color.setHex(merging & (1 << lane) ? 0xffb62e : 0xff1010);
-        strip.material.opacity = s.course ? 0.19 + 0.09 * Math.cos(s.time * Math.PI * 3)
-          : 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4);
+        strip.material.color.setHex(oncoming ? 0xff1010 : 0xffb62e);
+        strip.material.opacity = oncoming ? 0.38 + 0.28 * Math.cos(s.time * Math.PI * 4)
+          : 0.19 + 0.09 * Math.cos(s.time * Math.PI * 3);
       }
     }
     if (blueRamps.current) {

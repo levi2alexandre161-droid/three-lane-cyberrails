@@ -12,7 +12,7 @@ import {
   step,
   type SimState,
 } from "../game/sim/sim";
-import { SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
+import { MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
 
 function course() {
   const s = createSoloSim(1);
@@ -31,7 +31,7 @@ function ticks(s: SimState, n: number) {
 describe("pista mista nas partidas Solo", () => {
   it.each([0.7, 1, 1.6])("mistura as burlas e os trechos novos com espaço de reação a %sx", speedMul => {
     for (let seed = 1; seed <= 24; seed++) {
-      const s = createSoloSim(seed, speedMul, false, false, "nocoin", SOLO_COURSE_VERSION);
+      const s = createSoloSim(seed, speedMul, false, false, "nocoin", MIXED_SOLO_COURSE_VERSION);
       s.solo!.trackVariations = true;
       const kinds = new Set<string>();
       const groups = new Map<number, number>();
@@ -71,6 +71,32 @@ describe("pista mista nas partidas Solo", () => {
         s.dizzyUntil = s.boostUntil = 0;
       }
       expect([...kinds].sort(), `seed ${seed}`).toEqual(["fork", "gates", "nerdola", "rows", "rows-bar", "siding", "steps"]);
+    }
+  });
+
+  it.each([0.7, 1, 1.6])("faz o trem de frente atravessar a pista a %sx sem parar nem sair dos trilhos", speedMul => {
+    for (const mode of ["nocoin", "yescoin"] as const) {
+      const s = createSoloSim(19, speedMul, false, false, mode, SOLO_COURSE_VERSION);
+      while (!s.entities.length) ticks(s, 1);
+      expect(s.entities).toHaveLength(1);
+      const approaching = s.entities[0]!;
+      const { id, lane, vz } = approaching;
+      expect(approaching.kind).toBe("train");
+      expect(approaching.z + approaching.len / 2).toBeLessThan(-110);
+      expect(vz).toBeGreaterThanOrEqual(12);
+      s.lane = (lane + 1) % LANES.length;
+      s.x = LANES[s.lane]!;
+      for (let frame = 0; frame < 1000 && approaching.z - approaching.len / 2 < PLAYER_HALF_D; frame++) {
+        const before = approaching.z;
+        ticks(s, 1);
+        expect(approaching.id).toBe(id);
+        expect(approaching.z - before).toBeCloseTo((s.speed + vz) / 60);
+        expect(approaching.vz).toBe(vz);
+        expect(approaching.lane).toBe(lane);
+        expect(approaching.railOffset ?? 0).toBe(0);
+      }
+      expect(approaching.z - approaching.len / 2).toBeGreaterThanOrEqual(PLAYER_HALF_D);
+      expect(s.dead).toBe(false);
     }
   });
 

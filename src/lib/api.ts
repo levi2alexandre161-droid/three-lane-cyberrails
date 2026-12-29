@@ -29,7 +29,7 @@ import { skinRow } from "@/game/catalog";
 import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
 import { runReward } from "@/game/sim/reward";
 import type { YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
-import { COURSE_VERSION, SOLO_COURSE_VERSION, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
+import { COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { auth, db, realtime } from "./firebase";
 import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
@@ -238,7 +238,7 @@ export async function startYesCoin(uid: string, mapId: string, christmas: boolea
   requireHybridUser(uid);
   type Ticket = { id: string; seed: number; speedMul: number; christmas: boolean; courseVersion?: SoloCourseVersion };
   const input = { mode: "yescoin", mapId, ...(christmas ? { christmasMap: mapId } : {}) };
-  for (const version of [SOLO_COURSE_VERSION, COURSE_VERSION, undefined]) {
+  for (const version of [SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, COURSE_VERSION, undefined]) {
     let ticket: Ticket;
     try {
       ticket = await hybridRequest<Ticket>(
