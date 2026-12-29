@@ -6,11 +6,13 @@ import {
   LANES,
   BAR_BOTTOM,
   COIN_R,
+  PLAYER_HALF_D,
   SLIDE_H,
   TRAIN_H,
   step,
   type SimState,
 } from "../game/sim/sim";
+import { SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
 
 function course() {
   const s = createSoloSim(1);
@@ -25,6 +27,77 @@ function train(s: SimState, lane: number, front: number, vz = 0) {
 function ticks(s: SimState, n: number) {
   for (let i = 0; i < n; i++) step(s, 1 / 60);
 }
+
+describe("pista mista nas partidas Solo", () => {
+  it.each([0.7, 1, 1.6])("mistura as burlas e os trechos novos com espaço de reação a %sx", speedMul => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const s = createSoloSim(seed, speedMul, false, false, "nocoin", SOLO_COURSE_VERSION);
+      s.solo!.trackVariations = true;
+      const kinds = new Set<string>();
+      const groups = new Map<number, number>();
+      let nextId = s.nextId;
+      let previousGroup = 0;
+      let lastContact = 0;
+      let group = 0;
+      for (let tick = 0; tick < 145 * 60; tick++) {
+        step(s, 1 / 60);
+        if (s.nextId !== nextId) {
+          const items = s.entities.filter(e => e.id >= nextId);
+          group++;
+          for (const e of items) groups.set(e.id, group);
+          nextId = s.nextId;
+          if (items.filter(e => e.kind === "coin" && e.y === undefined).length === 9 && !items.some(e => e.kind === "train"))
+            kinds.add(items.some(e => e.jumpableBar) ? "rows-bar" : "rows");
+          if (items.filter(e => e.platform === "white-low" && !e.ramp).length === 2) kinds.add("nerdola");
+          if (items.some(e => e.fromSiding)) kinds.add("siding");
+          if (items.some(e => e.rampBase === 0.6)) kinds.add("fork");
+          if (items.some(e => e.movesVertically)) kinds.add("gates");
+          if (items.some(e => e.signal === "jump")) kinds.add("steps");
+        }
+        for (const e of s.entities) {
+          if (e.kind === "signal" || e.kind === "token" || e.kind === "rocket" || e.airborneCoin) continue;
+          if (e.z + e.len / 2 + (e.ramp ?? 0) < -PLAYER_HALF_D || e.z - e.len / 2 > PLAYER_HALF_D) continue;
+          const currentGroup = groups.get(e.id)!;
+          if (previousGroup && currentGroup !== previousGroup) {
+            expect(currentGroup).toBeGreaterThan(previousGroup);
+            expect(s.time - lastContact).toBeGreaterThanOrEqual(0.95);
+          }
+          previousGroup = currentGroup;
+          lastContact = s.time;
+        }
+        // Scan the whole generated track independently of collisions with the idle runner.
+        s.dead = false;
+        s.cause = null;
+        s.dizzyUntil = s.boostUntil = 0;
+      }
+      expect([...kinds].sort(), `seed ${seed}`).toEqual(["fork", "gates", "nerdola", "rows", "rows-bar", "siding", "steps"]);
+    }
+  });
+
+  it("gera a mesma geometria para a mesma semente no YesCoin e no NoCoin", () => {
+    function generate(mode: "nocoin" | "yescoin") {
+      const s = createSoloSim(42, 1, false, false, mode, SOLO_COURSE_VERSION);
+      s.solo!.trackVariations = true;
+      const waves = [];
+      for (let i = 0; i < 16; i++) {
+        // Visit each spawn point with an empty approach so neither coin rule can affect generation.
+        while (s.distance < s.nextSpawnAt) {
+          step(s, 1 / 60);
+          if (s.entities.length) break;
+        }
+        waves.push(s.entities.map(e => ({
+          kind: e.kind, lane: e.lane, z: e.z, y: e.y, platform: e.platform, ramp: e.ramp,
+          fromSiding: e.fromSiding, movesVertically: e.movesVertically,
+        })));
+        s.entities.length = 0;
+      }
+      return waves;
+    }
+    const nocoin = generate("nocoin");
+    expect(nocoin.every(wave => wave.length > 0)).toBe(true);
+    expect(generate("yescoin")).toEqual(nocoin);
+  });
+});
 
 describe("novos treinos de três fileiras", () => {
   it.each([0.7, 1, 1.6])("permite a Nerdola com um pulo só a %sx, inclusive a 30 FPS", speedMul => {

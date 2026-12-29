@@ -1,7 +1,7 @@
 import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs, type YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
-import { COURSE_VERSION, courseVersion, DUEL_TICK, type CourseVersion } from "../../supabase/functions/_shared/runner/course";
+import { SOLO_COURSE_VERSION, soloCourseVersion, DUEL_TICK, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -386,7 +386,7 @@ export function Game() {
     let seed = Date.now() >>> 0;
     let speedMul = Number(map.speed_mul) || 1;
     let winter = christmas && !practice.current;
-    let version: CourseVersion = training === "off" ? COURSE_VERSION : 1;
+    let version: SoloCourseVersion = training === "off" ? SOLO_COURSE_VERSION : 1;
     const legacyYesCoin = mode === "yescoin" && !hybridEnabled;
     const onlineRun = !legacyYesCoin && !practice.current && !!user && online && navigator.onLine;
     if (onlineRun && user) {
@@ -397,7 +397,7 @@ export function Game() {
         if (mode === "yescoin") {
           const ticket = await startYesCoin(user.id, map.id, christmas);
           ({ id: receipt, seed, speedMul, christmas: winter } = ticket);
-          version = courseVersion(ticket.courseVersion);
+          version = soloCourseVersion(ticket.courseVersion);
         } else receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
       } catch (error) {
         practice.current = wasPractice;
@@ -422,7 +422,7 @@ export function Game() {
     coinReplay.current = mode === "yescoin" ? new YesCoinRecorder() : null;
     sim.current = mode === "yescoin"
       ? createYesCoinSim(seed, speedMul, winter, version)
-      : createSoloSim(seed, speedMul, training === "off", winter, "nocoin");
+      : createSoloSim(seed, speedMul, training === "off", winter, "nocoin", version);
     if (sim.current.solo) sim.current.solo.trackVariations = true;
     if (training !== "off" && sim.current.solo) {
       sim.current.solo.training = training;

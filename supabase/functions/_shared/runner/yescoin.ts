@@ -1,5 +1,5 @@
 import { activateBoard, applyAction, createSoloSim, step, type Action, type SimState } from "./sim.ts";
-import type { CourseVersion } from "./course.ts";
+import type { SoloCourseVersion } from "./course.ts";
 
 export type YesCoinAction = Action | "board";
 export type YesCoinReplay = { ticks: number; moves: string };
@@ -11,7 +11,7 @@ const maxTicks = 60 * 60 * 60 * 4;
 const moveWidth = 6;
 export const YESCOIN_MAX_MOVES_LENGTH = 96_000;
 
-export function createYesCoinSim(seed: number, speedMul: number, christmas: boolean, version: CourseVersion = 1) {
+export function createYesCoinSim(seed: number, speedMul: number, christmas: boolean, version: SoloCourseVersion = 1) {
   const state = createSoloSim(seed, speedMul, true, christmas, "yescoin", version);
   state.solo!.trackVariations = true;
   return state;
@@ -68,7 +68,7 @@ export function isYesCoinReplay(value: unknown): value is YesCoinReplay {
     /^(?:[0-9a-z]{5}[0-4])*$/.test(moves);
 }
 
-export function replayYesCoin(seed: number, speedMul: number, christmas: boolean, { ticks, moves }: YesCoinReplay, version: CourseVersion = 1) {
+export function replayYesCoin(seed: number, speedMul: number, christmas: boolean, { ticks, moves }: YesCoinReplay, version: SoloCourseVersion = 1) {
   const state = createYesCoinSim(seed, speedMul, christmas, version);
   let offset = 0;
   let nextTick = moves ? parseInt(moves.slice(0, moveWidth - 1), 36) : Infinity;

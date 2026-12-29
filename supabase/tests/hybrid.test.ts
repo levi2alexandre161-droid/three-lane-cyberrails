@@ -5,7 +5,7 @@ import { handler } from "../functions/cyberrails-api/index.ts";
 import { botTick, encodeMove, ENDURANCE_BOT_VERSION, LEGACY_SKILLED_BOT_VERSION, rankIndex, RANKED_HZ, RANKED_LIMIT, rankedLimit, recordedMove, selectEnduranceRival, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
-import type { CourseVersion } from "../functions/_shared/runner/course.ts";
+import { SOLO_COURSE_VERSION, type CourseVersion, type SoloCourseVersion } from "../functions/_shared/runner/course.ts";
 import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
@@ -645,7 +645,7 @@ Deno.test(
       const sourceUid = "coin-check";
       const otherUid = "coin-other";
       for (const uid of [sourceUid, otherUid]) await call(uid, "profile.ensure");
-      const prepareCoinRun = async (uid: string, seed: number, track: CourseVersion = 1) => {
+      const prepareCoinRun = async (uid: string, seed: number, track: SoloCourseVersion = 1) => {
         const run = await call(uid, "run.start", { ...admission, courseVersion: track });
         assert(Number.isSafeInteger(run.seed) && run.speedMul === 1 && !run.christmas);
         assert.equal(run.courseVersion, track);
@@ -687,6 +687,12 @@ Deno.test(
       const modern = await prepareCoinRun(sourceUid, 3, 2);
       await call(sourceUid, "run.finish", { ...modern.input, replay: { ...modern.input.replay, ticks: modern.input.replay.ticks - 1 } }, 409);
       assert.equal((await call(sourceUid, "run.finish", modern.input)).yescoin_collected, modern.score);
+      const mixed = await prepareCoinRun(sourceUid, 3, SOLO_COURSE_VERSION);
+      await call(sourceUid, "run.start", { ...admission, courseVersion: SOLO_COURSE_VERSION + 1 }, 400);
+      await call(sourceUid, "run.finish", { ...mixed.input, replay: { ...mixed.input.replay, ticks: mixed.input.replay.ticks - 1 } }, 409);
+      const mixedFinish = await call(sourceUid, "run.finish", mixed.input);
+      assert.equal(mixedFinish.yescoin_collected, mixed.score);
+      assert.deepEqual(await call(sourceUid, "run.finish", mixed.input), mixedFinish);
 
       const legacyQueue = await call(sourceUid, "ranked.start", { mode: "online" });
       const modernQueue = await call(otherUid, "ranked.start", { mode: "online", courseVersion: 2 });

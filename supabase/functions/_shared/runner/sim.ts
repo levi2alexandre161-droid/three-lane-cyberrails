@@ -1,6 +1,6 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, LOW_DECK, gateLift, nextCourseSection, sidingOffset,
-  type Course, type CourseSection, type CourseVersion, type SignalRole } from "./course.ts";
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, SOLO_COURSE_VERSION, gateLift, nextCourseSection, sidingOffset,
+  type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
 // The player stays at z = 0 and runs toward -z; everything else moves toward +z.
@@ -113,6 +113,7 @@ interface SoloState {
   nerdolaTraining?: boolean;
   training?: TrainingMode;
   trainingWave?: number;
+  mixedWave?: number;
   boardUsed: boolean;
   boardUntil: number;
   rocketUntil: number;
@@ -198,11 +199,13 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
   };
 }
 
-export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: CourseVersion = 1): SimState {
+export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
+  const mixed = version === SOLO_COURSE_VERSION;
   return {
-    ...createSim(seed, speedMul, version),
+    ...createSim(seed, speedMul, mixed ? COURSE_VERSION : version),
     solo: {
       ...(coinMode ? { coinMode } : {}),
+      ...(mixed ? { mixedWave: 0 } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -453,17 +456,39 @@ function spawnCourse(s: SimState, course: Course) {
   s.nextSpawnAt = s.distance + section.depth + section.recovery;
 }
 
+const TRAINING_WAVES = ["rows", "rows-bar", "nerdola"] as const;
+const MIXED_WAVES = ["classic", "course", "rows", "course", "rows-bar", "course", "nerdola", "course"] as const;
+const MIXED_RECOVERY = 1.2;
+
+function spawnNamedWave(s: SimState, wave: Exclude<TrainingMode, "mixed">, recovery: number) {
+  const first = s.entities.length;
+  const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
+  if (wave === "nerdola") spawnLowPlatforms(s, speed);
+  else spawnThreeRows(s, speed, wave === "rows-bar");
+  const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + SPAWN_Z));
+  s.nextSpawnAt = s.distance + depth + Math.max(8, speed * recovery);
+}
+
+function spawnMixedSolo(s: SimState, solo: SoloState, course: Course, index: number) {
+  // Finish linked classic rows before switching to a new section.
+  if (solo.follow.length) {
+    spawnSolo(s, solo);
+    return;
+  }
+  const wave = MIXED_WAVES[index % MIXED_WAVES.length]!;
+  const firstId = s.nextId;
+  if (wave === "course") spawnCourse(s, course);
+  else if (wave === "classic") spawnSolo(s, solo);
+  else spawnNamedWave(s, wave, MIXED_RECOVERY);
+  if (s.nextId !== firstId) solo.mixedWave = index + 1;
+}
+
 function spawnSolo(s: SimState, solo: SoloState) {
   const training = solo.training ?? (solo.nerdolaTraining ? "nerdola" : undefined);
   if (training) {
-    const first = s.entities.length;
-    const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
-    const wave = training === "mixed" ? (["rows", "rows-bar", "nerdola"] as const)[(solo.trainingWave ?? 0) % 3] : training;
+    const wave = training === "mixed" ? TRAINING_WAVES[(solo.trainingWave ?? 0) % TRAINING_WAVES.length]! : training;
     solo.trainingWave = (solo.trainingWave ?? 0) + 1;
-    if (wave === "nerdola") spawnLowPlatforms(s, speed);
-    else spawnThreeRows(s, speed, wave === "rows-bar");
-    const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + SPAWN_Z));
-    s.nextSpawnAt = s.distance + depth + Math.max(8, speed * 0.9);
+    spawnNamedWave(s, wave, 0.9);
     return;
   }
   // A row can need three slots of either barrier type. Never spawn invisible hazards.
@@ -481,7 +506,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   const eta = arrival(s, -SPAWN_Z, 0);
   const speed = speedAt(s, eta + 1);
   pruneWindows(s);
-  const nerdolaDue = s.time >= (solo.nextNerdolaAt ?? 20) && !solo.follow.length &&
+  const nerdolaDue = solo.mixedWave === undefined && s.time >= (solo.nextNerdolaAt ?? 20) && !solo.follow.length &&
     availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null;
   const special =
     nerdolaDue || solo.follow.length > 0 ||
@@ -543,7 +568,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   if (special) s.windows.push({ a: eta, b: exit, lanes: [] });
   // A full jump after a forced dodge, a lane change after an open row.
   const oneLane = blocked === 1 || blocked === 2 || blocked === 4;
-  const reaction = blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
+  const reaction = solo.mixedWave !== undefined ? MIXED_RECOVERY : blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
   // Leave enough distance that even the fastest oncoming train cannot catch
   // this row before the row is recycled behind the camera.
   const clearance = (DESPAWN_Z * MAX_APPROACH) / (speed + MAX_APPROACH) + 0.5;
@@ -552,7 +577,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   s.nextSpawnAt = Math.max(s.nextSpawnAt, s.distance + interval);
 
   // Use a free rail for a classic trio while the train traverses the spawn plane.
-  if (approaching && interval - depth > speed * 1.65 + 4) {
+  if (solo.mixedWave === undefined && approaching && interval - depth > speed * 1.65 + 4) {
     const free = [0, 1, 2].filter((lane) => !(approaching & (1 << lane)));
     const lane = free[Math.floor(rand(s) * free.length)]!;
     solo.infill = { at: s.distance + (interval + depth) / 2 - 1.5 * COIN_SPACING, lane };
@@ -616,7 +641,7 @@ export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
   }
   const line = s.nextId;
   let middleScale = 1;
-  if (s.solo?.coinMode === "nocoin") {
+  if (s.solo?.coinMode === "nocoin" || s.solo?.mixedWave !== undefined) {
     // Shorten the center row while keeping every coin. Budget for the hitbox edges and a 30 FPS input frame.
     const middleSpan = Math.floor((length - 0.6 + COIN_SPACING) / COIN_SPACING) * COIN_SPACING;
     const jumpSpan = crossingSpeed * 0.46 - 2 * (COIN_R + PLAYER_HALF_D);
@@ -1158,7 +1183,9 @@ function advance(s: SimState, dt: number): void {
     delete s.solo.infill;
   }
   if (s.distance >= s.nextSpawnAt) {
-    if (s.course && !solo?.training) spawnCourse(s, s.course);
+    if (solo?.training || solo?.nerdolaTraining) spawnSolo(s, solo);
+    else if (s.course && solo?.mixedWave !== undefined) spawnMixedSolo(s, solo, s.course, solo.mixedWave);
+    else if (s.course) spawnCourse(s, s.course);
     else if (solo) spawnSolo(s, solo);
     else spawnClassic(s);
   }
