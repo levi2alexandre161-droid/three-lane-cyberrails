@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Copy, Users, Swords } from "lucide-react";
 import { toast } from "sonner";
@@ -12,7 +13,7 @@ import { ensureSocial, watchFriends, sendFriend, answerFriend, readSocial, invit
 import { createRoom, joinRoom } from "./rooms";
 import type { FriendRequest, SocialProfile } from "./types";
 import { DuelSpectator } from "./DuelSpectator";
-import { PlayersOnline } from "./PlayersOnline";
+import { OnlineInvitations } from "./OnlineInvitations";
 import { hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 
 export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; profile?: Profile; map: MapRow; openRoom: (code: string) => void }) {
@@ -27,6 +28,12 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
   const [roomCode, setRoomCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const blocked = useQuery({
+    queryKey: ["online-blocks", uid],
+    queryFn: () => hybridRequest<{ uid: string; name: string }[]>("online.blocks", {}, uid),
+    enabled: !!uid && hybridEnabled && open === "friends",
+    retry: false,
+  });
   useEffect(() => {
     if (!uid || !profile) { setSocial(null); setRequests([]); setPeople({}); setInvites([]); return; }
     let active = true;
@@ -89,11 +96,11 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
     setChallenges(items => items.filter(item => item.id !== id));
   }
   return <>
-    <div className="mt-3 grid grid-cols-2 gap-2">
+    <div className="rail-social grid grid-cols-2 gap-2">
       <Button variant="secondary" onClick={() => setOpen("friends")}><Users /> Amigos{incoming.length > 0 ? ` (${incoming.length})` : ""}</Button>
       <Button variant="secondary" onClick={() => setOpen("online")}><Swords /> Jogar Online (1v1)</Button>
     </div>
-    {uid && profile && <PlayersOnline key={uid} uid={uid}
+    {uid && profile && <OnlineInvitations key={uid} uid={uid}
       create={() => createRoom(uid, player, map)}
       openHosted={openRoom}
       enter={async code => { await enter(code); }}
@@ -128,6 +135,16 @@ export function SocialPanel({ uid, profile, map, openRoom }: { uid?: string; pro
                 </Button>
               </div>)}
             </section>}
+            {!!blocked.data?.length && <details className="space-y-2 text-sm">
+              <summary>Convites bloqueados</summary>
+              {blocked.data.map(person => <div key={person.uid} className="flex items-center justify-between gap-2">
+                {person.name}
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(async () => {
+                  await hybridRequest("online.block", { other: person.uid, enabled: false }, uid);
+                  await blocked.refetch();
+                })}>Desbloquear</Button>
+              </div>)}
+            </details>}
           </> : <>
             <div className="rounded-xl bg-muted/40 p-3 text-sm">Mapa da sua sala: <strong>{map.name}</strong></div>
             <Button variant="hero" disabled={busy} onClick={() => void act(() => create())}>Criar Sala</Button>

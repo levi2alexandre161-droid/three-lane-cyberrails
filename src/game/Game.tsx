@@ -784,7 +784,7 @@ export function Game() {
 
   return (
     <div
-      className="clean-game fixed inset-0 touch-none overflow-hidden select-none"
+      className={`clean-game fixed inset-0 overflow-hidden select-none ${phase === "menu" ? "touch-pan-y" : "touch-none"}`}
       {...swipeHandlers}
     >
       <div ref={animeAnnouncement} hidden role="status" className="pointer-events-none absolute inset-x-4 top-32 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-center text-sm text-amber-100" />
@@ -822,7 +822,7 @@ export function Game() {
         </Button>
       )}
 
-      {settings.showFps && !(creatorRun?.cleanHud && phase === "running") && (
+      {settings.showFps && phase !== "menu" && !(creatorRun?.cleanHud && phase === "running") && (
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
       )}
 
@@ -926,10 +926,11 @@ export function Game() {
       {/* MENU */}
       {phase === "menu" && (
         <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
-          <header className="rail-header flex-wrap gap-y-1.5">
-            <div>
+          <header className="rail-header">
+            <div className="rail-brand">
               <Logo />
               <div className="credit">Criado por <strong>Levi</strong> — Criador Original</div>
+              {settings.showFps && <span ref={fps} className="clear-panel mt-1 inline-block px-2 py-0.5 font-mono text-xs text-azure" />}
             </div>
             <div className={me && !stats ? "account account-profile" : "account"}>
               <div className="flex items-center justify-end gap-2">
@@ -951,10 +952,10 @@ export function Game() {
               {stats ? <span>{formatTime(stats.best)} · {stats.coins} moedas locais</span> :
                 me ? (
                   <div className="account-details">
-                    <span className="inline-flex items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}
+                    <span className="flex min-w-0 items-center gap-1"><PlayerName name={me.profile.display_name} badges={[]} showTitle={false} />{user && <PlayerInsignia uid={user.id} />}
                       {user && hybridEnabled && online && <PlayerNickname uid={user.id} name={me.profile.display_name} />}
                     </span>
-                    {rankedProfile && <RankDisplay points={rankedProfile.points} compact />}
+                    {rankedProfile && <div className="account-rank"><RankDisplay points={rankedProfile.points} compact /></div>}
                     <div className="account-stats">
                       <span>Recorde {formatTime(best)}</span>
                       <span className="flex items-center gap-1 text-gold" aria-label={`${me.profile.coins} moedas`}>
@@ -965,17 +966,17 @@ export function Game() {
                   </div>
                 ) : <span>Visitante</span>}
             </div>
-            <div className="pointer-events-none relative z-10 flex w-full justify-center">
+            <div className="rail-notice pointer-events-none flex w-full justify-center">
               <div className="clear-panel max-w-full rounded-lg px-2 py-1 text-center text-[10px] text-cyan-100">
                 <ChristmasCountdown />
               </div>
             </div>
             {announcements[0] && (
-              <div role="status" className="pointer-events-none relative z-10 mx-auto w-full max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
+              <div role="status" className="rail-notice pointer-events-none mx-auto w-full max-w-lg rounded-xl border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-center text-xs text-cyan-100">
                 <strong>{announcements[0].title}</strong>{announcements[0].body && <> · {announcements[0].body}</>}
               </div>
             )}
-            {live && <div className="pointer-events-none relative z-10 mx-auto w-full max-w-lg break-words rounded-lg border border-fuchsia-300/30 bg-slate-950/90 px-2 py-1 text-center text-xs">
+            {live && <div className="rail-notice pointer-events-none mx-auto w-full max-w-lg rounded-lg border border-fuchsia-300/30 bg-slate-950/90 px-2 py-1 text-center text-xs">
               <strong>🎥 Divulgador ao vivo · {live.name}</strong> · {live.message}
             </div>}
           </header>
@@ -1040,11 +1041,12 @@ export function Game() {
             <FullscreenButton />
           </nav>
           <footer className="rail-dock">
+            <div className="rail-selectors">
               {online && available.length > 1 && (
                 <label className="menu-map">
                   <span className="map-caption">Cenário da corrida</span>
                   <select
-                    className="mt-1 block h-10 w-full rounded-lg border border-input bg-background/65 px-3 text-sm font-medium normal-case tracking-normal text-foreground"
+                    className="block w-full rounded-lg border border-input px-2 text-sm text-foreground"
                     value={map.id} disabled={preparing}
                     onChange={(e) => void selectMap(e.target.value)}
                   >
@@ -1056,6 +1058,15 @@ export function Game() {
                   </select>
                 </label>
               )}
+              <label className="menu-map">
+                <span className="map-caption">Modo treino</span>
+                <select className="block w-full rounded-lg border border-input px-2 text-sm text-foreground" value={training}
+                  disabled={preparing} onChange={event => setTraining(event.currentTarget.value as TrainingMode | "off")}>
+                  <option value="off">Desativado</option>
+                  {Object.entries(TRAINING_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+            </div>
 
               {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <>
               <Button variant="secondary" disabled={preparing || !online || !user} onClick={() => { setCreatorCodeOpen(v => !v); setCreatorCodeMessage(""); }}>
@@ -1073,14 +1084,6 @@ export function Game() {
                 </section>
               )}
               </>}
-              <label className="grid gap-1 text-sm">
-                Modo treino
-                <select className="rounded-lg border border-border bg-background/95 p-2" value={training}
-                  disabled={preparing} onChange={event => setTraining(event.currentTarget.value as TrainingMode | "off")}>
-                  <option value="off">Desativado</option>
-                  {Object.entries(TRAINING_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                </select>
-              </label>
               <Dialog open={chooseMode} onOpenChange={setChooseMode}>
                 <DialogTrigger asChild>
                   <Button variant="hero" size="xl" className="play-feature w-full transition-transform active:scale-95"
@@ -1105,7 +1108,7 @@ export function Game() {
               </Dialog>
               {hybridEnabled && online && <Button asChild variant="secondary"><Link to="/ranqueado"><Trophy /> Ranqueado</Link></Button>}
               {preparing ? null : online && suspended ? <p role="status" className="rounded-lg bg-slate-950/90 p-2 text-center text-sm">Seu acesso online está suspenso.</p> : !online ? (
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="rail-social grid grid-cols-2 gap-2">
                   <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Users /> Amigos</Button>
                   <Button variant="secondary" onClick={() => toast.info(offlineMessage)}><Swords /> Jogar Online (1v1)</Button>
                 </div>

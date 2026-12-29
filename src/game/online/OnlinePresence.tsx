@@ -15,7 +15,7 @@ export interface OnlineInvite {
   room: string | null;
   match: string | null;
 }
-interface Summary { total: number; invites: OnlineInvite[] }
+interface Summary { invites: OnlineInvite[] }
 const PresenceContext = createContext<{
   summary: Summary | null;
   error: string;

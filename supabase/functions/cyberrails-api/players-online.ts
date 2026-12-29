@@ -1,5 +1,5 @@
 import { admitDirectRanked } from "./ranked.ts";
-import { flag, integer, requireThat, store, text, type Identity, type Tx } from "./storage.ts";
+import { flag, integer, owner, requireThat, store, text, type Identity, type Tx } from "./storage.ts";
 
 const table = "ranking_cache";
 const presencePrefix = "online:presence:";
@@ -64,12 +64,17 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
     for (const key of inviteKeys(item.from, item.to)) await put(table, key, item);
   }
 
-  async function summary() {
+  if (action === "online.count") {
+    requireThat(owner(user), 403);
     const [count] = await tx`select count(*)::int as total from cyberrails_game.ranking_cache c
       where starts_with(c.id, ${presencePrefix})
         and (c.original_fields->'expires'->>'integerValue')::bigint > ${now}
         and not exists (select 1 from cyberrails_game.game_suspensions s
           where s.id=c.original_fields->'uid'->>'stringValue')`;
+    return { total: count?.total ?? 0 };
+  }
+
+  async function summary() {
     const records = await tx`select
         c.original_fields->'id'->>'stringValue' as id, c.original_fields->'from'->>'stringValue' as "from",
         c.original_fields->'to'->>'stringValue' as "to", c.original_fields->'kind'->>'stringValue' as kind,
@@ -89,8 +94,16 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
           (b.id='online:blocks:' || p.uid and b.original_fields->'uids'->'arrayValue'->'values'
               @> ${tx.json([{ stringValue: uid }])}::jsonb))
       order by (c.original_fields->'at'->>'integerValue')::bigint desc limit 20`;
-    return { total: count?.total ?? 0, invites: records };
+    return { invites: records };
   }
+
+  async function blockedPlayers() {
+    const ids: string[] = (await get(table, blocks(uid)))?.uids ?? [];
+    return await tx`select uid,display_name as name from cyberrails_game.profiles where uid=any(${ids}::text[])
+      order by lower(display_name),uid`;
+  }
+
+  if (action === "online.blocks") return blockedPlayers();
 
   if (action === "online.sync" || action === "online.leave") {
     const id = text(input.session, 36);
@@ -113,6 +126,7 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
   }
 
   if (action === "online.directory") {
+    requireThat(owner(user), 403);
     const needle = typeof input.search === "string" ? input.search.trim().normalize("NFC").slice(0, 32) : "";
     const offset = integer(input.offset ?? 0);
     requireThat(offset <= 2000);
@@ -138,10 +152,7 @@ export async function playersOnline(tx: Tx, user: Identity, action: string, inpu
             (b.id='online:blocks:' || p.uid and b.original_fields->'uids'->'arrayValue'->'values'
                 @> ${tx.json([{ stringValue: uid }])}::jsonb))))
       order by lower(p.display_name),p.uid limit 26 offset ${offset}`;
-    const ids: string[] = (await get(table, blocks(uid)))?.uids ?? [];
-    const blocked = await tx`select uid,display_name as name from cyberrails_game.profiles where uid=any(${ids}::text[])
-      order by lower(display_name),uid`;
-    return { players: rows.slice(0, 25), more: rows.length > 25, blocked };
+    return { players: rows.slice(0, 25), more: rows.length > 25, blocked: await blockedPlayers() };
   }
 
   const other = playerId(input.other);

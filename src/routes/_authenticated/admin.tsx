@@ -119,7 +119,11 @@ function AdminPage() {
           {isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="creator">👑 Área Secreta</TabsTrigger>}
           {hybridEnabled && isCreator(user) && <TabsTrigger className="min-h-11 flex-1" value="suggestions">Sugestões</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview"><Overview />{import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}</TabsContent>
+        <TabsContent value="overview">
+          <Overview />
+          {hybridEnabled && user && isCreator(user) && <OnlinePlayerCount uid={user.id} />}
+          {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && user && (promoter || isCreator(user)) && <IndividualCreatorReferrals uid={user.id} />}
+        </TabsContent>
         {isCreator(user) && <>
           <TabsContent value="creator"><CreatorPanel /><ManagePromoters /></TabsContent>
           {import.meta.env["VITE_ENABLE_CLOUD_FUNCTIONS"] === "true" && <TabsContent value="influencers"><CreatorReferralManagement /></TabsContent>}
@@ -276,6 +280,26 @@ function LiveEvents() {
       }}>{event.title}</Button>)}
     </div>}
   </section>;
+}
+
+function OnlinePlayerCount({ uid }: { uid: string }) {
+  const count = useQuery({
+    queryKey: ["admin", "online-count", uid],
+    queryFn: () => hybridRequest<{ total: number }>("online.count", {}, uid),
+    refetchInterval: 18_000,
+    retry: false,
+  });
+  return (
+    <section aria-label="Jogadores online" className="mt-3 rounded-2xl border border-cyan-400/25 bg-slate-950/85 p-5">
+      <h2 className="text-sm text-slate-300">Jogadores online</h2>
+      <p className="mt-2 text-2xl font-bold tabular-nums text-cyan-200" role="status">
+        {count.data?.total.toLocaleString("pt-BR") ?? "—"}
+      </p>
+      <p className="text-xs text-slate-400">
+        {count.isError ? "Não foi possível atualizar a contagem." : "Contas conectadas ao jogo."}
+      </p>
+    </section>
+  );
 }
 
 function Overview() {
