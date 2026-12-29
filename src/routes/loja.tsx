@@ -1,3 +1,4 @@
+import { StyleWorkshop } from "@/components/StyleWorkshop";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
@@ -102,6 +103,7 @@ function Shop() {
   const { user, me } = useMe();
   const queryClient = useQueryClient();
   const skinRows = useQuery(skinsQuery).data ?? [];
+  const [workshop, setWorkshop] = useState(false);
   const [group, setGroup] = useState<Group>("Skins");
   const [pick, setPick] = useState<Item | null>(null);
   const [busy, setBusy] = useState(false);
@@ -269,7 +271,7 @@ function Shop() {
   </button>;
   });
   return (
-    <SiteShell title={group === "Natal" && !showPresets ? "Loja de Natal" : "Loja"} wide clean>
+    <SiteShell title={group === "Natal" && !showPresets && !workshop ? "Loja de Natal" : "Loja"} wide clean>
       <div className="sticky top-0 z-10 rounded-xl border border-border bg-card p-3 shadow-sm">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="text-xs text-muted-foreground">Saldo da conta</span>
@@ -280,12 +282,13 @@ function Shop() {
         </div>
         <nav className="flex flex-wrap gap-1" aria-label="Categorias da loja">
           {groups.map(tab => <Button key={tab} size="sm" variant={group === tab ? "hero" : "secondary"}
-            aria-pressed={!showPresets && group === tab} onClick={() => { setGroup(tab); setPick(null); setShowPresets(false); }}>{tab === "Natal" ? "Loja de Natal" : tab}</Button>)}
+            aria-pressed={!workshop && !showPresets && group === tab} onClick={() => { setGroup(tab); setPick(null); setShowPresets(false); setWorkshop(false); }}>{tab === "Natal" ? "Loja de Natal" : tab}</Button>)}
           {hybridEnabled && uid && <Button variant={showPresets ? "hero" : "secondary"} size="sm"
-            aria-pressed={showPresets} onClick={() => { setShowPresets(true); setPick(null); }}>Combinações</Button>}
+            aria-pressed={showPresets && !workshop} onClick={() => { setShowPresets(true); setWorkshop(false); setPick(null); }}>Combinações</Button>}
+          <Button size="sm" variant={workshop?"hero":"secondary"} aria-pressed={workshop} onClick={()=>{setWorkshop(true);setPick(null);}}>Oficina</Button>
         </nav>
       </div>
-      {showPresets && uid ? <AppearancePresets key={uid} uid={uid} current={{
+      {workshop ? <StyleWorkshop key={uid ?? "guest"} uid={uid} skin={equippedSkin} /> : showPresets && uid ? <AppearancePresets key={uid} uid={uid} current={{
         skinId: equippedSkin, cape: profile?.equipped_cape ?? null, trail: profile?.equipped_trail ?? null, star: profile?.equipped_star ?? null,
       }} /> : <>
       {group === "Natal" && <section aria-label="Temporada de Natal" className="clear-panel mt-3 p-4">

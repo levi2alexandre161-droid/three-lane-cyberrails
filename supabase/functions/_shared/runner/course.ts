@@ -2,20 +2,25 @@ export type CourseVersion = 1 | 2;
 export const COURSE_VERSION = 2;
 export const courseVersion = (value: unknown): CourseVersion => value === 2 ? 2 : 1;
 export const MIXED_SOLO_COURSE_VERSION = 3;
-export const SOLO_COURSE_VERSION = 4;
-export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
+export const ONCOMING_SOLO_COURSE_VERSION = 4;
+export const SOLO_COURSE_VERSION = 5;
+export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
 export const soloCourseVersion = (value: unknown): SoloCourseVersion =>
-  value === SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
+  value === SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
 export const DUEL_TICK = 1 / 60;
 
 type Pattern = "straight" | "siding" | "fork" | "steps" | "gates" | "slalom" | "yard";
 type CoinShape = "curve" | "wave" | "diagonal" | "arc";
 export type SignalRole = "clear" | "siding" | "upper" | "lower" | "gate" | "jump";
 export const SIGNAL_ROLES: readonly SignalRole[] = ["clear", "siding", "upper", "lower", "gate", "jump"];
-type Landmark =
+export const SETPIECES = ["crossing", "station", "lift", "secret", "ocean", "hologram"] as const;
+export type SetpieceKind = typeof SETPIECES[number];
+export type Setpiece = {kind: SetpieceKind; lane: number; length: number};
+
+export type Landmark =
   | { kind: "coin"; lane: number; at: number; y: number; offset: number }
   | { kind: "signal"; lane: number; at: number; role: SignalRole }
-  | { kind: "train"; lane: number; at: number; length: number; height: number; ramp: number; base: number; siding?: number }
+  | { kind: "train"; lane: number; at: number; length: number; height: number; ramp: number; base: number; siding?: number; lift?: true }
   | { kind: "bar"; lane: number; at: number; moving?: "closing" | "opening" }
   | { kind: "barrier"; lane: number; at: number };
 export type CourseSection = {
@@ -25,6 +30,7 @@ export type CourseSection = {
   safeLane: number;
   depth: number;
   recovery: number;
+  setpiece?: Setpiece;
 };
 export type Course = { seed: number; recent: Pattern[]; section: number; lastIntensity: number };
 
@@ -199,4 +205,48 @@ export function nextCourseSection(course: Course, time: number, speed: number, l
   course.recent = [...course.recent.slice(-1), section.pattern];
   course.lastIntensity = section.intensity;
   return section;
+}
+
+
+export function liftHeight(front: number, length: number) {
+  return LOW_DECK + 0.65 * smooth((front - 1) / 9) * (1 - smooth((front - length + 8) / 6));
+}
+
+export function expandedSection(kind: SetpieceKind, mirror: boolean, speed: number): CourseSection {
+  const outside = mirror ? 2 : 0;
+  const clear = 2 - outside;
+  const items: Landmark[] = [];
+  const train = (lane: number, at: number, length: number, height = COURSE_TRAIN_HEIGHT, ramp = 0, lift?: true) =>
+    items.push({ kind: "train", lane, at, length, height, ramp, base: 0, ...(lift ? {lift} : {}) });
+  let length = 46;
+  switch (kind) {
+    case "crossing":
+      train(outside, 18, 14);
+      train(1, 34, 12);
+      items.push({kind: "signal", lane: clear, at: -6, role: "clear"});
+      break;
+    case "station":
+      train(outside, 10, 29, LOW_DECK, 6);
+      items.push({kind: "bar", lane: 1, at: 24});
+      items.push({kind: "signal", lane: outside, at: 1, role: "upper"});
+      break;
+    case "lift":
+      train(outside, 9, 30, LOW_DECK, 7, true);
+      items.push({kind: "signal", lane: outside, at: 0, role: "upper"});
+      break;
+    case "secret":
+      train(outside, 10, 28, LOW_DECK, 6);
+      items.push({kind: "bar", lane: 1, at: 17});
+      for (let i = 0; i < 5; i++) items.push({kind: "coin", lane: outside, at: 20+i*2.8, y: LOW_DECK + 2.4, offset: 0});
+      break;
+    case "ocean":
+      length = 64;
+      train(outside, 18, 26, COURSE_TRAIN_HEIGHT, 9);
+      break;
+    case "hologram":
+      length = 39;
+      break;
+  }
+  return {pattern:"straight", items, safeLane:clear, intensity:1, depth:length, recovery:speed*1.35,
+    setpiece:{kind, lane: kind === "hologram" ? 1 : outside, length}};
 }

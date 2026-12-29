@@ -262,5 +262,5 @@ export function DistrictScenery({ sim, theme, quality, factor, accent, eventCloc
   return <>{parts.map((part) => layout[part].length > 0 &&
     <SceneryInstances key={part} distance={sim} period={DISTANCE}
       pieces={layout[part]} geometry={resources.geometry[part]} material={resources.material[part]}
-      animate={quality === "Baixa" ? 0 : factor} />)}</>;
+      animate={quality === "Baixa" ? 0 : factor} clearSetpieces />)}</>;
 }

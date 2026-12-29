@@ -1,3 +1,4 @@
+import { ExpansionScenery } from "./ExpansionScenery";
 import { Environment, Lightformer } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
@@ -137,6 +138,7 @@ export function World({ sim, map, quality, factor, eventClock }: { factor: numbe
       <TrackSurface sim={sim} ground={map.ground_color} desert={isDesert} natal={isNatal}
         metro={isMetro} future={isFuture} accent={map.accent_color} />
 
+      <ExpansionScenery sim={sim} low={low} city={!isMetro && !isDesert} />
       {isMetro
         ? <MetroArchitecture sim={sim} quality={quality} factor={quality === "Baixa" ? 0 : factor} />
         : <DistrictScenery sim={sim} quality={quality} factor={factor} accent={map.accent_color} eventClock={eventClock}

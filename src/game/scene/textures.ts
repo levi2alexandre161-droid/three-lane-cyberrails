@@ -58,21 +58,21 @@ function pixelTexture(c: HTMLCanvasElement): CanvasTexture {
   return texture;
 }
 
-export function hoverboardDeckTexture() {
+export function hoverboardDeckTexture(deck = "#0c2439", trim = "#ff8346", glow = "#81fff0", insignia = "CR") {
   const [c, g] = canvas(64, 128);
-  g.fillStyle = "#0c2439";
+  g.fillStyle = deck;
   g.fillRect(0, 0, 64, 128);
   for (let y = 0; y < 128; y += 4) {
     g.fillStyle = "#31576c";
     g.fillRect(y % 8 === 0 ? 0 : 2, y, 62, 1);
   }
   for (const x of [5, 55]) {
-    g.fillStyle = "#ff8346";
+    g.fillStyle = trim;
     g.fillRect(x, 0, 4, 128);
-    g.fillStyle = "#81fff0";
+    g.fillStyle = glow;
     g.fillRect(x + 1, 16, 2, 96);
   }
-  g.fillStyle = "#81fff0";
+  g.fillStyle = glow;
   for (const y of [14, 30, 96, 112]) {
     g.beginPath();
     g.moveTo(14, y + 8);
@@ -86,7 +86,7 @@ export function hoverboardDeckTexture() {
   g.fillStyle = "#ffd891";
   g.font = "bold 23px monospace";
   g.textAlign = "center";
-  g.fillText("CR", 32, 74);
+  g.fillText(insignia, 32, 74);
   const texture = pixelTexture(c);
   texture.repeat.set(1 / 0.92, 1 / 2.12);
   texture.offset.set(0.5, 0.51);

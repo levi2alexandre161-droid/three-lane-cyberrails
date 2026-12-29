@@ -260,7 +260,7 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
           else ramps.current.setMatrixAt(ri++, dummy.matrix);
         }
         if (e.platform === "white-low") {
-          place(pool.whitePlatform, m, x, LOW_PLATFORM_H / 2, e.z, 1.9, LOW_PLATFORM_H, e.len);
+          place(pool.whitePlatform, m, x, roof / 2, e.z, 1.9, roof, e.len);
           continue;
         }
         const body = pool.bodies[e.variant % pool.bodies.length]!;

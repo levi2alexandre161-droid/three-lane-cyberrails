@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { trackAnchorZ } from "./track-space";
 import { Box3, BufferGeometry, Color, DynamicDrawUsage, InstancedMesh, Material, Object3D, Vector3 } from "three";
 import { uploadInstances, viewFrustum } from "./view-frustum";
+import type { Setpiece } from "../../../supabase/functions/_shared/runner/course";
 import { willPresent } from "./presentation";
 
 export interface SceneryPiece {
@@ -55,13 +56,14 @@ function prepareScenery(pieces: SceneryPiece[], geometry: BufferGeometry, animat
     slots: new Int32Array(pieces.length).fill(-1), box: new Box3(), shift: new Vector3() };
 }
 
-export function SceneryInstances({ distance, pieces, geometry, material, period, animate = 0 }:{
-  distance: { current: { distance: number } };
+export function SceneryInstances({ distance, pieces, geometry, material, period, animate = 0, clearSetpieces = false }:{
+  distance: { current: { distance: number; scenery?: (Setpiece & {at:number})[] } };
   pieces: SceneryPiece[];
   geometry: BufferGeometry;
   material: Material;
   period: number;
   animate?: number;
+  clearSetpieces?:boolean;
 }) {
   const batch = useRef<InstancedMesh>(null);
   const prepared = useMemo(() => prepareScenery(pieces, geometry, animate), [pieces, geometry, animate]);
@@ -86,6 +88,8 @@ export function SceneryInstances({ distance, pieces, geometry, material, period,
     let colorsChanged = false;
     for (const [at, group] of groups) {
       const z = trackAnchorZ(at, travelled, period);
+      if(clearSetpieces && distance.current.scenery?.some(marker=>
+        (marker.kind==="ocean" || marker.kind==="station") && travelled-z >= marker.at && travelled-z <= marker.at+marker.length)) continue;
       box.copy(group.bounds).translate(shift.set(0, 0, z));
       if (!visible.intersectsBox(box)) continue;
       for (const index of group.indices) {

@@ -1,6 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { Shape, type Group } from "three";
+import { BOARDS, type BoardId } from "../runner-style";
 import { hoverboardDeckTexture } from "./textures";
 
 export function RocketModel({ flying = false }: { flying?: boolean }) {
@@ -74,23 +75,33 @@ boardDeck.quadraticCurveTo(0.42, 0.94, 0, 0.96);
 boardDeck.quadraticCurveTo(-0.42, 0.94, -0.42, 0.56);
 boardDeck.closePath();
 
-export function HoverboardModel() {
-  const deck = useMemo(hoverboardDeckTexture, []);
+export function HoverboardModel({ id = "classic", effects = true }: { id?: BoardId; effects?: boolean }) {
+  const style = BOARDS[id];
+  const lights = useRef<Group>(null);
+  const deck = useMemo(() => hoverboardDeckTexture(style.deck, style.shell, style.glow, style.insignia), [style]);
+  useFrame(({ clock }) => {
+    if (lights.current) lights.current.scale.z = 1 + Math.sin(clock.elapsedTime * 4) * 0.16;
+  });
   useEffect(() => () => deck.dispose(), [deck]);
-  return <group position-y={0.014}>
+  return <group position-y={0.014} scale={[style.width,1,style.length]}>
     <mesh rotation-x={-Math.PI / 2}>
       <extrudeGeometry args={[boardDeck, { depth: 0.09, bevelEnabled: true, bevelThickness: 0.012,
         bevelSize: 0.035, bevelSegments: 1, curveSegments: 7 }]} />
       <meshStandardMaterial attach="material-0" map={deck} roughness={0.72} emissive="#315667" emissiveIntensity={0.16} />
-      <meshStandardMaterial attach="material-1" color="#d45b30" metalness={0.33} roughness={0.46} />
+      <meshStandardMaterial attach="material-1" color={style.shell} metalness={0.33} roughness={0.46} />
     </mesh>
     {[-1, 1].map(side => <mesh key={side} position={[side * 0.4, 0.068, 0]}>
       <boxGeometry args={[0.042, 0.07, 1.22]} />
-      <meshBasicMaterial color="#55dacf" />
+      <meshBasicMaterial color={style.glow} />
     </mesh>)}
     {[-0.53, 0.53].map(z => <group key={z} position={[0, 0.11, z]}>
       <mesh><boxGeometry args={[0.61, 0.014, 0.34]} /><meshStandardMaterial color="#272538" roughness={0.9} /></mesh>
       <mesh position-z={0.12}><boxGeometry args={[0.49, 0.017, 0.032]} /><meshBasicMaterial color="#e4ba7e" /></mesh>
     </group>)}
+    {effects && id!=="classic" && <group ref={lights}>{[-1,1].map(side=>
+      <mesh key={side} position={[side*.36,.013,.61]}>
+        <boxGeometry args={[.12,.02,.56]} />
+        <meshBasicMaterial color={style.glow} transparent opacity={.48} depthWrite={false} toneMapped={false} />
+      </mesh>)}</group>}
   </group>;
 }

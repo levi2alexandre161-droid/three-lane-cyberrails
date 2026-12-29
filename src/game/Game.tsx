@@ -1,12 +1,16 @@
+import { readRunnerStyle } from "./runner-style";
+import { RunReplay } from "./scene/run-replay";
+import { saveMoment } from "./moments";
+import { MomentsGallery } from "@/components/MomentsGallery";
 import { useSwipeActions } from "./useSwipeActions";
 import type { GlobalAnimeEvent } from "../../supabase/functions/_shared/anime-events";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs, type YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
-import { SOLO_COURSE_VERSION, soloCourseVersion, DUEL_TICK, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
+import { SOLO_COURSE_VERSION, soloCourseVersion, DUEL_TICK, expandedSection, type SetpieceKind, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { BackendError, hybridEnabled, hybridRequest, watchHybrid } from "@/lib/hybrid-backend";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Users, Swords, CircleHelp,
+  Users, Swords, CircleHelp, Camera, Compass, Film,
   Volume2,
   VolumeX,
   Pause,
@@ -20,7 +24,7 @@ import {
   LogIn,
   LogOut,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { CoinIcon, PlayerName, RankTag } from "@/components/Badges";
@@ -51,7 +55,7 @@ import { PlayerNickname } from "@/components/PlayerNickname";
 import { SuggestionBox } from "@/components/CommunityTools";
 import { canRetryRun, flushPendingRuns, queueRun, sendPendingRun } from "@/lib/run-outbox";
 import { RankDisplay, type RankedProfile } from "./RankDisplay";
-import GameCanvas, { type Phase } from "./scene/GameCanvas";
+import GameCanvas, { type CaptureRequest, type ExploreCamera, type Phase } from "./scene/GameCanvas";
 import { formatTime, multiplierFor, runReward, STAR_VALUE } from "./sim/reward";
 import { SocialPanel } from "./online/SocialPanel";
 import { useOnlinePresence } from "./online/OnlinePresence";
@@ -77,6 +81,7 @@ import {
   type SimState,
   type SoloCoinMode,
   TRAINING_LABELS,
+  placeCourseSection,
   type TrainingMode,
 } from "./sim/sim";
 
@@ -116,6 +121,7 @@ const KEYS: Record<string, Action> = {
 
 export function Game() {
   const { user, me } = useMe();
+  const runnerStyle = useMemo(()=>readRunnerStyle(user?.id),[user?.id]);
   const online = useOnline();
   const rankedProfile = useQuery({
     queryKey: ["ranked", user?.id],
@@ -251,6 +257,14 @@ export function Game() {
     }, () => {});
   }, [online, queryClient]);
   const actions = useRef<Action[]>([]);
+  const replayBuffer = useMemo(()=>new RunReplay(),[]);
+  const playback=useRef<{frames:SimState[]; original:SimState; cursor:number; time:number}|null>(null);
+  const capture = useRef<CaptureRequest["current"]>(null);
+  const [capturing,setCapturing]=useState(false);
+  const exploreCamera=useRef<ExploreCamera>({x:0,z:7,heading:0});
+  const exploreDrag=useRef<{id:number;x:number;y:number}|null>(null);
+  const [visit,setVisit]=useState<SetpieceKind>("station");
+  const precisionStatus=useRef<HTMLSpanElement>(null);
   const coinReplay = useRef<YesCoinRecorder | null>(null);
   const duelClock = useRef({ elapsed: 0, pending: [] as Action[] });
   const runId = useRef<Promise<string | null>>(Promise.resolve(null));
@@ -288,6 +302,7 @@ export function Game() {
     if (p === "launch" || (p === "running" && phaseRef.current !== "launch")) unlock();
     if (phaseRef.current === "launch" && p !== "launch") cinematicSound("spray-stop");
     if (p === "menu") {
+      playback.current=null;
       practice.current = false;
       coinReplay.current = null;
       setRunGear(null);
@@ -304,6 +319,65 @@ export function Game() {
   const finishDefeat = useCallback(() => {
     if (phaseRef.current === "defeat") setPhase("over");
   }, [setPhase]);
+
+  const stopReplay = useCallback(()=>{
+    if (!playback.current) return;
+    sim.current=playback.current.original;
+    playback.current=null;
+    setPhase("over");
+  },[setPhase]);
+  const showReplay = ()=>{
+    const frames=replayBuffer.clip();
+    if(frames.length<2) return;
+    playback.current={frames,original:sim.current,cursor:0,time:frames[0]!.time};
+    sim.current=frames[0]!;
+    setPhase("replay");
+  };
+  const replayFrame = (dt:number)=>{
+    const replay=playback.current;
+    if(!replay)return;
+    replay.time+=dt*.83;
+    if(replay.time>(replay.frames.at(-1)?.time ?? 0)+.32) {stopReplay();return;}
+    while(replay.cursor+1<replay.frames.length && replay.frames[replay.cursor+1]!.time<=replay.time) replay.cursor++;
+    const frame=replay.frames[replay.cursor]!;
+    const next=replay.frames[replay.cursor+1];
+    if (!next) { sim.current=frame; return; }
+    const t=Math.max(0,Math.min(1,(replay.time-frame.time)/(next.time-frame.time)));
+    sim.current={...frame,
+      x:frame.x+(next.x-frame.x)*t, y:frame.y+(next.y-frame.y)*t,
+      distance:frame.distance+(next.distance-frame.distance)*t,
+    };
+  };
+  function photograph() {
+    if (capture.current) return;
+    setCapturing(true);
+    capture.current = photo=>{
+      if (!photo) {setCapturing(false);toast.error("Não foi possível capturar a imagem.");return;}
+      void saveMoment(photo,map.name,user?.id).then(
+        ()=>toast.success("Captura guardada na galeria."),
+        (error:unknown)=>toast.error(error instanceof Error?error.message:"Não foi possível guardar a captura."),
+      ).finally(()=>setCapturing(false));
+    };
+  }
+  function visitScenery(kind:SetpieceKind) {
+    const state=createSim(1);
+    placeCourseSection(state,expandedSection(kind,false,16));
+    for(const entity of state.entities) entity.z+=102;
+    for(const marker of state.scenery ?? []) marker.at-=102;
+    sim.current=state;
+    exploreCamera.current={x:0,z:7,heading:0};
+    setVisit(kind);
+    setPhase("explore");
+  }
+  const lookAround = useCallback((command:"left"|"right"|"forward"|"back")=>{
+    const view=exploreCamera.current;
+    if (command==="left" || command==="right") view.heading+=command==="left"?-.2:.2;
+    else {
+      const move=command==="forward"?2:-2;
+      view.z=Math.max(-48,Math.min(9,view.z-Math.cos(view.heading)*move));
+      view.x=Math.max(-5,Math.min(5,view.x+Math.sin(view.heading)*move));
+    }
+  },[]);
 
   const beginDuel = useCallback((room: DuelRoom) => {
     if (!navigator.onLine) return;
@@ -419,6 +493,7 @@ export function Game() {
       star: (wasPractice && accountCache ? accountCache.star : profile?.equipped_star) ?? null,
       cape: testGear?.cape ?? (wasPractice ? (accountCache ? accountCache.cape : profile?.equipped_cape) : cape) ?? null,
     });
+    replayBuffer.reset();
     coinReplay.current = mode === "yescoin" ? new YesCoinRecorder() : null;
     sim.current = mode === "yescoin"
       ? createYesCoinSim(seed, speedMul, winter, version)
@@ -441,7 +516,7 @@ export function Game() {
     setHudSelection(null);
     const animate = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setPhase(animate ? "launch" : "running");
-  }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, training]);
+  }, [map, profile, accountCache, skinId, trail, cape, online, promoter, suspended, statsKey, user, setPhase, duel.code, unlock, training, replayBuffer]);
 
   const restart = () => void start(sim.current.solo?.coinMode);
   const useBoard = useCallback(() => {
@@ -458,7 +533,17 @@ export function Game() {
   const coinCounter = useRef<HTMLSpanElement>(null);
   const onFrame = useCallback(
     (s: SimState) => {
-      soundFrame(s, !duel.code);
+      soundFrame(s, !duel.code, runnerStyle);
+      if (!duel.code) replayBuffer.record(s);
+      if (precisionStatus.current && s.solo?.training==="precision") {
+        const next=s.entities.find(item=>item.kind==="signal" && item.z < 5 && item.z > -44);
+        const cue = next?.signal==="jump"?"Salte":next?.signal==="clear"?"Troque de trilho":next?.signal==="lower"?"Agache":"Prepare-se";
+        const feedback = s.solo.precisionFeedback;
+        const text = feedback && s.time-feedback.time < 1.25
+          ? feedback.label + (feedback.clean ? " concluído" : " com contato")
+          : cue + " · " + (s.solo.precisionMisses ?? 0) + " toques";
+        if (precisionStatus.current.textContent!==text) precisionStatus.current.textContent=text;
+      }
       duel.publish(s);
       const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const run = solo.current;
@@ -557,11 +642,12 @@ export function Game() {
         rewardEl.current.textContent = String(reward);
       }
     },
-    [duel.publish, duel.code, soundFrame, user, queryClient],
+    [duel.publish, duel.code, soundFrame, user, queryClient, replayBuffer, runnerStyle],
   );
 
   const onDeath = useCallback(
     (s: SimState, finished = false) => {
+      finished ||= s.solo?.training === "precision" && s.cause === null;
       duel.publish(s, true);
       const mode = s.solo?.coinMode;
       const replay = coinReplay.current?.replay();
@@ -580,7 +666,7 @@ export function Game() {
       };
       const showDefeat = !duel.code && !finished && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const updateResult = (next: Result) => {
-        if (sim.current === s) setResult(next);
+        if (sim.current === s || playback.current?.original === s) setResult(next);
       };
       updateResult(base);
       setPhase(showDefeat ? "defeat" : "over");
@@ -688,6 +774,16 @@ export function Game() {
     const down = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (phaseRef.current === "explore") {
+        const action = KEYS[e.code];
+        if (e.code === "Escape") setPhase("menu");
+        else if (action) { e.preventDefault(); lookAround(action==="jump"?"forward":action==="slide"?"back":action); }
+        return;
+      }
+      if (phaseRef.current === "replay") {
+        if (e.code === "Escape") stopReplay();
+        return;
+      }
       if (hudSelection) {
         if (KEYS[e.code] && !(e.code === "Space" && target?.closest("button"))) e.preventDefault();
         return;
@@ -765,7 +861,7 @@ export function Game() {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound, useBoard]);
+  }, [setPhase, start, duel.code, onDeath, hudSelection, finishIntro, finishDefeat, cinematicSound, useBoard, lookAround, stopReplay]);
 
   const swipeHandlers = useSwipeActions(phaseRef, actions, undefined, settings.swipeThreshold, !!hudSelection);
 
@@ -798,6 +894,11 @@ export function Game() {
         sim={sim}
         phase={phaseRef}
         actions={actions}
+        runnerStyle={runnerStyle}
+        victory={!!result?.newRecord || !!(duel.code && result && duelResult(result.ms,duel.opponentState?.score ?? 0,!!duel.opponentState?.finished)==="win")}
+        replayFrame={replayFrame}
+        exploreCamera={exploreCamera}
+        capture={capture}
         coinReplay={coinReplay}
         {...(duel.code && sim.current.course ? { rankedStep: stepDuel } : {})}
         onFrame={onFrame}
@@ -813,6 +914,48 @@ export function Game() {
         map={map}
         {...(duel.opponent ? { ghost: { state: duel.remote, skin: duel.opponent.skin, title: opponentTitle ?? null } } : {})}
       />
+
+      {(phase === "running" && !duel.code || phase === "replay") &&
+        <Button type="button" variant="secondary" size="icon" aria-label="Capturar momento"
+          disabled={capturing} className="absolute bottom-4 left-3 z-20 min-h-11 min-w-11"
+          onClick={photograph}><Camera /></Button>}
+      {phase === "running" && training === "precision" && <p className="clear-panel pointer-events-none absolute inset-x-4 top-32 mx-auto w-fit rounded-lg px-3 py-2 text-sm">
+        <span ref={precisionStatus}>Prepare-se</span>
+      </p>}
+      {phase === "replay" && <div className="absolute inset-x-3 top-4 z-20 flex items-center justify-between gap-2">
+        <span className="clear-panel rounded-md px-3 py-2 text-sm">Repetição</span>
+        <Button variant="secondary" onClick={stopReplay}>Pular</Button>
+      </div>}
+      {phase === "explore" && <section aria-label="Exploração do mapa" className="absolute inset-0 z-20 flex flex-col justify-between p-3 touch-none"
+        onPointerDown={event=>{
+          if ((event.target as Element).closest("button,select")) return;
+          exploreDrag.current={id:event.pointerId,x:event.clientX,y:event.clientY};
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event=>{
+          const drag=exploreDrag.current;
+          if (!drag || drag.id!==event.pointerId) return;
+          exploreCamera.current.heading+=(drag.x-event.clientX)*.013;
+          exploreCamera.current.z=Math.min(9,Math.max(-48,exploreCamera.current.z+(event.clientY-drag.y)*.045));
+          drag.x=event.clientX;drag.y=event.clientY;
+        }}
+        onPointerUp={()=>{exploreDrag.current=null;}} onPointerCancel={()=>{exploreDrag.current=null;}}>
+        <div className="clear-panel flex flex-wrap items-center justify-between gap-2 rounded-lg p-2">
+          <label className="grid gap-1 text-xs">Local para explorar
+            <select className="min-h-11 rounded-md bg-background px-2 text-sm" value={visit}
+              onChange={event=>visitScenery(event.currentTarget.value as SetpieceKind)}>
+              <option value="station">Estação</option><option value="crossing">Trilhos cruzados</option>
+              <option value="lift">Plataforma elevatória</option><option value="secret">Passagem</option>
+              <option value="ocean">Ponte sobre o mar</option><option value="hologram">Trem holográfico</option>
+            </select>
+          </label>
+          <Button variant="secondary" onClick={()=>setPhase("menu")}>Voltar ao menu</Button>
+        </div>
+        <div className="mx-auto grid grid-cols-4 gap-1.5">
+          {([["left","←","Olhar para a esquerda"],["forward","↑","Avançar"],["back","↓","Recuar"],["right","→","Olhar para a direita"]] as const).map(([direction,label,name])=>
+            <Button key={direction} aria-label={name} className="min-h-11 min-w-11" variant="secondary" onClick={()=>lookAround(direction)}>{label}</Button>)}
+        </div>
+      </section>}
 
       {(phase === "launch" || phase === "defeat") && (
         <Button type="button" variant="secondary"
@@ -1114,6 +1257,10 @@ export function Game() {
                 </div>
               ) : <SocialPanel {...(user ? { uid: user.id } : {})} {...(me ? { profile: me.profile } : {})} map={map} openRoom={(code) => { setResult(null); duel.setCode(code); }} />}
 
+            {!duel.code && <div className="rail-social grid grid-cols-2 gap-2">
+              <Button variant="secondary" onClick={()=>visitScenery("station")}><Compass /> Explorar</Button>
+              <MomentsGallery uid={user?.id} />
+            </div>}
           </footer>
         </div>
       )}
@@ -1194,7 +1341,9 @@ export function Game() {
             <p className="text-sm font-semibold uppercase tracking-widest text-destructive">
               Fim da corrida{result.mode ? result.mode === "yescoin" ? " · YesCoin" : " · NoCoin" : ""}
             </p>
-            <h2 className="mt-1 text-2xl font-bold">{CAUSE_TEXT[result.cause]}</h2>
+            <h2 className="mt-1 text-2xl font-bold">{sim.current.solo?.training==="precision" && result.cause==="finished"
+              ? "Treino concluído" : CAUSE_TEXT[result.cause]}</h2>
+            {sim.current.solo?.training==="precision" && <p className="text-sm">Trechos limpos {sim.current.solo.precisionPassed ?? 0}/3 · {sim.current.solo.precisionMisses ?? 0} toques</p>}
             {duel.code && <div className="mt-3 rounded-xl border border-border p-3">
               <h3 className="text-xl font-bold text-azure">{duel.opponent && !duel.opponent.connected ? "Duelo interrompido" : ({ waiting: "Aguardando seu amigo terminar...", win: "Vitória!", loss: "Derrota", draw: "Empate!" }[duelResult(result.ms, duel.opponentState?.score ?? 0, !!duel.opponentState?.finished)])}</h3>
               <p className="mt-2 text-sm">Você {formatTime(result.ms)} × {formatTime(duel.opponentState?.score ?? 0)}</p>
@@ -1291,6 +1440,7 @@ export function Game() {
               <Button variant="hero" size="lg" className="play-feature" onClick={restart}>
                 <RotateCcw /> Jogar Novamente
               </Button>
+              {replayBuffer.available() && <Button variant="secondary" size="lg" onClick={showReplay}><Film /> Ver repetição</Button>}
               <Button variant="secondary" size="lg" onClick={() => void shareRecord(result.ms / 1000)}>
                 Compartilhar Tempo
               </Button>

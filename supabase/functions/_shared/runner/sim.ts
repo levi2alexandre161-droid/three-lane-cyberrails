@@ -1,6 +1,6 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, gateLift, nextCourseSection, sidingOffset,
-  type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion } from "./course.ts";
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, gateLift, liftHeight, nextCourseSection, sidingOffset, validSection,
+  type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion, type Setpiece } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
 // The player stays at z = 0 and runs toward -z; everything else moves toward +z.
@@ -48,7 +48,7 @@ export type EntityKind = "train" | "barrier" | "bar" | "coin" | "token" | "rocke
 export type DeathCause = "coin" | "train" | "obstacle";
 export type Action = "left" | "right" | "jump" | "slide";
 export type SoloCoinMode = "nocoin" | "yescoin";
-export const TRAINING_LABELS = { nerdola: "Nerdola", rows: "Três fileiras", "rows-bar": "Três fileiras com barreira", mixed: "Mista" } as const;
+export const TRAINING_LABELS = { nerdola: "Nerdola", rows: "Três fileiras", "rows-bar": "Três fileiras com barreira", mixed: "Mista", precision: "Precisão" } as const;
 export type TrainingMode = keyof typeof TRAINING_LABELS;
 const BOARD_DURATION = 12;
 const ROCKET_DURATION = 6;
@@ -79,6 +79,7 @@ export interface Entity {
   railOffset?: number | undefined;
   fromSiding?: number | undefined;
   rampBase?: number | undefined;
+  lift?: true | undefined;
   movesVertically?: "opening" | "closing" | undefined;
   signal?: SignalRole | undefined;
   passed?: boolean | undefined;
@@ -89,7 +90,7 @@ export function entityX(entity: Entity) {
 }
 
 export function trainHeight(entity: Entity) {
-  return entity.platform === "white-low" ? LOW_PLATFORM_H : entity.trainHeight ?? TRAIN_H;
+  return entity.platform === "white-low" && !entity.lift ? LOW_PLATFORM_H : entity.trainHeight ?? TRAIN_H;
 }
 
 interface SoloState {
@@ -115,6 +116,13 @@ interface SoloState {
   trainingWave?: number;
   mixedWave?: number;
   oncomingWaves?: true;
+  expanded?: number;
+  precisionEnd?: number;
+  precisionMisses?: number;
+  precisionPassed?: number;
+  precisionFeedback?: { label:string; clean:boolean; time:number };
+  precisionCheckpoints?: { end:number; label:string }[];
+  precisionPreviousMisses?: number;
   boardUsed: boolean;
   boardUntil: number;
   rocketUntil: number;
@@ -134,6 +142,7 @@ export interface SimState {
   solo?: SoloState;
   course?: Course;
   nearMissAt?: number;
+  scenery?: (Setpiece & { at: number })[];
   onTrain: boolean;
   time: number; // seconds survived
   jumpBufferedUntil?: number | undefined;
@@ -201,13 +210,14 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
 }
 
 export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
-  const mixed = version === MIXED_SOLO_COURSE_VERSION || version === SOLO_COURSE_VERSION;
+  const mixed = version === MIXED_SOLO_COURSE_VERSION || version === ONCOMING_SOLO_COURSE_VERSION || version === SOLO_COURSE_VERSION;
   return {
     ...createSim(seed, speedMul, mixed ? COURSE_VERSION : version),
     solo: {
       ...(coinMode ? { coinMode } : {}),
       ...(mixed ? { mixedWave: 0 } : {}),
-      ...(version === SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
+      ...(version === SOLO_COURSE_VERSION || version === ONCOMING_SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
+      ...(version === SOLO_COURSE_VERSION ? { expanded: 0 } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -339,7 +349,7 @@ function add(
   entity.signalGate = undefined;
   entity.jumpableBar = undefined;
   entity.airborneCoin = undefined;
-  entity.railOffset = entity.fromSiding = entity.rampBase = entity.signal = entity.movesVertically = entity.passed = undefined;
+  entity.railOffset = entity.fromSiding = entity.rampBase = entity.signal = entity.movesVertically = entity.passed = entity.lift = undefined;
   entity.y = entity.platform = entity.ramp = undefined;
   entity.contacted = entity.broken = entity.star = entity.wall = false;
   entity.carrier = undefined;
@@ -413,6 +423,7 @@ function spawnClassic(s: SimState) {
 }
 
 export function placeCourseSection(s: SimState, section: CourseSection) {
+  if (section.setpiece) (s.scenery ??= []).push({ ...section.setpiece, at: s.distance - SPAWN_Z });
   for (const item of section.items) {
     const z = SPAWN_Z - item.at;
     if (item.kind === "train") {
@@ -423,6 +434,7 @@ export function placeCourseSection(s: SimState, section: CourseSection) {
         train.ramp = item.ramp;
         train.rampBase = item.base;
       }
+      train.lift = item.lift;
       train.fromSiding = item.siding;
       if (item.siding) train.railOffset = sidingOffset(z, item.siding);
     } else if (item.kind === "bar") {
@@ -444,8 +456,15 @@ export function placeCourseSection(s: SimState, section: CourseSection) {
 function spawnCourse(s: SimState, course: Course) {
   const eta = arrival(s, -SPAWN_Z, 0);
   const speed = speedAt(s, eta + 2.8);
-  const section = nextCourseSection(course, eta, speed, LANE_W / LANE_SWITCH_SPEED,
-    2 * (s.solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY);
+  const expanded = s.solo?.expanded;
+  const addition = expanded !== undefined && expanded % 2 === 0
+    ? expandedSection(SETPIECES[Math.floor(expanded / 2) % SETPIECES.length]!, (course.seed & 1) === 1, speed)
+    : null;
+  const laneTime = LANE_W / LANE_SWITCH_SPEED;
+  const jumpTime = 2 * (s.solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY;
+  const section = addition && validSection(addition, speed, laneTime, jumpTime)
+    ? addition : nextCourseSection(course, eta, speed, laneTime, jumpTime);
+  if (s.solo && expanded !== undefined) s.solo.expanded = expanded + 1;
   placeCourseSection(s, section);
   if (s.solo && s.time >= s.solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
     const lane = (section.safeLane + 1) % LANES.length;
@@ -485,7 +504,7 @@ function spawnOncoming(s: SimState) {
   s.nextSpawnAt = s.distance + Math.max(clearance + 1, depth + speedAt(s, leaves) * MIXED_RECOVERY);
 }
 
-function spawnNamedWave(s: SimState, wave: Exclude<TrainingMode, "mixed">, recovery: number) {
+function spawnNamedWave(s: SimState, wave: typeof TRAINING_WAVES[number], recovery: number) {
   const first = s.entities.length;
   const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
   if (wave === "nerdola") spawnLowPlatforms(s, speed);
@@ -512,6 +531,26 @@ function spawnMixedSolo(s: SimState, solo: SoloState, course: Course, index: num
 
 function spawnSolo(s: SimState, solo: SoloState) {
   const training = solo.training ?? (solo.nerdolaTraining ? "nerdola" : undefined);
+  if (training === "precision") {
+    const index = solo.trainingWave ?? 0;
+    const z = SPAWN_Z;
+    if (index === 1) {
+      add(s, "train", 1, z - 8, 16, 0, undefined, 0);
+      add(s, "signal", 0, z + 9, 0.2, 0, undefined, 0).signal = "clear";
+      add(s, "signal", 2, z + 9, 0.2, 0, undefined, 0).signal = "clear";
+    } else {
+      for (const lane of [0, 1, 2]) {
+        add(s, index === 0 ? "barrier" : "bar", lane, z, 0.4, 0, undefined, 0);
+        add(s, "signal", lane, z + 9, 0.2, 0, undefined, 0).signal = index === 0 ? "jump" : "lower";
+      }
+    }
+    solo.trainingWave = index + 1;
+    (solo.precisionCheckpoints ??= []).push({end:s.distance-z+(index===1?18:2),
+      label:["Salto","Troca de trilho","Deslize"][index]!});
+    s.nextSpawnAt = index === 2 ? Infinity : s.distance + 24 + s.speed;
+    if (index === 2) solo.precisionEnd = s.distance - z + 5;
+    return;
+  }
   if (training) {
     const wave = training === "mixed" ? TRAINING_WAVES[(solo.trainingWave ?? 0) % TRAINING_WAVES.length]! : training;
     solo.trainingWave = (solo.trainingWave ?? 0) + 1;
@@ -1138,7 +1177,7 @@ function advance(s: SimState, dt: number): void {
     else if (grounded(s) && s.vy <= 0) applyAction(s, "jump");
   }
   const oldX = s.x;
-  const oldY = s.y;
+  let oldY = s.y;
   const diving = s.slideT > 0 && s.vy < 0;
   s.time += dt;
   if (s.boostUntil && s.time > s.boostUntil + 1e-9) {
@@ -1150,6 +1189,20 @@ function advance(s: SimState, dt: number): void {
   if (solo?.events) updateSoloEvents(solo.events, s.time);
   if (solo) solo.points += dt * (solo.events?.kind === "storm" ? 2 : 1);
   s.distance += s.speed * dt;
+  if (s.scenery?.length && s.scenery[0]!.at + s.scenery[0]!.length < s.distance - 34) s.scenery.shift();
+  const checkpoint = solo?.precisionCheckpoints?.[0];
+  if (solo && checkpoint && s.distance >= checkpoint.end) {
+    solo.precisionCheckpoints!.shift();
+    const current = solo.precisionMisses ?? 0;
+    const clean = current === (solo.precisionPreviousMisses ?? 0);
+    solo.precisionPreviousMisses = current;
+    solo.precisionFeedback = { label:checkpoint.label, clean, time:s.time };
+    if (clean) solo.precisionPassed = (solo.precisionPassed ?? 0)+1;
+  }
+  if (solo?.precisionEnd !== undefined && s.distance >= solo.precisionEnd) {
+    s.dead = true;
+    return;
+  }
 
   // player
   const tx = LANES[s.lane] ?? 0;
@@ -1201,6 +1254,18 @@ function advance(s: SimState, dt: number): void {
     for (const e of s.entities) {
       if (e.fromSiding) e.railOffset = sidingOffset(e.z + e.len / 2, e.fromSiding);
       if (e.movesVertically) e.y = gateLift(-e.z, e.movesVertically);
+      if (e.lift) {
+        const front = e.z + e.len / 2;
+        const previous = trainHeight(e);
+        const height = liftHeight(front, e.len);
+        // A standing rider shares the lift's vertical displacement before floor resolution.
+        if (s.onTrain && Math.abs(oldY - previous) < 1e-5 && Math.abs(s.x - entityX(e)) < OBSTACLE_HALF_W + PLAYER_HALF_W &&
+          front >= -PLAYER_HALF_D && front <= e.len + PLAYER_HALF_D) {
+          s.y += height - previous;
+          oldY = height;
+        }
+        e.trainHeight = height;
+      }
     }
   } else if (!solo) sweepLegacyRows(s);
   if (!flying) resolveFloor(s, oldX, oldY, s.speed * dt);
@@ -1340,6 +1405,7 @@ function advance(s: SimState, dt: number): void {
       e.broken = true;
       continue;
     }
+    if (solo?.training === "precision" && !e.contacted) solo.precisionMisses = (solo.precisionMisses ?? 0) + 1;
     if (e.kind === "train") {
       const center = entityX(e);
       const alreadyAlongside = e.z - (s.speed + e.vz) * dt >= -e.len / 2 - PLAYER_HALF_D;

@@ -1,3 +1,4 @@
+import type { Pose } from "../runner-style";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { Group } from "three";
@@ -53,6 +54,8 @@ export interface Motion {
   rocketPose?: boolean;
   rocketTime?: number;
   boardPose?: boolean;
+  expression?: number;
+  pose?: Pose;
   cinematic?: { kind: "intro"; arm: number; painting: boolean } | { kind: "defeat"; elapsed: number };
 }
 
@@ -78,6 +81,7 @@ export function Character({
   const skin = getSkin(skinId);
   const root = useRef<Group>(null);
   const armL = useRef<Group>(null);
+  const brows = useRef<Group>(null);
   const armR = useRef<Group>(null);
   const legL = useRef<Group>(null);
   const legR = useRef<Group>(null);
@@ -256,6 +260,20 @@ export function Character({
       ra = -la;
       lift = Math.sin(t.current) * 0.015;
     }
+    if (m.expression && !m.cinematic && !m.rocketPose && !m.boardPose && m.mode !== "slide") {
+      lean -= .22 * m.expression;
+      la -= .44 * m.expression;
+      ra -= .27 * m.expression;
+      lift -= .12 * m.expression;
+    }
+    if (m.pose && !m.cinematic) {
+      t.current += dt * 3;
+      ll = rl = lift = 0;
+      if (m.pose === "salute") { ra = -2.2; rightAngle = -.42 + Math.sin(t.current*3)*.15; la = .12; lean = -.03; }
+      else if (m.pose === "triumph") { la = -2.75; ra = -2.75; leftAngle = .36; rightAngle = -.36; lift = Math.abs(Math.sin(t.current))*.06; lean = -.08; }
+      else if (m.pose === "bow") { la = .3; ra = -.32; lean = .56 + Math.sin(t.current)*.1; }
+      else { la = -.72; ra = .48; ll = .55; rl = -.28; lean = .24; lift = -.1; }
+    }
     if (m.cinematic?.kind === "intro") {
       ra = m.cinematic.arm;
       if (m.cinematic.painting) {
@@ -281,6 +299,10 @@ export function Character({
       lift = (-0.43 + Math.abs(rock) * 0.027) * kneel;
       turn = rock * 0.24 * kneel;
       sway = rock * 0.115 * kneel;
+    }
+    if (brows.current) {
+      brows.current.visible = !!m.expression && m.expression > .16 && !m.pose && !m.cinematic;
+      if (brows.current.visible) brows.current.rotation.z = (m.lean ?? 0)*.4;
     }
     if (armL.current) armL.current.rotation.z += (leftAngle - armL.current.rotation.z) * k;
     if (armR.current) armR.current.rotation.z += (rightAngle - armR.current.rotation.z) * k;
@@ -374,6 +396,11 @@ export function Character({
             metalness={skin.style === "robot" || mage ? 0.7 : 0}
           />
         </mesh>
+        {(skin.style === "blocky" || skin.style === "street" || seasonal) && <group ref={brows} visible={false} position={[0,1.774,-.219]}>
+          {[-1,1].map(side=><mesh key={side} position-x={side*.079} rotation-z={side*.27}>
+            <boxGeometry args={[.078,.015,.018]} /><meshBasicMaterial color="#332627" />
+          </mesh>)}
+        </group>}
         {withCinematics && <FaceTears motion={motion} effects={effects} skin={skin} />}
         {/* arms */}
         {([-1, 1] as const).map((side) => (

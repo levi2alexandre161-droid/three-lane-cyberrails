@@ -1,3 +1,5 @@
+import SkinPreview from "@/components/SkinPreview";
+import { readRunnerStyle } from "@/game/runner-style";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -538,6 +540,9 @@ function RankedSession() {
                         : `Saldo confirmado: ${result.points.toLocaleString("pt-BR")} pontos.`}
               </p>
               {promotion && <p className="mt-1 text-amber-200">Nova patente!</p>}
+              {result.outcome === "win" && <div className="mt-2 h-40 overflow-hidden rounded-lg" aria-label="Pose de vitória">
+                <SkinPreview skinId={availableSkin(me?.profile.equipped_skin)} pose={readRunnerStyle(uid).victory} />
+              </div>}
             </section>
           )}
           {!ready ? (

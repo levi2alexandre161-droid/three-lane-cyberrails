@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { trainHeight, type DeathCause, type SimState } from "./sim/sim";
+import type { RunnerStyle, SoundStyle } from "./runner-style";
+import { grounded, trainHeight, type DeathCause, type SimState } from "./sim/sim";
 import type { SceneSound } from "./scene/cinematic-timing";
 import type { Preferences } from "./Settings";
 
@@ -34,6 +35,37 @@ function tone(
   oscillator.connect(envelope).connect(bus);
   oscillator.start(time);
   oscillator.stop(time + length);
+}
+
+function cosmeticSound(bus: GainNode, kind: "coin" | "landing", style: SoundStyle) {
+  if (!bus.gain.value) return;
+  const now = bus.context.currentTime;
+  if (kind === "coin") {
+    const first = style === "crystal" ? 1350 : style === "engine" ? 480 : 880;
+    tone(bus, now, first, .12, .115, .005, first*1.35, style==="engine"?"triangle":"sine");
+    tone(bus, now+.055, first*1.52, .13, .07, .01);
+  } else {
+    const first = style === "crystal" ? 360 : style === "engine" ? 122 : 190;
+    tone(bus, now, first, .11, .10, .009, first*.55, "triangle");
+  }
+}
+
+let previewAudio: AudioContext | undefined;
+let previewTimer: number | undefined;
+export async function previewCosmeticSound(kind:"coin"|"landing",style:SoundStyle,effects:number) {
+  if (effects<=0) return;
+  const context = previewAudio ??= new AudioContext();
+  await context.resume();
+  const bus=context.createGain();
+  bus.gain.value=effects/100;
+  bus.connect(context.destination);
+  cosmeticSound(bus,kind,style);
+  window.setTimeout(()=>bus.disconnect(),250);
+  window.clearTimeout(previewTimer);
+  previewTimer=window.setTimeout(()=>{
+    previewAudio=undefined;
+    void context.close();
+  },500);
 }
 
 function createAudio() {
@@ -108,6 +140,8 @@ function createAudio() {
   let lane = 1;
   let rising = false;
   let sliding = false;
+  let inAir = false;
+  let coins = 0;
   let dangerAudio = false;
   let nextScan = 0;
   let warnedId: number | null = null;
@@ -129,12 +163,13 @@ function createAudio() {
         timer = undefined;
       }
     },
-    frame(s: SimState, solo: boolean) {
+    frame(s: SimState, solo: boolean, style?: RunnerStyle) {
       const now = context.currentTime;
       if (run !== s) {
         run = s;
         lane = s.lane;
-        rising = sliding = false;
+        rising = sliding = inAir = false;
+        coins = (s.solo?.collected ?? 0) + (s.solo?.stars ?? 0);
         nextScan = 0;
         warnedId = null;
         tone(effects, now, 392, 0.17, 0.15, 0.01);
@@ -147,6 +182,14 @@ function createAudio() {
       if (s.vy > 0 && !rising) tone(effects, now, 290, 0.19, 0.14, 0.01, 760);
       if (s.slideT > 0 && !sliding)
         tone(effects, now, 230, 0.22, 0.12, 0.015, 62, "triangle");
+      const collected = (s.solo?.collected ?? 0) + (s.solo?.stars ?? 0);
+      const airborne = !grounded(s);
+      if (style && !s.dead) {
+        if (collected > coins) cosmeticSound(effects,"coin",style.coin);
+        if (inAir && !airborne) cosmeticSound(effects,"landing",style.landing);
+      }
+      coins = collected;
+      inAir = airborne;
       rising = s.vy > 0;
       sliding = s.slideT > 0;
       if (dangerAudio && effects.gain.value > 0 && !s.dead && s.time >= nextScan) {
@@ -245,7 +288,7 @@ export function useGameAudio(running: boolean, settings: Preferences) {
     [],
   );
   const hit = useCallback((cause: DeathCause) => audio.current?.hit(cause), []);
-  const soundFrame = useCallback((s: SimState, solo: boolean) => audio.current?.frame(s, solo), []);
+  const soundFrame = useCallback((s: SimState, solo: boolean, style?:RunnerStyle) => audio.current?.frame(s, solo, style), []);
   const shadow = useCallback(() => audio.current?.shadow(), []);
   const scene = useCallback((cue: SceneSound) => audio.current?.scene(cue), []);
   return { unlock, hit, soundFrame, shadow, scene, muted, toggleSound };

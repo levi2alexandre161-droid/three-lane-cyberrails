@@ -2,6 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PerspectiveCamera, Quaternion, Vector3, type MeshBasicMaterial, type Group } from "three";
 import type { MapRow } from "@/lib/data";
+import type { RunnerStyle } from "../runner-style";
 import type { Preferences } from "../Settings";
 import { getSkin } from "../skins";
 import {
@@ -40,7 +41,9 @@ import { DEFEAT_END, INTRO_END, PAINT_END, PAINT_PANEL, PAINT_START, progress, s
 import type { Insignia } from "@/lib/insignias";
 
 
-export type Phase = "menu" | "launch" | "running" | "paused" | "defeat" | "sinking" | "over";
+export type Phase = "menu" | "launch" | "running" | "paused" | "defeat" | "sinking" | "over" | "replay" | "explore";
+export type ExploreCamera = { x:number; z:number; heading:number };
+export type CaptureRequest = { current: ((photo: Blob | null) => void) | null };
 
 interface Shared {
   sim: { current: SimState };
@@ -53,6 +56,11 @@ interface Shared {
   cinematic?: { sound: (cue: SceneSound) => void; onDefeatEnd: () => void; trainColor: string };
   rankedStep?: (delta: number, actions: Action[]) => void;
   coinReplay?: { current: YesCoinRecorder | null };
+  runnerStyle?: RunnerStyle;
+  victory?: boolean;
+  replayFrame?: (dt:number) => void;
+  exploreCamera?: { current: ExploreCamera };
+  capture?: CaptureRequest;
 }
 
 const LOOK = new Vector3();
@@ -89,7 +97,7 @@ function Stepper({
   trail,
   rank,
   factor,
-  title, rankedStep, coinReplay,
+  title, rankedStep, coinReplay, runnerStyle, victory, replayFrame, exploreCamera,
   hideCosmetics,
   cameraShake,
 }: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
@@ -113,6 +121,7 @@ function Stepper({
     start: -1, position: new Vector3(), rotation: new Quaternion(), x: 0,
   }), []);
   const deathTime = useRef(0);
+  const reaction = useRef(0);
   const scene = useRef({ phase: "menu" as Phase, started: 0, spray: false, step: -1 });
   const sceneTime = useRef(0);
   const sceneView = useMemo(() => ({ position: new Vector3(), look: new Vector3(), mark: new Vector3() }), []);
@@ -128,7 +137,16 @@ function Stepper({
 
   useFrame(({ clock }, deltaRaw) => {
     const dt = Math.min(deltaRaw, 0.05);
+    if (phase.current === "replay") replayFrame?.(dt);
     const s = sim.current;
+    if (phase.current === "explore" && exploreCamera) {
+      const view = exploreCamera.current;
+      if (player.current) player.current.visible = false;
+      camera.position.set(view.x, 2.4, view.z);
+      LOOK.set(view.x + Math.sin(view.heading) * 10, 2.1, view.z - Math.cos(view.heading) * 10);
+      camera.lookAt(LOOK);
+      return;
+    }
     if (phase.current === "running") {
       const replay = coinReplay?.current;
       if (!rankedStep && !replay) for (const a of actions.current) {
@@ -146,6 +164,9 @@ function Stepper({
       else if (replay) replay.frame(s, dt, actions.current);
       else step(s, dt);
       actions.current.length = 0;
+      if (!airborne && !grounded(s)) reaction.current = 0;
+      if ((airborne && grounded(s)) || s.dizzyUntil > recoverAt || s.time - (s.nearMissAt ?? -3) < dt*1.5)
+        reaction.current = 0.3;
       if (cameraShake && (s.dizzyUntil > recoverAt || (s.dead && s.cause !== "coin"))) shake.current = 0.18;
       if (s.solo?.stars !== collected) emitSparks(effects, s.x, s.y + COIN_Y, 0, true);
       if (replay && !airborne && beforeJump <= 0 && s.vy > 0) emitSparks(effects, s.x, s.y + 0.1, 0, false);
@@ -183,6 +204,11 @@ function Stepper({
     previous.x = s.x;
     m.paused = phase.current==="paused" || phase.current==="over";
     m.speed = s.speed;
+    reaction.current = Math.max(0,reaction.current-dt);
+    m.expression = Math.max(reaction.current / .3, !grounded(s) ? Math.min(.55, Math.abs(s.vy)/30) : 0);
+    if (runnerStyle && phase.current==="launch" && runnerStyle.entry!=="graffiti") m.pose=runnerStyle.entry;
+    else if (runnerStyle && phase.current==="over" && victory) m.pose=runnerStyle.victory;
+    else delete m.pose;
     m.roll = Math.max(0, Math.min(1, 1 - s.slideT / SLIDE_TIME));
     m.mode =
       phase.current === "menu"
@@ -198,7 +224,7 @@ function Stepper({
                 : "run";
     if (phase.current === "sinking") m.mode = "idle";
     if (player.current && phase.current !== "sinking") {
-      if (phase.current !== "over") player.current.visible = true;
+      if (phase.current !== "over" || victory) player.current.visible = true;
       if (phase.current !== "launch") {
         player.current.position.set(s.x, phase.current === "menu" ? 0 : s.y, 0);
       }
@@ -213,7 +239,7 @@ function Stepper({
         shield.current.rotation.y = s.time * 3 * factor;
       }
     }
-    const showGear = !s.dead && (phase.current === "running" || phase.current === "paused");
+    const showGear = !s.dead && (phase.current === "running" || phase.current === "paused" || phase.current === "replay");
     const flight = s.solo?.rocketLaunch;
     const flightTime = flight ? s.time - flight.at : 0;
     const sinceRelease = s.time - (s.solo?.rocketUntil ?? 0);
@@ -265,7 +291,7 @@ function Stepper({
       if (cut.phase === "defeat") defeatMark(s, sceneView.mark);
     }
     const portrait = size.width < size.height;
-    if (cinematic && (cut.phase === "launch" || cut.phase === "defeat")) {
+    if (cinematic && ((cut.phase === "launch" && (!runnerStyle || runnerStyle.entry === "graffiti")) || cut.phase === "defeat")) {
       const time = sceneTime.current = clock.elapsedTime - cut.started;
       if (cut.phase === "launch") {
         const walk = smooth(progress(time, 0, PAINT_START));
@@ -334,6 +360,14 @@ function Stepper({
       camX.current = s.x * 0.7;
       return;
     }
+    if (phase.current === "replay" || (phase.current === "over" && victory)) {
+      const replay = phase.current === "replay";
+      const angle = replay ? .58 + Math.sin(clock.elapsedTime*.6)*.27 : Math.PI+.34;
+      camera.position.set(s.x+Math.sin(angle)*6.7, s.y+3.6, Math.cos(angle)*6.7);
+      LOOK.set(s.x,s.y+1.3,replay?-3.6:0);
+      camera.lookAt(LOOK);
+      return;
+    }
     const launching = phase.current === "launch";
     if (launching && launch.start < 0) {
       launch.start = clock.elapsedTime;
@@ -375,7 +409,7 @@ function Stepper({
   return (
     <>
       <group ref={player}>
-        <group ref={boardGear} visible={false}><HoverboardModel /></group>
+        <group ref={boardGear} visible={false}><HoverboardModel id={runnerStyle?.board ?? "classic"} effects={factor>0} /></group>
         <group ref={rideRig}>
           <group ref={rocketGear} visible={false}><RocketHarness /></group>
           <Character skinId={skinId} motion={motion} rank={rank} capeId={hideCosmetics ? null : cape} starId={hideCosmetics ? null : star??null} effects={factor} cosmeticFactor={hideCosmetics ? 0 : cosmeticFactor} hideSkinEffects={!!hideCosmetics} withCinematics={!!cinematic} />
@@ -425,7 +459,7 @@ interface Display {
 }
 
 // Only throttle drawing. Input, simulation and camera still run on every browser frame.
-function Renderer({ settings, fps }: Display) {
+function Renderer({ settings, fps, capture }: Display & { capture?: CaptureRequest }) {
   const next = useRef<number | null>(null);
   const sample = useRef({ start: 0, frames: 0 });
   useEffect(() => {
@@ -444,6 +478,12 @@ function Renderer({ settings, fps }: Display) {
     if (!willPresent(camera, clock.elapsedTime)) return;
     const now = clock.elapsedTime * 1000;
     gl.render(scene, camera);
+    const requested = capture?.current;
+    if (capture && requested) {
+      capture.current = null;
+      try { gl.domElement.toBlob(requested,"image/jpeg",.86); }
+      catch { requested(null); }
+    }
     if (!fps.current) return;
     const stats = sample.current;
     if (!stats.start) stats.start = now;
@@ -505,12 +545,12 @@ export default function GameCanvas(
         }}
       >
         <AdaptiveGraphics enabled={!!adaptiveGraphics && !low} phase={props.phase} onChange={setReduced} />
-        <Renderer settings={props.settings} fps={props.fps} />
+        <Renderer settings={props.settings} fps={props.fps} {...(props.capture?{capture:props.capture}:{})} />
         <Stepper {...props} hideCosmetics={!!hideCosmetics} cameraShake={!!props.settings.cameraShake} cosmeticFactor={low?0:quality==="Alta"?factor:Math.min(.5,factor)} factor={factor} />
         <World quality={low ? "Baixa" : quality} factor={factor} sim={props.sim} map={props.map} eventClock={eventClock} />
         {/deserto com tempestade/i.test(props.map.name) && factor > 0 && <DesertStorm sim={props.sim} factor={factor} />}
         <Entities sim={props.sim} map={props.map} low={low} detailed={quality === "Alta" && !low} factor={factor} obstacleMarkers={!!props.settings.obstacleMarkers} />
-        {props.sim.current.course && <TrackSignals sim={props.sim} />}
+        {(props.sim.current.course || props.sim.current.solo?.training==="precision" || props.phase.current==="explore") && <TrackSignals sim={props.sim} />}
         <NearMiss sim={props.sim} phase={props.phase} label={precision} />
         <DynamicEvents sim={props.sim} phase={props.phase} map={props.map} clock={eventClock} banner={props.eventBanner} factor={factor} />
         {props.anime && <AnimeEvents {...props.anime} sim={props.sim} phase={props.phase} factor={low ? 0 : factor} />}
