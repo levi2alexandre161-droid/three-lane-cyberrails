@@ -321,7 +321,6 @@
   src: url("./fonts/chakra-petch-latin-700-normal.woff2") format("woff2");
 }
 
-/* The menu center belongs to the runner. Only the edge controls intercept touches. */
 :root { --interface-scale: 1; }
 :root[data-interface-size="small"] { --interface-scale: .87; font-size: 87%; }
 :root[data-interface-size="large"] { --interface-scale: 1.125; font-size: 112.5%; }
@@ -331,7 +330,7 @@
 }
 .interface-sample > span:first-child { color: #86efac; background: #06121f; border-radius: 6px; padding: 5px 8px; font-family: monospace; font-weight: 700; }
 .interface-sample > span:last-child { color: #071727; background: #64e3fa; border-radius: 7px; padding: calc(6px * var(--sample-scale)) calc(10px * var(--sample-scale)); font-weight: 700; }
-.solo-pause, .clean-game .rail-dock :is(button,select) { min-block-size: 44px; }
+.solo-pause, .clean-game .rail-dock :is(button,select), .clean-game .rail-dock > a { min-block-size: 44px; }
 .rail-near-miss { font-size: .8125rem; }
 
 .rail-menu {
@@ -339,16 +338,20 @@
   --top: max(var(--edge), env(safe-area-inset-top));
   --bottom: max(var(--edge), env(safe-area-inset-bottom));
   position:absolute; inset:0; display:grid;
-  grid-template: auto minmax(min-content,1fr) auto / auto minmax(0,1fr) auto;
-  overflow-y:auto;
+  grid-template:
+    "header header header" auto
+    "left . right" minmax(max-content,1fr)
+    "dock dock dock" auto / auto minmax(0,1fr) auto;
+  overflow: hidden auto;
   overscroll-behavior-y:contain;
-  padding: var(--top) var(--edge) var(--bottom);
+  scroll-padding-block: var(--top) var(--bottom);
+  padding-block: var(--top) var(--bottom);
+  padding-inline: max(var(--edge), env(safe-area-inset-left)) max(var(--edge), env(safe-area-inset-right));
   gap: 6px;
-  margin-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   background:linear-gradient(#060518cf, transparent 24%, transparent 68%, #060518cf);
 }
 .rail-header {
-  grid-column: 1/-1;
+  grid-area: header;
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:.375rem;
   font-size:clamp(9px, calc(2.7vw * var(--interface-scale)), .8125rem); text-shadow:0 1px 4px #000;
 }
@@ -364,11 +367,11 @@
 .account {min-width:0; max-width:100%; justify-self:end; text-align:right; overflow-wrap:anywhere}
 .account :is(a,button) {padding:0 5px;height:28px; font-size:inherit;gap:3px}
 .rail-side {
-  grid-row: 2; min-width: 0; align-self:center;
+  min-width: 0; align-self:center;
   display:flex;flex-direction:column;gap:.375rem;
 }
-.rail-left {grid-column:1}
-.rail-right {grid-column:3}
+.rail-left {grid-area:left}
+.rail-right {grid-area:right}
 .clean-game .rail-side>:is(button,a) {
   display:flex; flex-direction:column; justify-content:center;align-items:center;
   gap:3px; flex:none; margin:0; width:clamp(66px,calc(19vw * var(--interface-scale)),6.25rem);height:clamp(44px,calc(8dvh * var(--interface-scale)),4.25rem);
@@ -384,21 +387,15 @@
 .rail-left svg:not(.text-gold) {color:#8eeaff}
 .rail-right svg {color:#c6b2ff}
 .rail-dock {
-  grid-area: 3 / 1 / 4 / -1; justify-self: center; min-width: 0;
+  grid-area: dock; justify-self: center; min-width: 0;
   width:min(25.625rem,100%);display:grid;gap:.4375rem;
+  grid-template-columns:minmax(0,1fr);
 }
 .rail-selectors {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.375rem}
 .rail-selectors > :only-child {grid-column:1/-1}
-.rail-social > button {font-size:clamp(10px,calc(3.3vw * var(--interface-scale)),.875rem);padding-inline:2px;gap:4px;white-space:normal;line-height:1.1}
+.rail-dock button, .rail-dock > a {min-width:0; height:auto; white-space:normal; overflow-wrap:anywhere}
+.rail-social > button {font-size:clamp(10px,calc(3.3vw * var(--interface-scale)),.875rem);padding:.375rem .25rem;gap:4px;line-height:1.1}
 .menu-map {display:grid; min-width:0; gap:.25rem}
-@media (max-height: 560px) and (orientation:landscape) {
-  .rail-menu {grid-template-rows:auto minmax(min-content,1fr)}
-  .rail-side {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .clean-game .rail-side>:is(button,a) {width:clamp(52px,calc(9vw * var(--interface-scale)),5.625rem);height:clamp(44px,calc(15dvh * var(--interface-scale)),3.875rem);font-size:.625rem}
-  .rail-header {font-size:.625rem}
-  .rail-brand>span>span {font-size:.875rem}
-  .rail-dock {grid-area:2 / 2;align-self:end;width:min(25rem,100%);gap:4px}
-}
 @media (max-width: 380px) {
   .account,.credit {padding:4px}
   .rail-header .account svg {width:12px}
@@ -421,7 +418,7 @@
   gap: 4px 8px;
   font-variant-numeric: tabular-nums;
 }
-.account-stats > span { white-space: nowrap }
+.account-stats > span { min-width:0 }
 
 /* Presentation-only refresh. No blur, scene changes or account-screen overrides. */
 .clean-game .rail-menu {
@@ -520,12 +517,21 @@
   .rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) { padding-inline:5px; }
   .rank-card:is([data-position="1"],[data-position="2"],[data-position="3"]) > span:last-child { font-size:.9rem; }
 }
-@media(max-height:560px) and (orientation:landscape) {
-  .clean-game .rail-dock .play-feature { min-height:48px; }
-}
-@media(max-width:640px) and (orientation:portrait) {
-  .clean-game .rail-side > :is(button,a) {height:clamp(44px,calc(6dvh * var(--interface-scale)),54px)}
-  .clean-game .rail-dock .play-feature {min-height:clamp(44px,calc(8dvh * var(--interface-scale)),58px)}
+@media (max-width:640px), (max-height:560px) and (orientation:landscape) {
+  .rail-menu {
+    grid-template:
+      "header header" auto
+      "left right" minmax(max-content,1fr)
+      "dock dock" auto / repeat(2,minmax(0,21rem));
+    justify-content: center;
+  }
+  .rail-side {align-self:start}
+  .clean-game .rail-side > :is(button,a) {
+    flex-direction:row; gap:.375rem; width:100%; height:auto;
+    padding:.375rem .5rem; font-size:.8125rem; overflow-wrap:anywhere;
+  }
+  .rail-header .account :is(a,button) {min-block-size:44px; min-inline-size:44px}
+  .clean-game .rail-dock .play-feature {min-height:48px}
 }
 
 @keyframes rank-rise {

@@ -880,7 +880,7 @@ export function Game() {
 
   return (
     <div
-      className={`clean-game fixed inset-0 overflow-hidden select-none ${phase === "menu" ? "touch-pan-y" : "touch-none"}`}
+      className={`clean-game fixed inset-0 overflow-hidden select-none ${phase === "menu" ? "h-dvh touch-pan-y" : "touch-none"}`}
       {...swipeHandlers}
     >
       <div ref={animeAnnouncement} hidden role="status" className="pointer-events-none absolute inset-x-4 top-32 z-20 mx-auto max-w-fit rounded-lg border border-amber-300/60 bg-slate-950/85 px-3 py-2 text-center text-sm text-amber-100" />
@@ -1068,7 +1068,7 @@ export function Game() {
 
       {/* MENU */}
       {phase === "menu" && (
-        <div className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
+        <main aria-label="Lobby do Cyber Rails" className="rail-menu touch-pan-y motion-safe:animate-in motion-safe:fade-in">
           <header className="rail-header">
             <div className="rail-brand">
               <Logo />
@@ -1076,7 +1076,7 @@ export function Game() {
               {settings.showFps && <span ref={fps} className="clear-panel mt-1 inline-block px-2 py-0.5 font-mono text-xs text-azure" />}
             </div>
             <div className={me && !stats ? "account account-profile" : "account"}>
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-x-2">
                 <span role="status" className={online ? "text-emerald-300" : "text-orange-300"}>
                   ● {online ? "Online" : "Offline"}
                 </span>
@@ -1234,7 +1234,7 @@ export function Game() {
                     <Play /> {preparing ? "Preparando..." : "Jogar"}
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="touch-pan-y">
+                <DialogContent className="max-h-[85dvh] overflow-y-auto touch-pan-y">
                   <DialogTitle>Escolha o modo de jogo</DialogTitle>
                   <DialogDescription>As duas modalidades têm cronômetro e placares próprios.</DialogDescription>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -1262,7 +1262,7 @@ export function Game() {
               <MomentsGallery uid={user?.id} />
             </div>}
           </footer>
-        </div>
+        </main>
       )}
 
       {/* PAUSE */}

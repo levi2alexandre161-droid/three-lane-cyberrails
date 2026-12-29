@@ -20,7 +20,7 @@ export function PlayerNickname({ uid, name }: { uid: string; name: string }) {
     <DialogTrigger asChild>
       <Button type="button" size="icon" variant="ghost" className="size-8" aria-label="Alterar apelido"><Pencil className="size-3" /></Button>
     </DialogTrigger>
-    <DialogContent className="max-w-[min(92vw,26rem)]" onKeyDown={event => event.stopPropagation()}>
+    <DialogContent className="max-h-[85dvh] max-w-[min(92vw,26rem)] overflow-y-auto touch-pan-y" onKeyDown={event => event.stopPropagation()}>
       <DialogTitle>Alterar apelido</DialogTitle>
       <DialogDescription>O apelido aparece no ranking e nas novas salas. Você pode alterá-lo uma vez a cada 24 horas.</DialogDescription>
       <form className="grid gap-3" onSubmit={async event => {
