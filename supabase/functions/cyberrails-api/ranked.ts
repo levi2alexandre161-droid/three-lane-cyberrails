@@ -1,5 +1,6 @@
 import {
   botScore,
+  ENDURANCE_BOT_VERSION,
   inspectRankedReplay,
   isBotMode,
   LEGACY_SKILLED_BOT_VERSION,
@@ -64,8 +65,8 @@ async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: num
   const starts = now + (direct ? 25_000 : START_MS);
   let seed = week ? Math.floor(Date.parse(week) / 86_400_000) : crypto.getRandomValues(new Uint32Array(1))[0]! || 1;
   let botTicks: number | undefined;
-  if (botVersion === SKILLED_BOT_VERSION && (mode === "hard" || mode === "impossible")) {
-    const rival = selectEnduranceRival(mode, seed);
+  if ((botVersion === SKILLED_BOT_VERSION || botVersion === ENDURANCE_BOT_VERSION) && (mode === "hard" || mode === "impossible")) {
+    const rival = selectEnduranceRival(mode, seed, botVersion);
     requireThat(rival, 503, "RIVAL_UNAVAILABLE");
     ({ seed, ticks: botTicks } = rival);
   }
@@ -137,7 +138,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
       }
       const theirs = bot ?? (other ? (match.scores[other] ?? -1) : -1);
       const outcome = rankedOutcome(mine, theirs);
-      const delta = match.direct ? 0 : rankedDelta(match.mode, outcome, rating.points);
+      const delta = rankedDelta(match.mode, outcome, rating.points, !match.direct, match.botVersion ?? 1);
       if (match.direct) {
         match.results[player] = { outcome, delta, points: rating.points };
         continue;
@@ -246,11 +247,13 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   const mode = action === "ranked.queue" ? "online" : (input.mode as RankedMode);
   requireThat(MODES.includes(mode));
   const skilled = mode === "hard" || mode === "impossible";
-  const botVersion = skilled && input.botVersion === SKILLED_BOT_VERSION ? SKILLED_BOT_VERSION
-    : mode === "impossible" || (mode === "hard" && input.botVersion === LEGACY_SKILLED_BOT_VERSION) ? LEGACY_SKILLED_BOT_VERSION
-      : isBotMode(mode) && input.botVersion === 2 ? 2 : undefined;
+  const requested = input.botVersion;
+  const extended = skilled && (requested === ENDURANCE_BOT_VERSION || requested === SKILLED_BOT_VERSION);
+  const botVersion = extended ? requested
+    : mode === "impossible" || (mode === "hard" && requested === LEGACY_SKILLED_BOT_VERSION) ? LEGACY_SKILLED_BOT_VERSION
+      : isBotMode(mode) && requested === 2 ? 2 : undefined;
   let track = mode === "tournament" ? 1 as const
-    : mode === "impossible" || botVersion === SKILLED_BOT_VERSION ? COURSE_VERSION : courseVersion(input.courseVersion);
+    : mode === "impossible" || extended ? COURSE_VERSION : courseVersion(input.courseVersion);
   const rating = ratingOf((await profile(uid)).original_fields);
   const players = [uid];
   if (mode === "online") {

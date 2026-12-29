@@ -3,6 +3,7 @@ import {
   botScore,
   botTick,
   encodeMove,
+  ENDURANCE_BOT_VERSION,
   inspectRankedReplay,
   LEGACY_SKILLED_BOT_VERSION,
   RANKED_HZ,
@@ -34,11 +35,12 @@ describe("patentes competitivas", () => {
     expect(rankedDelta("medium", "win", 500)).toBe(25);
     expect(rankedDelta("medium", "loss", 500)).toBe(0);
     for (const mode of ["hard", "impossible", "online"] as const) {
-      expect(rankedDelta(mode, "win", 500)).toBe(200);
+      expect(rankedDelta(mode, "win", 500)).toBe(mode === "impossible" ? 300 : 200);
       expect(rankedDelta(mode, "loss", 500)).toBe(-80);
       expect(rankedDelta(mode, "loss", 43)).toBe(-43);
       expect(rankedDelta(mode, rankedOutcome(90, 90), 500)).toBe(0);
     }
+    expect(rankedDelta("impossible", "win", 500, true, ENDURANCE_BOT_VERSION)).toBe(200);
   });
 
   it("diferencia o desempenho dos bots e rejeita uma corrida encerrada artificialmente", () => {
@@ -90,39 +92,47 @@ describe("patentes competitivas", () => {
   });
 
   it.each([
-    { difficulty: "hard", minimum: 100, maximum: 120, duration: 135 },
-    { difficulty: "impossible", minimum: 120, maximum: 150, duration: 150 },
+    { difficulty: "hard", minimum: 135, duration: 210, oldDuration: 135 },
+    { difficulty: "impossible", minimum: 245, duration: 360, oldDuration: 150 },
   ] as const)("admite um rival $difficulty cujo percurso respeita os tempos e pode ser reproduzido", ({
-    difficulty, minimum, maximum, duration,
+    difficulty, minimum, duration, oldDuration,
   }) => {
     const limit = rankedLimit(difficulty, SKILLED_BOT_VERSION);
     expect(limit).toBe(duration * RANKED_HZ);
     expect(rankedLimit(difficulty, LEGACY_SKILLED_BOT_VERSION)).toBe(RANKED_LIMIT);
+    expect(rankedLimit(difficulty, ENDURANCE_BOT_VERSION)).toBe(oldDuration * RANKED_HZ);
     for (const mode of ["easy", "medium", "online", "tournament"] as const)
       expect(rankedLimit(mode, SKILLED_BOT_VERSION)).toBe(RANKED_LIMIT);
 
-    for (const entropy of [0, 1, 2, 3, 6, 7, 15, 17, 25, 29, 2282150917, 4288038418]) {
+    const uniqueSeeds = new Set<number>();
+    for (let entropy = 0; entropy < 24; entropy++) {
       const rival = selectEnduranceRival(difficulty, entropy);
       expect(rival).not.toBeNull();
       const { seed, ticks } = rival!;
+      uniqueSeeds.add(seed);
       expect(ticks).toBeGreaterThanOrEqual(minimum * RANKED_HZ);
-      expect(ticks).toBeLessThan(maximum * RANKED_HZ);
+      expect(ticks).toBeLessThan(limit);
       const state = createSim(seed, 1, 2);
       let moves = "";
       let lastMove = 0;
-      for (let tick = 0; tick < ticks; tick++) {
-        expect(state.dead).toBe(false);
+      let elapsed = 0;
+      let longestPause = 0;
+      while (!state.dead && elapsed < limit) {
+        const tick = elapsed++;
         const move = botTick(state, difficulty, tick, SKILLED_BOT_VERSION);
         if (!move) continue;
-        if (difficulty === "impossible") expect(tick - lastMove).toBeLessThan(3 * RANKED_HZ);
+        longestPause = Math.max(longestPause, tick - lastMove);
         lastMove = tick;
         moves += encodeMove(tick, move);
       }
+      expect(elapsed).toBe(ticks);
       expect(state.dead).toBe(true);
+      if (difficulty === "impossible") expect(longestPause).toBeLessThan(4 * RANKED_HZ);
       expect(inspectRankedReplay(seed, ticks, moves, 2, limit)?.ticks).toBe(ticks);
       expect(inspectRankedReplay(seed, ticks - 1, moves, 2, limit)).toBeNull();
       expect(inspectRankedReplay(seed, ticks, moves, 2)).toBeNull();
     }
+    expect(uniqueSeeds.size).toBe(24);
     const human = createSim(1, 1, 2);
     let ticks = 0;
     while (!human.dead && ticks < RANKED_LIMIT) {
@@ -131,5 +141,20 @@ describe("patentes competitivas", () => {
     }
     expect(ticks).toBeLessThan(RANKED_LIMIT);
     expect(inspectRankedReplay(1, ticks, "", 2, limit)?.ticks).toBe(ticks);
-  }, 20_000);
+  }, 30_000);
+
+  it("aceita um replay sobrevivente até o último quadro de seis minutos", () => {
+    const seed = 4112793716;
+    const limit = rankedLimit("impossible", SKILLED_BOT_VERSION);
+    const runner = createSim(seed, 1, 2);
+    let moves = "";
+    for (let tick = 0; tick < limit; tick++) {
+      const action = botTick(runner, "impossible", tick, SKILLED_BOT_VERSION);
+      if (action) moves += encodeMove(tick, action);
+    }
+    expect(runner.dead).toBe(false);
+    expect(inspectRankedReplay(seed, limit, moves, 2, limit)?.ticks).toBe(limit);
+    expect(inspectRankedReplay(seed, limit - 1, moves, 2, limit)).toBeNull();
+    expect(inspectRankedReplay(seed, limit + 1, moves, 2, limit)).toBeNull();
+  });
 });

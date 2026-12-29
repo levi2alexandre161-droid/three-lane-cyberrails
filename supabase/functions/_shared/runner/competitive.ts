@@ -14,21 +14,33 @@ export const RANKS = [
 
 export const BOT_MODES = ["easy", "medium", "hard", "impossible"] as const;
 export const LEGACY_SKILLED_BOT_VERSION = 3;
-export const SKILLED_BOT_VERSION = 4;
+export const ENDURANCE_BOT_VERSION = 4;
+export const SKILLED_BOT_VERSION = 5;
 export const MODES = ["online", ...BOT_MODES, "tournament"] as const;
 export type RankedMode = (typeof MODES)[number];
 export type Outcome = "win" | "loss" | "draw";
 export const RANKED_HZ = 60;
 export const RANKED_LIMIT = RANKED_HZ * 90;
+const LEGACY_MOVE_LENGTH = 12000;
+const IMPOSSIBLE_RACE_LIMIT = RANKED_HZ * 360;
+export const RANKED_MAX_MOVES_LENGTH = IMPOSSIBLE_RACE_LIMIT * 4;
 export const LONG_REPLAY_PREFIX = "replay:best:v2:long:";
 export const RANKED_ACTIONS: readonly Action[] = ["left", "right", "jump", "slide"];
 
 export function rankedLimit(mode: RankedMode, botVersion = 1) {
   if (botVersion === SKILLED_BOT_VERSION) {
+    if (mode === "hard") return RANKED_HZ * 210;
+    if (mode === "impossible") return IMPOSSIBLE_RACE_LIMIT;
+  }
+  if (botVersion === ENDURANCE_BOT_VERSION) {
     if (mode === "hard") return RANKED_HZ * 135;
     if (mode === "impossible") return RANKED_HZ * 150;
   }
   return RANKED_LIMIT;
+}
+
+export function rankedMoveLength(limit: number) {
+  return limit > RANKED_HZ * 150 ? Math.min(limit * 4, RANKED_MAX_MOVES_LENGTH) : LEGACY_MOVE_LENGTH;
 }
 
 export function rankIndex(points: number) {
@@ -39,9 +51,10 @@ export function rankedOutcome(player: number, opponent: number): Outcome {
   return player === opponent ? "draw" : player > opponent ? "win" : "loss";
 }
 
-export function rankedDelta(mode: RankedMode, outcome: Outcome, points: number, paid = true) {
+export function rankedDelta(mode: RankedMode, outcome: Outcome, points: number, paid = true, botVersion = SKILLED_BOT_VERSION) {
   if (!paid || outcome === "draw" || mode === "easy" || mode === "tournament") return 0;
   if (outcome === "loss") return mode === "medium" ? 0 : -Math.min(80, points);
+  if (mode === "impossible" && botVersion === SKILLED_BOT_VERSION) return 300;
   return mode === "medium" ? 25 : 200;
 }
 
@@ -64,7 +77,7 @@ export function inspectRankedReplay(seed: number, ticks: number, moves: string, 
     !Number.isInteger(ticks) ||
     ticks < 1 ||
     ticks > limit ||
-    moves.length > 12000 ||
+    moves.length > Math.min(ticks * 4, rankedMoveLength(limit)) ||
     !/^(?:[0-9a-z]{3}[0-3])*$/.test(moves)
   )
     return null;
@@ -135,8 +148,9 @@ function repositionRival(
 }
 
 export function botTick(state: SimState, difficulty: BotDifficulty, tick: number, version = 1) {
-  if (difficulty === "impossible" || (difficulty === "hard" && (version === LEGACY_SKILLED_BOT_VERSION || version === SKILLED_BOT_VERSION))) {
-    const action = skilledMove(state, difficulty, tick, version === SKILLED_BOT_VERSION);
+  if (difficulty === "impossible" || (difficulty === "hard" &&
+    (version === LEGACY_SKILLED_BOT_VERSION || version === ENDURANCE_BOT_VERSION || version === SKILLED_BOT_VERSION))) {
+    const action = skilledMove(state, difficulty, tick, version);
     tickRanked(state, action);
     return action;
   }
@@ -211,10 +225,15 @@ function forecast(state: SimState, rival: Rival, ticks: number, move?: Action) {
 
 const MOVEMENT_STYLES: readonly Action[] = ["left", "right", "jump", "right", "left", "slide"];
 
-function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: number, endurance: boolean): Action | undefined {
+function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: number, version: number): Action | undefined {
   const impossible = difficulty === "impossible";
+  const extended = version === SKILLED_BOT_VERSION;
+  const endurance = extended || version === ENDURANCE_BOT_VERSION;
   let rival = rivals.get(state);
   if (!rival || tick === 0) {
+    const fatigueAt = extended
+      ? impossible ? 238 + state.seed % 90 : 120 + state.seed % 52
+      : (endurance ? (impossible ? 116 : 93) : (impossible ? 70 : 46)) + state.seed % 15;
     rival = {
       random: state.seed,
       preview: createSim(),
@@ -222,14 +241,14 @@ function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: n
       nextCheck: 0,
       nextMove: 16,
       lastMove: undefined,
-      fatigueAt: ((endurance ? (impossible ? 116 : 93) : (impossible ? 70 : 46)) + state.seed % 15) * RANKED_HZ,
+      fatigueAt: fatigueAt * RANKED_HZ,
     };
     rivals.set(state, rival);
   }
   if (tick < rival.nextCheck) return;
   const fatigue = tick >= rival.fatigueAt;
-  rival.nextCheck = tick + (impossible ? fatigue ? 12 : 5 : fatigue ? 15 : endurance ? 6 : 8);
-  const horizon = impossible ? (fatigue ? (endurance ? 13 : 15) : 46)
+  rival.nextCheck = tick + (impossible ? fatigue ? 12 : extended ? 4 : 5 : fatigue ? 15 : endurance ? 6 : 8);
+  const horizon = impossible ? (fatigue ? (endurance ? 13 : 15) : (extended ? 56 : 46))
     : (fatigue ? (endurance ? 17 : 19) : (endurance ? 40 : 35));
   const settled = Math.abs(state.x - LANES[state.lane]!) < 0.10;
   const groundedNow = grounded(state) && state.vy <= 0;
@@ -301,13 +320,38 @@ const ENDURANCE_SEEDS = {
   ],
 } as const;
 
-export function selectEnduranceRival(difficulty: "hard" | "impossible", entropy: number) {
+// [Course seed, verified collision tick] for v5 on course v2. The tests replay every entry.
+const EXTENDED_RIVALS = {
+  hard: [
+    [695303521, 9752], [1869199966, 9673], [2440344690, 9828], [2541683309, 9890],
+    [686203482, 9850], [264129858, 8441], [1733503929, 8523], [1761215997, 9602],
+    [943513125, 10280], [845945759, 10829], [3194194217, 10550], [4112793716, 10685],
+    [1816686915, 10968], [2831705542, 11655], [1105194791, 10588], [3281628828, 10258],
+    [161872192, 11763], [262082033, 12212], [1946876235, 11713], [2027751735, 12493],
+    [3916519954, 12490], [3848493372, 12078], [3468943460, 12133], [1403694059, 12520],
+  ],
+  impossible: [
+    [3449812812, 17006], [943513125, 16697], [845945759, 16274], [1816686915, 15851],
+    [686203482, 15735], [3281400751, 16646], [3827622340, 15182], [1972568705, 16192],
+    [1869199966, 17619], [2440344690, 19214], [2831705542, 19277], [3313402088, 19478],
+    [1105194791, 19166], [3281628828, 17461], [1946876235, 17654], [3634658862, 19152],
+    [695303521, 19742], [2424490555, 19670], [161872192, 20826], [3194194217, 20655],
+    [3104127106, 21197], [719284675, 21350], [2176930780, 21461], [1265208745, 21564],
+  ],
+} as const;
+
+export function selectEnduranceRival(difficulty: "hard" | "impossible", entropy: number, version = SKILLED_BOT_VERSION) {
+  if (version === SKILLED_BOT_VERSION) {
+    const rivals = EXTENDED_RIVALS[difficulty];
+    const [seed, ticks] = rivals[(entropy >>> 0) % rivals.length]!;
+    return { seed, ticks };
+  }
   const minimum = RANKED_HZ * (difficulty === "hard" ? 100 : 120);
-  const ceiling = difficulty === "hard" ? RANKED_HZ * 120 : rankedLimit(difficulty, SKILLED_BOT_VERSION);
+  const ceiling = difficulty === "hard" ? RANKED_HZ * 120 : rankedLimit(difficulty, ENDURANCE_BOT_VERSION);
   const fallback = ENDURANCE_SEEDS[difficulty];
   let seed = entropy >>> 0 || 1;
   const check = (candidate: number) => {
-    const ticks = botScore(candidate, difficulty, SKILLED_BOT_VERSION, COURSE_VERSION);
+    const ticks = botScore(candidate, difficulty, ENDURANCE_BOT_VERSION, COURSE_VERSION);
     return ticks >= minimum && ticks < ceiling ? { seed: candidate, ticks } : null;
   };
   // Bound the work on admission. Recheck a tested track when random tracks miss the timing window.

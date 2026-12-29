@@ -2,7 +2,7 @@
 import postgres from "npm:postgres@3.4.7";
 import { strict as assert } from "node:assert";
 import { handler } from "../functions/cyberrails-api/index.ts";
-import { botTick, encodeMove, LEGACY_SKILLED_BOT_VERSION, rankIndex, RANKED_HZ, RANKED_LIMIT, rankedLimit, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
+import { botTick, encodeMove, ENDURANCE_BOT_VERSION, LEGACY_SKILLED_BOT_VERSION, rankIndex, RANKED_HZ, RANKED_LIMIT, rankedLimit, recordedMove, selectEnduranceRival, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
 import type { CourseVersion } from "../functions/_shared/runner/course.ts";
@@ -711,16 +711,19 @@ Deno.test(
       assert.deepEqual(impossibleResult, { outcome: "draw", delta: 0, points: 0 });
       assert.deepEqual((await call(sourceUid, "ranked.submit", { id: impossible.id, ...modernIdle })).match.result, impossibleResult);
 
-      for (const { mode, minimum, cap } of [
-        { mode: "hard", minimum: 100, cap: 135 },
-        { mode: "impossible", minimum: 120, cap: 150 },
+      let bestGhost = { ticks: 0, limitTicks: 0 };
+      for (const { mode, minimum, cap, version } of [
+        { mode: "hard", minimum: 100, cap: 135, version: ENDURANCE_BOT_VERSION },
+        { mode: "impossible", minimum: 120, cap: 150, version: ENDURANCE_BOT_VERSION },
+        { mode: "hard", minimum: 135, cap: 210, version: SKILLED_BOT_VERSION },
+        { mode: "impossible", minimum: 245, cap: 360, version: SKILLED_BOT_VERSION },
       ] as const) {
-        const { match } = await call(sourceUid, "ranked.start", { mode, botVersion: SKILLED_BOT_VERSION });
+        const { match } = await call(sourceUid, "ranked.start", { mode, botVersion: version });
         assert.equal(match.courseVersion, 2);
-        assert.equal(match.botVersion, SKILLED_BOT_VERSION);
+        assert.equal(match.botVersion, version);
         assert.equal(match.limitTicks, cap * RANKED_HZ);
         assert.equal(match.expires - match.starts, (cap + 30) * 1000);
-        const recording = trace(true, 2, mode, SKILLED_BOT_VERSION, match.seed);
+        const recording = trace(true, 2, mode, version, match.seed);
         assert(recording.ticks >= minimum * RANKED_HZ && recording.ticks < match.limitTicks);
         await call(sourceUid, "ranked.submit", { id: match.id, ...recording }, 409);
         const simulatedTime = Date.now() - (cap + 1) * 1000;
@@ -730,12 +733,50 @@ Deno.test(
         await call(sourceUid, "ranked.submit", { id: match.id, ...recording, ticks: recording.ticks - 1 }, 400);
         const result = (await call(sourceUid, "ranked.submit", { id: match.id, ...recording })).match.result;
         assert.deepEqual(result, { outcome: "draw", delta: 0, points: 0 });
+        if (recording.ticks > bestGhost.ticks) bestGhost = { ticks: recording.ticks, limitTicks: match.limitTicks };
         const ghost = await call(sourceUid, "replay.best", { courseVersion: 2, longRuns: true });
-        assert.equal(ghost.ticks, recording.ticks);
-        assert.equal(ghost.limitTicks, match.limitTicks);
+        assert.equal(ghost.ticks, bestGhost.ticks);
+        assert.equal(ghost.limitTicks, bestGhost.limitTicks);
         const legacyGhost = await call(sourceUid, "replay.best", { courseVersion: 2 });
         assert(legacyGhost.ticks <= RANKED_LIMIT);
       }
+
+      const { match: longMatch } = await call(sourceUid, "ranked.start", { mode: "impossible", botVersion: SKILLED_BOT_VERSION });
+      const rival = selectEnduranceRival("impossible", 0)!;
+      const starts = Date.now() - 350_000;
+      const setup = fields({ seed: rival.seed, botTicks: rival.ticks, starts, expires: starts + 390_000 });
+      await sql`update cyberrails_game.ranking_cache set original_fields=original_fields || ${sql.json(setup)}
+        where id=${"competitive:match:" + longMatch.id}`;
+      const pattern = trace(true, 2, "impossible", SKILLED_BOT_VERSION, rival.seed);
+      const runner = createSim(rival.seed, 1, 2);
+      const cursor = { offset: 0 };
+      let ticks = 0;
+      let moves = "";
+      while (!runner.dead && ticks < longMatch.limitTicks) {
+        const original = recordedMove(pattern.moves, ticks, cursor);
+        // This jump clears the rival's fatal obstacle. Repeated outward inputs exercise a large submission.
+        const action = ticks === rival.ticks - 3 ? "jump"
+          : original ?? (runner.lane === 0 ? "left" : runner.lane === 2 ? "right" : undefined);
+        if (action) moves += encodeMove(ticks, action);
+        tickRanked(runner, action);
+        ticks++;
+      }
+      assert(ticks > rival.ticks);
+      assert(moves.length > 16384);
+      const submitted = { id: longMatch.id, ticks, moves };
+      const longWin = (await call(sourceUid, "ranked.submit", submitted)).match.result;
+      assert.deepEqual(longWin, { outcome: "win", delta: 300, points: 300 });
+      assert.deepEqual((await call(sourceUid, "ranked.submit", submitted)).match.result, longWin);
+      assert.equal((await call(sourceUid, "ranked.profile")).points, 300);
+
+      const { match: retry } = await call(sourceUid, "ranked.start", { mode: "impossible", botVersion: SKILLED_BOT_VERSION });
+      const earlyCollision = trace(false, 2, "impossible", SKILLED_BOT_VERSION, retry.seed);
+      assert(earlyCollision.ticks < RANKED_LIMIT);
+      const ready = fields({ starts: Date.now() - 90_000 });
+      await sql`update cyberrails_game.ranking_cache set original_fields=original_fields || ${sql.json(ready)}
+        where id=${"competitive:match:" + retry.id}`;
+      const earlyLoss = (await call(sourceUid, "ranked.submit", { id: retry.id, ...earlyCollision })).match.result;
+      assert.deepEqual(earlyLoss, { outcome: "loss", delta: -80, points: 220 });
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

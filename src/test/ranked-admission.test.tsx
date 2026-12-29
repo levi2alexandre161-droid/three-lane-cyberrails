@@ -63,8 +63,8 @@ beforeEach(() => request.mockReset());
 
 it.each([
   { label: "Fácil", mode: "easy", botVersion: 2 },
-  { label: "Difícil", mode: "hard", botVersion: 4 },
-  { label: "Impossível", mode: "impossible", botVersion: 4 },
+  { label: "Difícil", mode: "hard", botVersion: 5 },
+  { label: "Impossível", mode: "impossible", botVersion: 5 },
 ])("mostra a abertura e monta a corrida contra a IA $label", async ({ label, mode, botVersion }) => {
   let allowStart!: (reply: unknown) => void;
   const admission = new Promise((resolve) => {
@@ -99,28 +99,33 @@ it.each([
   expect(screen.getByText(new RegExp("IA " + label))).toBeInTheDocument();
 });
 
-it("mantém a corrida contra a Impossível jogável aos dois minutos e respeita o limite do servidor", async () => {
-  const limit = 150 * RANKED_HZ;
+it.each([
+  { label: "Difícil", mode: "hard", duration: 210, clock: "Até 3 min 30 s", reward: "+200" },
+  { label: "Impossível", mode: "impossible", duration: 360, clock: "Até 6 min", reward: "+300" },
+] as const)("mantém a corrida contra $label jogável até o limite do servidor", async ({ label, mode, duration, clock, reward }) => {
+  const limit = duration * RANKED_HZ;
   request.mockImplementation((action: string) => action === "ranked.profile"
     ? Promise.resolve({ points: 0, online: stats, ai: stats })
     : Promise.resolve({
       queued: false,
       match: {
-        id: "endurance", mode: "impossible", seed: 1, botVersion: 4, courseVersion: 2,
+        id: "endurance", mode, seed: 1, botVersion: 5, courseVersion: 2,
         starts: 1000, serverTime: 1000, limitTicks: limit, submitted: false, result: null,
       },
     }));
   showRanked();
-  fireEvent.click(await screen.findByRole("button", { name: /IA Impossível/ }));
+  const button = await screen.findByRole("button", { name: new RegExp("IA " + label) });
+  expect(button).toHaveTextContent(clock);
+  expect(button).toHaveTextContent(reward);
+  fireEvent.click(button);
   await screen.findByTestId("pista");
   const { sim, rankedStep } = input.track!;
   sim.current.nextSpawnAt = Infinity;
-  for (let tick = 0; tick < limit; tick++) {
-    expect(sim.current.dead).toBe(false);
-    rankedStep(1 / RANKED_HZ, []);
-  }
+  for (let tick = 1; tick < limit; tick++) rankedStep(1 / RANKED_HZ, []);
+  expect(sim.current.dead).toBe(false);
+  rankedStep(1 / RANKED_HZ, []);
   expect(sim.current.dead).toBe(true);
-  expect(sim.current.time).toBeCloseTo(150);
+  expect(sim.current.time).toBeCloseTo(duration);
 });
 
 it("explica a API antiga e permite recarregar a classificação", async () => {

@@ -8,6 +8,7 @@ import { isFeatureMap } from "./maps.ts";
 import { yesCoinRankingKey } from "./run-archive.ts";
 import { courseVersion, type CourseVersion } from "../_shared/runner/course.ts";
 import { isYesCoinReplay, replayYesCoin, yesCoinMs, YESCOIN_MAX_MOVES_LENGTH } from "../_shared/runner/yescoin.ts";
+import { RANKED_MAX_MOVES_LENGTH } from "../_shared/runner/competitive.ts";
 
 const DEFAULT_MAP_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -55,7 +56,9 @@ export function handler(
     const raw = await request.text();
     if (raw.length > YESCOIN_MAX_MOVES_LENGTH + 1024) return reply(413, { error: "REQUEST_TOO_LARGE" });
     body = JSON.parse(raw);
-    if (raw.length > 16384 && (body?.action !== "run.finish" || !isYesCoinReplay(body.input?.replay)))
+    const longRankedSubmission = body?.action === "ranked.submit" && typeof body.input?.moves === "string" &&
+      body.input.moves.length <= RANKED_MAX_MOVES_LENGTH && raw.length <= RANKED_MAX_MOVES_LENGTH + 1024;
+    if (raw.length > 16384 && !longRankedSubmission && (body?.action !== "run.finish" || !isYesCoinReplay(body.input?.replay)))
       return reply(413, { error: "REQUEST_TOO_LARGE" });
   } catch { return reply(400, { error: "INVALID_REQUEST" }); }
   if (typeof body?.action !== "string" || (body.input !== undefined &&

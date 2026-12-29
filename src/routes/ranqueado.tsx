@@ -19,7 +19,9 @@ import {
   encodeMove,
   isBotMode,
   rankIndex,
+  rankedDelta,
   rankedLimit,
+  rankedMoveLength,
   recordedMove,
   RANKED_HZ,
   RANKED_LIMIT,
@@ -70,6 +72,7 @@ function RankedSession() {
   const tickLimit = match?.limitTicks ?? (match && match.mode !== "ghost"
     ? rankedLimit(match.mode, match.botVersion)
     : RANKED_LIMIT);
+  const maxMoveLength = rankedMoveLength(tickLimit);
   const [queued, setQueued] = useState(false);
   const [busy, setBusy] = useState(false);
   const [startingMode, setStartingMode] = useState<RankedMode | null>(null);
@@ -398,7 +401,7 @@ function RankedSession() {
               ) {
                 run.accumulator -= 1 / RANKED_HZ;
                 const next = run.pending.shift();
-                const move = run.moves.length < 12000 ? next : undefined;
+                const move = run.moves.length < maxMoveLength ? next : undefined;
                 if (move) run.moves += encodeMove(run.ticks, move);
                 tickRanked(sim.current, move);
                 const recording = match.mode === "ghost" ? replay.current : null;
@@ -615,8 +618,13 @@ function RankedSession() {
                       ? "Treino · 0 pontos"
                       : mode === "medium"
                         ? "Treino · +25 na vitória"
-                        : "+200 na vitória · até −80 na derrota"}
+                        : `+${rankedDelta(mode, "win", 0)} na vitória · até −80 na derrota`}
                   </span>
+                  {(mode === "hard" || mode === "impossible") && (
+                    <span className="block text-sm text-slate-300">
+                      {mode === "hard" ? "Até 3 min 30 s" : "Até 6 min"}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
