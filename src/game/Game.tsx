@@ -386,7 +386,7 @@ export function Game() {
     let seed = Date.now() >>> 0;
     let speedMul = Number(map.speed_mul) || 1;
     let winter = christmas && !practice.current;
-    let version: CourseVersion = COURSE_VERSION;
+    let version: CourseVersion = training === "off" ? COURSE_VERSION : 1;
     const legacyYesCoin = mode === "yescoin" && !hybridEnabled;
     const onlineRun = !legacyYesCoin && !practice.current && !!user && online && navigator.onLine;
     if (onlineRun && user) {
@@ -422,7 +422,7 @@ export function Game() {
     coinReplay.current = mode === "yescoin" ? new YesCoinRecorder() : null;
     sim.current = mode === "yescoin"
       ? createYesCoinSim(seed, speedMul, winter, version)
-      : createSoloSim(Date.now(), speedMul, training === "off", winter, mode, version);
+      : createSoloSim(seed, speedMul, training === "off", winter, "nocoin");
     if (sim.current.solo) sim.current.solo.trackVariations = true;
     if (training !== "off" && sim.current.solo) {
       sim.current.solo.training = training;

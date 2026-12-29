@@ -615,8 +615,16 @@ export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
     }
   }
   const line = s.nextId;
+  let middleScale = 1;
+  if (s.solo?.coinMode === "nocoin") {
+    // Shorten the center row while keeping every coin. Budget for the hitbox edges and a 30 FPS input frame.
+    const middleSpan = Math.floor((length - 0.6 + COIN_SPACING) / COIN_SPACING) * COIN_SPACING;
+    const jumpSpan = crossingSpeed * 0.46 - 2 * (COIN_R + PLAYER_HALF_D);
+    middleScale = Math.min(1, Math.max(0, jumpSpan) / middleSpan);
+  }
   for (let offset = -COIN_SPACING; offset <= length - 0.6; offset += COIN_SPACING) {
-    add(s, "coin", 1, front - offset, COIN_R * 2, 0, line, 0);
+    const z = front - offset - (middleScale - 1) * (offset + COIN_SPACING);
+    add(s, "coin", 1, z, COIN_R * 2, 0, line, 0);
   }
 }
 

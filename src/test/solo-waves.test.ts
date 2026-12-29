@@ -27,6 +27,35 @@ function ticks(s: SimState, n: number) {
 }
 
 describe("novos treinos de três fileiras", () => {
+  it.each([0.7, 1, 1.6])("permite a Nerdola com um pulo só a %sx, inclusive a 30 FPS", speedMul => {
+    for (const time of [0, 120]) for (const fps of [30, 60, 144]) {
+      const dt = 1 / fps;
+      function cross(jumpLead: number) {
+        const s = createSoloSim(22, speedMul, false, false, "nocoin");
+        s.time = time;
+        s.solo!.training = "nerdola";
+        s.nextSpawnAt = 0;
+        step(s, dt);
+        s.nextSpawnAt = Infinity;
+        const coins = s.entities.filter(e => e.kind === "coin" && e.lane === 1);
+        let jumped = false;
+        for (let frame = 0; frame < fps * 16 && coins.at(-1)!.z < 2 && !s.dead; frame++) {
+          if (!jumped && coins[0]!.z >= -s.speed * jumpLead) {
+            jumped = true;
+            applyAction(s, "jump");
+          }
+          step(s, dt);
+        }
+        return { dead: s.dead, cause: s.cause, cleared: coins.at(-1)!.z >= 2 };
+      }
+      for (const lead of [0.17, 0.19, 0.2]) {
+        expect(cross(lead), JSON.stringify({ speedMul, time, fps, lead }))
+          .toEqual({ dead: false, cause: null, cleared: true });
+      }
+      expect(cross(0).cause).toBe("coin");
+    }
+  });
+
   it("alterna fileiras simples, fileiras com barreira e Nerdola no treino Mista", () => {
     const s = createSoloSim(8, 1, false);
     s.solo!.training = "mixed";
@@ -64,7 +93,7 @@ describe("novos treinos de três fileiras", () => {
   it.each([0.7, 1, 1.6])("exige pulo e deslize rápidos sob a barreira a %sx", speedMul => {
     for (const time of [0, 120]) {
       function attempt(delay: number) {
-        const s = createSoloSim(22, speedMul, false);
+        const s = createSoloSim(22, speedMul, false, false, "nocoin");
         s.time = time;
         s.solo!.training = "rows-bar";
         s.nextSpawnAt = 0;
