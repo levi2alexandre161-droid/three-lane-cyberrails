@@ -1,5 +1,5 @@
 import { applyAction, createSim, grounded, LANES, PLAYER_HALF_D, step, type Action, type Entity, type SimState } from "./sim.ts";
-import type { CourseVersion } from "./course.ts";
+import { COURSE_VERSION, type CourseVersion } from "./course.ts";
 
 export const RANKS = [
   { name: "Bronze", min: 0, color: "#ed9356" },
@@ -13,13 +13,23 @@ export const RANKS = [
 ] as const;
 
 export const BOT_MODES = ["easy", "medium", "hard", "impossible"] as const;
-export const SKILLED_BOT_VERSION = 3;
+export const LEGACY_SKILLED_BOT_VERSION = 3;
+export const SKILLED_BOT_VERSION = 4;
 export const MODES = ["online", ...BOT_MODES, "tournament"] as const;
 export type RankedMode = (typeof MODES)[number];
 export type Outcome = "win" | "loss" | "draw";
 export const RANKED_HZ = 60;
 export const RANKED_LIMIT = RANKED_HZ * 90;
+export const LONG_REPLAY_PREFIX = "replay:best:v2:long:";
 export const RANKED_ACTIONS: readonly Action[] = ["left", "right", "jump", "slide"];
+
+export function rankedLimit(mode: RankedMode, botVersion = 1) {
+  if (botVersion === SKILLED_BOT_VERSION) {
+    if (mode === "hard") return RANKED_HZ * 135;
+    if (mode === "impossible") return RANKED_HZ * 150;
+  }
+  return RANKED_LIMIT;
+}
 
 export function rankIndex(points: number) {
   return RANKS.reduce((index, rank, i) => (points >= rank.min ? i : index), 0);
@@ -49,11 +59,11 @@ export function replayRanked(seed: number, ticks: number, moves: string): number
   return inspectRankedReplay(seed, ticks, moves)?.ticks ?? null;
 }
 
-export function inspectRankedReplay(seed: number, ticks: number, moves: string, version: CourseVersion = 1) {
+export function inspectRankedReplay(seed: number, ticks: number, moves: string, version: CourseVersion = 1, limit = RANKED_LIMIT) {
   if (
     !Number.isInteger(ticks) ||
     ticks < 1 ||
-    ticks > RANKED_LIMIT ||
+    ticks > limit ||
     moves.length > 12000 ||
     !/^(?:[0-9a-z]{3}[0-3])*$/.test(moves)
   )
@@ -82,7 +92,7 @@ export function inspectRankedReplay(seed: number, ticks: number, moves: string, 
       avoided.add(threat.id);
     if (state.dead && tick !== ticks - 1) return null;
   }
-  return next === moves.length && (state.dead || ticks === RANKED_LIMIT)
+  return next === moves.length && (state.dead || ticks === limit)
     ? { ticks, distance: Math.floor(state.distance), precision: avoided.size } : null;
 }
 
@@ -125,8 +135,8 @@ function repositionRival(
 }
 
 export function botTick(state: SimState, difficulty: BotDifficulty, tick: number, version = 1) {
-  if (difficulty === "impossible" || (difficulty === "hard" && version === SKILLED_BOT_VERSION)) {
-    const action = skilledMove(state, difficulty, tick);
+  if (difficulty === "impossible" || (difficulty === "hard" && (version === LEGACY_SKILLED_BOT_VERSION || version === SKILLED_BOT_VERSION))) {
+    const action = skilledMove(state, difficulty, tick, version === SKILLED_BOT_VERSION);
     tickRanked(state, action);
     return action;
   }
@@ -201,7 +211,8 @@ function forecast(state: SimState, rival: Rival, ticks: number, move?: Action) {
 
 const MOVEMENT_STYLES: readonly Action[] = ["left", "right", "jump", "right", "left", "slide"];
 
-function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: number): Action | undefined {
+function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: number, endurance: boolean): Action | undefined {
+  const impossible = difficulty === "impossible";
   let rival = rivals.get(state);
   if (!rival || tick === 0) {
     rival = {
@@ -211,15 +222,15 @@ function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: n
       nextCheck: 0,
       nextMove: 16,
       lastMove: undefined,
-      fatigueAt: (difficulty === "hard" ? 46 + state.seed % 15 : 70 + state.seed % 15) * RANKED_HZ,
+      fatigueAt: ((endurance ? (impossible ? 116 : 93) : (impossible ? 70 : 46)) + state.seed % 15) * RANKED_HZ,
     };
     rivals.set(state, rival);
   }
   if (tick < rival.nextCheck) return;
-  const impossible = difficulty === "impossible";
   const fatigue = tick >= rival.fatigueAt;
-  rival.nextCheck = tick + (impossible ? fatigue ? 12 : 5 : fatigue ? 15 : 8);
-  const horizon = impossible ? fatigue ? 15 : 46 : fatigue ? 19 : 35;
+  rival.nextCheck = tick + (impossible ? fatigue ? 12 : 5 : fatigue ? 15 : endurance ? 6 : 8);
+  const horizon = impossible ? (fatigue ? (endurance ? 13 : 15) : 46)
+    : (fatigue ? (endurance ? 17 : 19) : (endurance ? 40 : 35));
   const settled = Math.abs(state.x - LANES[state.lane]!) < 0.10;
   const groundedNow = grounded(state) && state.vy <= 0;
   const options: Action[] = [];
@@ -271,9 +282,39 @@ function skilledMove(state: SimState, difficulty: "hard" | "impossible", tick: n
 
 export function botScore(seed: number, difficulty: BotDifficulty, version = 1, track: CourseVersion = 1) {
   const state = createSim(seed, 1, track);
-  for (let tick = 0; tick < RANKED_LIMIT; tick++) {
+  const limit = rankedLimit(difficulty, version);
+  for (let tick = 0; tick < limit; tick++) {
     botTick(state, difficulty, tick, version);
     if (state.dead) return tick + 1;
   }
-  return RANKED_LIMIT;
+  return limit;
+}
+
+const ENDURANCE_SEEDS = {
+  hard: [
+    2317076805, 4190546400, 2853491647, 2460527380, 4001646950, 962285965, 3866940878, 2075030628,
+    3069086410, 986461598, 1744066176, 149180265, 1760285108, 1438271750, 1115200561, 3952306140,
+  ],
+  impossible: [
+    2361895422, 4190546400, 2460527380, 962285965, 2136294792, 2009049927, 250461969, 3866940878,
+    2400445141, 2476693040, 2727179215, 687427298, 2075030628, 1684976755, 288288566, 2870180824,
+  ],
+} as const;
+
+export function selectEnduranceRival(difficulty: "hard" | "impossible", entropy: number) {
+  const minimum = RANKED_HZ * (difficulty === "hard" ? 100 : 120);
+  const ceiling = difficulty === "hard" ? RANKED_HZ * 120 : rankedLimit(difficulty, SKILLED_BOT_VERSION);
+  const fallback = ENDURANCE_SEEDS[difficulty];
+  let seed = entropy >>> 0 || 1;
+  const check = (candidate: number) => {
+    const ticks = botScore(candidate, difficulty, SKILLED_BOT_VERSION, COURSE_VERSION);
+    return ticks >= minimum && ticks < ceiling ? { seed: candidate, ticks } : null;
+  };
+  // Bound the work on admission. Recheck a tested track when random tracks miss the timing window.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rival = check(seed);
+    if (rival) return rival;
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0 || 1;
+  }
+  return check(fallback[seed % fallback.length]!);
 }

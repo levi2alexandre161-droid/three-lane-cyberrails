@@ -3,10 +3,18 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BackendError } from "@/lib/hybrid-backend";
 import { Route } from "@/routes/ranqueado";
+import type { Action, SimState } from "@/game/sim/sim";
+import { RANKED_HZ } from "../../supabase/functions/_shared/runner/competitive";
+
+type TrackProps = {
+  actions: { current: Action[] };
+  sim: { current: SimState };
+  rankedStep: (delta: number, actions: Action[]) => void;
+};
 
 const { request, input } = vi.hoisted(() => ({
   request: vi.fn(),
-  input: { actions: null as { current: string[] } | null },
+  input: { track: null as TrackProps | null },
 }));
 vi.mock("@/lib/hybrid-backend", () => ({
   BackendError: class extends Error {
@@ -35,8 +43,8 @@ vi.mock("@tanstack/react-router", () => ({
   Link: () => <a href="/">Lobby</a>,
 }));
 vi.mock("@/game/scene/GameCanvas", () => ({
-  default: ({ actions }: { actions: { current: string[] } }) => {
-    input.actions = actions;
+  default: (props: TrackProps) => {
+    input.track = props;
     return <div data-testid="pista">Corrida aberta</div>;
   },
 }));
@@ -55,8 +63,8 @@ beforeEach(() => request.mockReset());
 
 it.each([
   { label: "Fácil", mode: "easy", botVersion: 2 },
-  { label: "Difícil", mode: "hard", botVersion: 3 },
-  { label: "Impossível", mode: "impossible", botVersion: 3 },
+  { label: "Difícil", mode: "hard", botVersion: 4 },
+  { label: "Impossível", mode: "impossible", botVersion: 4 },
 ])("mostra a abertura e monta a corrida contra a IA $label", async ({ label, mode, botVersion }) => {
   let allowStart!: (reply: unknown) => void;
   const admission = new Promise((resolve) => {
@@ -89,6 +97,30 @@ it.each([
   });
   expect(await screen.findByText("Corrida aberta")).toBeInTheDocument();
   expect(screen.getByText(new RegExp("IA " + label))).toBeInTheDocument();
+});
+
+it("mantém a corrida contra a Impossível jogável aos dois minutos e respeita o limite do servidor", async () => {
+  const limit = 150 * RANKED_HZ;
+  request.mockImplementation((action: string) => action === "ranked.profile"
+    ? Promise.resolve({ points: 0, online: stats, ai: stats })
+    : Promise.resolve({
+      queued: false,
+      match: {
+        id: "endurance", mode: "impossible", seed: 1, botVersion: 4, courseVersion: 2,
+        starts: 1000, serverTime: 1000, limitTicks: limit, submitted: false, result: null,
+      },
+    }));
+  showRanked();
+  fireEvent.click(await screen.findByRole("button", { name: /IA Impossível/ }));
+  await screen.findByTestId("pista");
+  const { sim, rankedStep } = input.track!;
+  sim.current.nextSpawnAt = Infinity;
+  for (let tick = 0; tick < limit; tick++) {
+    expect(sim.current.dead).toBe(false);
+    rankedStep(1 / RANKED_HZ, []);
+  }
+  expect(sim.current.dead).toBe(true);
+  expect(sim.current.time).toBeCloseTo(150);
 });
 
 it("explica a API antiga e permite recarregar a classificação", async () => {
@@ -129,9 +161,9 @@ it("aceita o deslize no toque após soltar o dedo e pisca apenas a tecla WASD ut
   expect(screen.queryByRole("button", { name: "Pular" })).not.toBeInTheDocument();
 
   fireEvent.keyDown(window, { code: "ArrowUp" });
-  expect(input.actions?.current).toEqual([]);
+  expect(input.track?.actions.current).toEqual([]);
   fireEvent.keyDown(window, { code: "KeyW" });
-  expect(input.actions?.current).toEqual(["jump"]);
+  expect(input.track?.actions.current).toEqual(["jump"]);
   expect(screen.getByText("W")).toHaveClass("motion-safe:animate-[wasd-tap_260ms_ease-out]");
 
   function finger(type: string, x: number, y: number) {
@@ -143,16 +175,16 @@ it("aceita o deslize no toque após soltar o dedo e pisca apenas a tecla WASD ut
   finger("pointermove", 90, 55);
   finger("pointermove", 103, 55);
   finger("pointermove", 99, 55);
-  expect(input.actions?.current).toEqual(["jump", "right"]);
+  expect(input.track?.actions.current).toEqual(["jump", "right"]);
   finger("pointermove", 89, 55);
-  expect(input.actions?.current).toEqual(["jump", "right", "left"]);
+  expect(input.track?.actions.current).toEqual(["jump", "right", "left"]);
   finger("pointermove", 76, 55);
   finger("pointermove", 90, 55);
-  expect(input.actions?.current).toEqual(["jump", "right", "left", "right"]);
+  expect(input.track?.actions.current).toEqual(["jump", "right", "left", "right"]);
   finger("pointerup", 140, 55);
-  expect(input.actions?.current).toEqual(["jump", "right", "left", "right"]);
+  expect(input.track?.actions.current).toEqual(["jump", "right", "left", "right"]);
   expect(screen.queryByText("W")).not.toBeInTheDocument();
   finger("pointerdown", 30, 55);
   finger("pointerup", 30, 100);
-  expect(input.actions?.current).toEqual(["jump", "right", "left", "right", "slide"]);
+  expect(input.track?.actions.current).toEqual(["jump", "right", "left", "right", "slide"]);
 });

@@ -2,11 +2,15 @@ import {
   botScore,
   inspectRankedReplay,
   isBotMode,
+  LEGACY_SKILLED_BOT_VERSION,
+  LONG_REPLAY_PREFIX,
   MODES,
   RANKED_HZ,
   RANKED_LIMIT,
   rankedDelta,
+  rankedLimit,
   rankedOutcome,
+  selectEnduranceRival,
   SKILLED_BOT_VERSION,
   type RankedMode,
 } from "../_shared/runner/competitive.ts";
@@ -18,7 +22,8 @@ import { weekStart } from "./run-archive.ts";
 const TABLE = "ranking_cache";
 const WAIT_MS = 30_000;
 const START_MS = 5_000;
-const MATCH_MS = 120_000;
+const SUBMISSION_GRACE_MS = 30_000;
+const MATCH_MS = 1000 * RANKED_LIMIT / RANKED_HZ + SUBMISSION_GRACE_MS;
 const AI_DAILY = 8;
 const PAIR_COOLDOWN = 15 * 60_000;
 
@@ -30,6 +35,7 @@ type Match = {
   id: string;
   mode: RankedMode;
   botVersion?: number;
+  botTicks?: number;
   courseVersion?: CourseVersion;
   direct?: boolean;
   players: string[];
@@ -56,11 +62,19 @@ const publicRating = ({ points, online, ai }: Rating) => ({ points, online, ai }
 async function createMatch(tx: Tx, players: string[], mode: RankedMode, now: number, botVersion?: number, week?: string, direct = false, track: CourseVersion = 1) {
   const { put, remove } = store(tx);
   const starts = now + (direct ? 25_000 : START_MS);
+  let seed = week ? Math.floor(Date.parse(week) / 86_400_000) : crypto.getRandomValues(new Uint32Array(1))[0]! || 1;
+  let botTicks: number | undefined;
+  if (botVersion === SKILLED_BOT_VERSION && (mode === "hard" || mode === "impossible")) {
+    const rival = selectEnduranceRival(mode, seed);
+    requireThat(rival, 503, "RIVAL_UNAVAILABLE");
+    ({ seed, ticks: botTicks } = rival);
+  }
+  const duration = rankedLimit(mode, botVersion) * 1000 / RANKED_HZ;
   const match: Match = {
-    id: crypto.randomUUID(), mode, players, starts, expires: starts + MATCH_MS, scores: {}, results: {},
-    seed: week ? Math.floor(Date.parse(week) / 86_400_000)
-      : crypto.getRandomValues(new Uint32Array(1))[0]! || 1,
+    id: crypto.randomUUID(), mode, players, starts, expires: starts + duration + SUBMISSION_GRACE_MS, scores: {}, results: {},
+    seed,
     ...(botVersion ? { botVersion } : {}),
+    ...(botTicks !== undefined ? { botTicks } : {}),
     courseVersion: track,
     ...(week ? { week } : {}),
     ...(direct ? { direct } : {}),
@@ -107,7 +121,8 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     const ready = match.players.every((player) => Object.hasOwn(match.scores, player));
     if (!ready && now < match.expires) return;
 
-    const bot = isBotMode(match.mode) ? botScore(match.seed, match.mode, match.botVersion, courseVersion(match.courseVersion)) : null;
+    const bot = isBotMode(match.mode)
+      ? match.botTicks ?? botScore(match.seed, match.mode, match.botVersion, courseVersion(match.courseVersion)) : null;
     for (const player of [...match.players].sort()) {
       const row = await profile(player);
       const rating = ratingOf(row.original_fields);
@@ -143,6 +158,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     seed: match.seed,
     mode: match.mode,
     botVersion: match.botVersion ?? 1,
+    limitTicks: rankedLimit(match.mode, match.botVersion),
     courseVersion: courseVersion(match.courseVersion),
     starts: match.starts,
     expires: match.expires,
@@ -188,22 +204,25 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
         requireThat(now >= match.starts && now < match.expires, 409, "A disputa já expirou.");
         const ticks = input.ticks;
         const moves = input.moves;
+        const limit = rankedLimit(match.mode, match.botVersion);
         requireThat(
-          typeof ticks === "number" && ticks <= RANKED_LIMIT && typeof moves === "string",
+          typeof ticks === "number" && ticks <= limit && typeof moves === "string",
         );
         requireThat(
           (ticks * 1000) / RANKED_HZ <= now - match.starts + 250,
           409,
           "O tempo da corrida ainda não foi atingido.",
         );
-        const replay = inspectRankedReplay(match.seed, ticks, moves, courseVersion(match.courseVersion));
+        const replay = inspectRankedReplay(match.seed, ticks, moves, courseVersion(match.courseVersion), limit);
         requireThat(replay, 400, "Os comandos registrados não reproduzem o resultado.");
         match.scores[uid] = replay.ticks;
         (match.metrics ??= {})[uid] = { distance: replay.distance, precision: replay.precision };
-        const replayKey = courseVersion(match.courseVersion) === 2 ? "replay:best:v2:" + uid : "replay:best:" + uid;
+        const replayKey = limit > RANKED_LIMIT ? LONG_REPLAY_PREFIX + uid
+          : courseVersion(match.courseVersion) === 2 ? "replay:best:v2:" + uid : "replay:best:" + uid;
         const previousReplay = await get(TABLE, replayKey);
         if (!match.direct && replay.ticks > (previousReplay?.ticks ?? 0)) await put(TABLE, replayKey, {
           seed: match.seed, ticks: replay.ticks, moves, savedAt: now, version: 1, courseVersion: courseVersion(match.courseVersion),
+          ...(limit > RANKED_LIMIT ? { limitTicks: limit } : {}),
         });
         await put(TABLE, matchId(match.id), { ...match });
       }
@@ -226,7 +245,12 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
   requireThat(action === "ranked.start" || action === "ranked.queue", 404);
   const mode = action === "ranked.queue" ? "online" : (input.mode as RankedMode);
   requireThat(MODES.includes(mode));
-  let track = mode === "tournament" ? 1 as const : mode === "impossible" ? COURSE_VERSION : courseVersion(input.courseVersion);
+  const skilled = mode === "hard" || mode === "impossible";
+  const botVersion = skilled && input.botVersion === SKILLED_BOT_VERSION ? SKILLED_BOT_VERSION
+    : mode === "impossible" || (mode === "hard" && input.botVersion === LEGACY_SKILLED_BOT_VERSION) ? LEGACY_SKILLED_BOT_VERSION
+      : isBotMode(mode) && input.botVersion === 2 ? 2 : undefined;
+  let track = mode === "tournament" ? 1 as const
+    : mode === "impossible" || botVersion === SKILLED_BOT_VERSION ? COURSE_VERSION : courseVersion(input.courseVersion);
   const rating = ratingOf((await profile(uid)).original_fields);
   const players = [uid];
   if (mode === "online") {
@@ -281,9 +305,7 @@ export async function ranked(tx: Tx, uid: string, action: string, input: Record<
     rating.attempts++;
     await writeRating(uid, rating);
   }
-  const match = await createMatch(tx, players, mode, now,
-    mode === "impossible" || (mode === "hard" && input.botVersion === SKILLED_BOT_VERSION) ? SKILLED_BOT_VERSION
-      : isBotMode(mode) && input.botVersion === 2 ? 2 : undefined,
+  const match = await createMatch(tx, players, mode, now, botVersion,
     mode === "tournament" ? week : undefined, false, track);
   if (players[1]) await put(TABLE, pairKey(uid, players[1]), { at: now });
   return { match: view(match), queued: false };

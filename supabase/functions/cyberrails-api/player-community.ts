@@ -1,4 +1,5 @@
 import { fields, owner, requireThat, store, text, unpack, type Identity, type Tx } from "./storage.ts";
+import { LONG_REPLAY_PREFIX } from "../_shared/runner/competitive.ts";
 
 const table = "ranking_cache";
 const visibilityValues = ["private", "friends", "public"] as const;
@@ -80,8 +81,10 @@ export async function playerCommunity(tx: Tx, user: Identity, action: string, in
   };
   const previous = await get(table, "replay:best:" + target);
   const current = input.courseVersion === 2 ? await get(table, "replay:best:v2:" + target) : null;
-  const entry = current && current.ticks >= (previous?.ticks ?? 0) ? current : previous;
+  const compatible = current && current.ticks >= (previous?.ticks ?? 0) ? current : previous;
+  const extended = input.courseVersion === 2 && input.longRuns === true ? await get(table, LONG_REPLAY_PREFIX + target) : null;
+  const entry = extended && extended.ticks >= (compatible?.ticks ?? 0) ? extended : compatible;
   requireThat(entry?.version === 1, 404, "Ainda não há uma repetição gravada.");
   return { seed: entry.seed, ticks: entry.ticks, moves: entry.moves, courseVersion: entry.courseVersion ?? 1,
-    name: row.display_name, skin: row.equipped_skin };
+    name: row.display_name, skin: row.equipped_skin, ...(entry.limitTicks ? { limitTicks: entry.limitTicks } : {}) };
 }

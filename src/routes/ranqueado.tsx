@@ -19,6 +19,7 @@ import {
   encodeMove,
   isBotMode,
   rankIndex,
+  rankedLimit,
   recordedMove,
   RANKED_HZ,
   RANKED_LIMIT,
@@ -42,11 +43,12 @@ type Match = {
   submitted: boolean;
   botVersion?: number;
   courseVersion?: CourseVersion | undefined;
+  limitTicks?: number | undefined;
   direct?: boolean;
   result: Result | null;
 };
 type Reply = { queued: boolean; match: Match | null };
-type RecordedRival = { seed: number; ticks: number; moves: string; name: string; skin: string | null; courseVersion?: CourseVersion };
+type RecordedRival = { seed: number; ticks: number; moves: string; name: string; skin: string | null; courseVersion?: CourseVersion; limitTicks?: number };
 type Tournament = { start: string; end: string; attempts: number; board: { uid: string; display_name: string; ticks: number }[] };
 
 function RankedPage() {
@@ -65,6 +67,9 @@ function RankedSession() {
     retry: false,
   });
   const [match, setMatch] = useState<Match | null>(null);
+  const tickLimit = match?.limitTicks ?? (match && match.mode !== "ghost"
+    ? rankedLimit(match.mode, match.botVersion)
+    : RANKED_LIMIT);
   const [queued, setQueued] = useState(false);
   const [busy, setBusy] = useState(false);
   const [startingMode, setStartingMode] = useState<RankedMode | null>(null);
@@ -266,7 +271,7 @@ function RankedSession() {
     setError("");
     try {
       const rival = await hybridRequest<RecordedRival>("replay.best",
-        { courseVersion: COURSE_VERSION, ...(code ? { code } : {}) }, uid);
+        { courseVersion: COURSE_VERSION, longRuns: true, ...(code ? { code } : {}) }, uid);
       replay.current = rival;
       replayCursor.current.offset = 0;
       setResult(null);
@@ -275,6 +280,7 @@ function RankedSession() {
       accept({ queued: false, match: {
         id: "ghost:" + now, seed: rival.seed, mode: "ghost", starts: now + 3000,
         serverTime: now, submitted: false, result: null, courseVersion: rival.courseVersion,
+        limitTicks: rival.limitTicks,
       } });
     } catch (failure) {
       setError(failure instanceof BackendError && failure.status === 404
@@ -388,7 +394,7 @@ function RankedSession() {
               while (
                 run.accumulator >= 1 / RANKED_HZ &&
                 !sim.current.dead &&
-                run.ticks < RANKED_LIMIT
+                run.ticks < tickLimit
               ) {
                 run.accumulator -= 1 / RANKED_HZ;
                 const next = run.pending.shift();
@@ -422,7 +428,7 @@ function RankedSession() {
                 }
                 run.ticks++;
               }
-              if (run.ticks >= RANKED_LIMIT) sim.current.dead = true;
+              if (run.ticks >= tickLimit) sim.current.dead = true;
             }}
           />
           <div className="pointer-events-none absolute inset-x-4 top-4 flex flex-wrap items-start justify-between gap-2 text-sm font-bold sm:text-lg">
