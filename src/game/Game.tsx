@@ -172,6 +172,19 @@ export function Game() {
   const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
   const [creatorRun, setCreatorRun] = useState<CreatorOptions | null>(null);
   const [clockMultiplier, setClockMultiplier] = useState(1);
+  const [clockControlsVisible, setClockControlsVisible] = useState(false);
+  useEffect(() => {
+    if (!isCreator(user) || !creatorRun) return;
+    const toggle = (event: KeyboardEvent) => {
+      if (event.repeat || (event.key !== "Backspace" && event.key !== "Delete")) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      event.preventDefault();
+      setClockControlsVisible(value => !value);
+    };
+    window.addEventListener("keydown", toggle);
+    return () => window.removeEventListener("keydown", toggle);
+  }, [user, creatorRun]);
   const creatorClock = useRef({ rate: 1, lastMs: 0, shownMs: 0 });
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
@@ -485,6 +498,7 @@ export function Game() {
     setCreatorRun(creator);
     creatorClock.current = { rate: 1, lastMs: 0, shownMs: 0 };
     setClockMultiplier(1);
+    setClockControlsVisible(false);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
       sim.current.solo.collect = creator.collect;
@@ -920,7 +934,7 @@ export function Game() {
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
       )}
 
-      {!duel.code && isCreator(user) && creatorRun && (phase === "running" || phase === "paused") && (
+      {clockControlsVisible && !duel.code && isCreator(user) && creatorRun && (phase === "running" || phase === "paused") && (
         <label className="clear-panel absolute left-3 top-24 z-20 flex items-center gap-2 px-2 py-1 text-xs">
           Multiplicador de tempo
           <select className="rounded border bg-background p-1 text-foreground" value={clockMultiplier}
