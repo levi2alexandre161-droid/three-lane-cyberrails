@@ -429,8 +429,7 @@ export function Game() {
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
     const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
-    practice.current = training !== "off" || testGear !== null ||
-      !!creator?.collect || (mode === "yescoin" && !!(creator?.immortal || creator?.noRank));
+    practice.current = training !== "off" || testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     let seed = Date.now() >>> 0;
