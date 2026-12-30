@@ -935,18 +935,21 @@ export function Game() {
       )}
 
       {clockControlsVisible && !duel.code && isCreator(user) && creatorRun && (phase === "running" || phase === "paused") && (
-        <label className="clear-panel absolute left-3 top-24 z-20 flex items-center gap-2 px-2 py-1 text-xs">
+        <div className="clear-panel absolute left-3 top-24 z-20 flex items-center gap-2 px-2 py-1 text-xs">
           Multiplicador de tempo
-          <select className="rounded border bg-background p-1 text-foreground" value={clockMultiplier}
-            onChange={event => {
-              const rate = Number(event.currentTarget.value);
-              if (![1, 2, 5, 10, 15, 20, 50].includes(rate)) return;
-              creatorClock.current.rate = rate;
-              setClockMultiplier(rate);
-            }}>
-            {[1, 2, 5, 10, 15, 20, 50].map(rate => <option key={rate} value={rate}>{rate}x</option>)}
-          </select>
-        </label>
+          <div className="flex flex-wrap gap-1">
+            {[1, 2, 5, 10, 15, 20, 50].map(rate => (
+              <button key={rate} type="button" aria-pressed={clockMultiplier === rate}
+                className="rounded border bg-background px-2 py-1 text-foreground aria-pressed:border-azure aria-pressed:text-azure"
+                onMouseDown={event => event.preventDefault()}
+                onClick={event => {
+                  creatorClock.current.rate = rate;
+                  setClockMultiplier(rate);
+                  event.currentTarget.blur();
+                }}>{rate}x</button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* HUD */}
