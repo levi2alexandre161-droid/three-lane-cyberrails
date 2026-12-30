@@ -484,6 +484,7 @@ export function Game() {
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
       sim.current.solo.collect = creator.collect;
+      if (mode === "nocoin" && creator.collect) toast.success("Coleta segura ativa nesta corrida NoCoin.");
     }
     actions.current.length = 0;
     setResult(null);
@@ -862,6 +863,7 @@ export function Game() {
         anime={{ command: animeCommand, announcement: animeAnnouncement }}
         title={equippedTitle ?? null}
         sim={sim}
+        creatorSafeCollect={!duel.code && isCreator(user) && creatorRun?.collect === true}
         phase={phaseRef}
         actions={actions}
         runnerStyle={runnerStyle}
