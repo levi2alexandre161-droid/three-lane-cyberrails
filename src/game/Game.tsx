@@ -430,7 +430,7 @@ export function Game() {
     const wasPractice = practice.current;
     const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
     practice.current = training !== "off" || testGear !== null ||
-      (mode === "yescoin" && !!(creator?.immortal || creator?.noRank));
+      !!creator?.collect || (mode === "yescoin" && !!(creator?.immortal || creator?.noRank));
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     let seed = Date.now() >>> 0;
@@ -484,6 +484,7 @@ export function Game() {
     setCreatorRun(creator);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
+      sim.current.solo.collect = creator.collect;
     }
     actions.current.length = 0;
     setResult(null);
