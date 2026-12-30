@@ -6,7 +6,7 @@ import { skinPrices, trailPrices, holidayPrices } from "./rewards.ts";
 import { verifyFirebaseUser } from "../_shared/firebase-auth.ts";
 import { isFeatureMap } from "./maps.ts";
 import { yesCoinRankingKey } from "./run-archive.ts";
-import { soloCourseVersion, type SoloCourseVersion } from "../_shared/runner/course.ts";
+import { courseVersion, soloCourseVersion, type SoloCourseVersion } from "../_shared/runner/course.ts";
 import { isYesCoinReplay, replayYesCoin, yesCoinMs, YESCOIN_MAX_MOVES_LENGTH } from "../_shared/runner/yescoin.ts";
 import { RANKED_MAX_MOVES_LENGTH } from "../_shared/runner/competitive.ts";
 
@@ -286,6 +286,8 @@ export function handler(
           const outcome={reward,coins,best_time_ms:best,duration_ms:ms,
             new_record: yesCoin ? coinRecord : !noRank && ms > Number(p.best_time_ms),
             ...(yesCoin ? { yescoin_collected: collected } : {})};
+          const generation = yesCoin ? integer(soloCourseVersion(run.original_fields.yescoin_config.courseVersion))
+            : run.original_fields?.course_version ?? { nullValue: null };
           const runFields = {...run.original_fields,
             user_id:{stringValue:user.uid},started_at:{timestampValue:new Date(run.started_at).toISOString()},
             hybrid_receipt: yesCoin ? { replay, result: outcome } : {ms,survivalMs,stars,tokens,noRank,collected,result:outcome},
@@ -293,7 +295,7 @@ export function handler(
             ...(noRank?{no_rank:{booleanValue:true}}:{}),finished_at:{timestampValue:finished},duration_ms:integer(ms),reward:integer(reward),...(earned ? {tokens:integer(earned)} : {}),...(creditedStars ? {stars:integer(creditedStars)} : {})};
           const profileFields = {...p.original_fields,coins:integer(coins),runs_count:integer(count),last_run:{stringValue:runId},christmas_tokens:integer(giftTotal),
             ...(!yesCoin ? { best_time_ms: integer(best) } : {}),
-            ...(coinRecord ? { yescoin_best: integer(collected) } : {})};
+            ...(coinRecord ? { yescoin_best: integer(collected), yescoin_best_course_version: generation } : {})};
           await tx`UPDATE cyberrails_game.runs SET finished_at=${finished},duration_ms=${ms},reward=${reward},original_fields=${tx.json(runFields)} WHERE id=${runId}`;
           await tx`UPDATE cyberrails_game.profiles SET ${tx({
             coins, runs_count: count, christmas_tokens: giftTotal, original_fields: tx.json(profileFields),
@@ -305,7 +307,8 @@ export function handler(
             await rankingCache.remove("ranking_cache", yesCoinRankingKey);
           }
           if (!yesCoin && !noRank && best > 0) {
-            const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin}};
+            const rankingFields = {display_name:{stringValue:p.display_name},best_time_ms:integer(best),equipped_skin:{stringValue:p.equipped_skin},
+              ...(outcome.new_record ? { course_version: generation } : {})};
             await tx`INSERT INTO cyberrails_game.ranking(uid,display_name,best_time_ms,equipped_skin,original_fields) VALUES(${user.uid},${p.display_name},${best},${p.equipped_skin},${tx.json(rankingFields)}) ON CONFLICT(uid) DO UPDATE SET display_name=EXCLUDED.display_name,best_time_ms=EXCLUDED.best_time_ms,equipped_skin=EXCLUDED.equipped_skin,original_fields=cyberrails_game.ranking.original_fields || EXCLUDED.original_fields WHERE cyberrails_game.ranking.best_time_ms IS NULL OR cyberrails_game.ranking.best_time_ms <= EXCLUDED.best_time_ms`;
           }
           return outcome;
@@ -316,9 +319,9 @@ export function handler(
         if (pauseNewRuns()) return reply(503, { error: "RUN_ADMISSION_PAUSED" });
         const { christmasMap: map, mode, mapId, courseVersion: requestedCourse } = body.input ?? {};
         const yesCoin = mode === "yescoin";
-        const track = soloCourseVersion(requestedCourse);
+        const track = mode === "duel" ? courseVersion(requestedCourse) : soloCourseVersion(requestedCourse);
         if (Object.keys(body.input ?? {}).some(k => k !== "christmasMap" && k !== "mode" && k !== "mapId" && k !== "courseVersion")
-          || (requestedCourse !== undefined && (!yesCoin || requestedCourse !== track))
+          || (requestedCourse !== undefined && (mode === undefined || requestedCourse !== track))
           || (mode !== undefined && mode !== "solo" && mode !== "duel" && !yesCoin)
           || (yesCoin ? typeof mapId !== "string" || !mapId || mapId.length > 128 || (map !== undefined && map !== mapId) : mapId !== undefined)
           || (map !== undefined && (typeof map !== "string" || !map || map.length > 128))) return reply(400,{error:"INVALID_MAP"});
@@ -345,6 +348,7 @@ export function handler(
             config = { seed: crypto.getRandomValues(new Uint32Array(1))[0]!, speedMul, courseVersion: track };
           }
           const fields = {...original,...(map !== undefined ? {christmas_map:{stringValue:map}} : {}),
+            ...(yesCoin || requestedCourse !== undefined ? encodeFields({ course_version: track }) : {}),
             ...(mode === "solo" ? encodeFields({ run_map: p.equipped_map || DEFAULT_MAP_ID }) : {}),
             ...(config ? { ...encodeFields({ run_mode: "yescoin", run_map: mapId }), yescoin_config: config } : {}),
             ...(mode === "duel" ? encodeFields({ run_mode: "duel" }) : {})};
@@ -368,9 +372,10 @@ export function handler(
           const key = "hybrid_global";
           const cached = await tx`SELECT original_fields FROM cyberrails_game.ranking_cache WHERE id=${key}`;
           const value = cached[0]?.original_fields;
-          if (value?.slot === slot && value.version === 2 && Array.isArray(value.players)) return value;
-          const rows = await tx`SELECT uid AS id,display_name,best_time_ms,equipped_skin FROM cyberrails_game.ranking WHERE best_time_ms > 0 ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
-          const result = { version: 2, slot, next_update_ms: (slot + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),equipped_skin:p.equipped_skin,position:i+1})) };
+          if (value?.slot === slot && value.version === 3 && Array.isArray(value.players)) return value;
+          const rows = await tx`SELECT uid AS id,display_name,best_time_ms,equipped_skin, original_fields->'course_version'->>'integerValue' AS course_version FROM cyberrails_game.ranking WHERE best_time_ms > 0 ORDER BY best_time_ms DESC,uid ASC LIMIT 100`;
+          const result = { version: 3, slot, next_update_ms: (slot + 1) * 300000, players: rows.map((p,i) => ({id:p.id,display_name:p.display_name,best_time_ms:Number(p.best_time_ms),equipped_skin:p.equipped_skin,position:i+1,
+            course_version:p.course_version == null ? null : Number(p.course_version)})) };
           await tx`INSERT INTO cyberrails_game.ranking_cache(id,original_fields) VALUES(${key},${tx.json(result)}) ON CONFLICT(id) DO UPDATE SET original_fields=EXCLUDED.original_fields`;
           return result;
         });

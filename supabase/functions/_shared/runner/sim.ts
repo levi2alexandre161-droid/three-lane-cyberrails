@@ -1,5 +1,5 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, gateLift, liftHeight, nextCourseSection, sidingOffset, validSection,
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, freightDetour, gateLift, liftHeight, nextCourseSection, rebalanceSoloSection, sidingOffset, validSection,
   type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion, type Setpiece } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
@@ -11,6 +11,9 @@ export const BASE_SPEED = 14;
 export const MAX_SPEED = 30;
 export const ACCEL = 0.16; // m/s gained per second survived
 const SOLO_ACCEL = 0.145;
+export const BALANCED_SOLO_PACE = { initial: 15, maximum: 34, acceleration: 0.17 } as const;
+const LEGACY_SOLO_PACE = { initial: BASE_SPEED, maximum: MAX_SPEED, acceleration: SOLO_ACCEL } as const;
+const COMPETITIVE_PACE = { initial: BASE_SPEED, maximum: MAX_SPEED, acceleration: ACCEL } as const;
 export const LANE_SWITCH_SPEED = 15;
 export const JUMP_V = 17.6;
 export const GRAVITY = 47;
@@ -95,6 +98,7 @@ export function trainHeight(entity: Entity) {
 
 interface SoloState {
   coinMode?: SoloCoinMode;
+  generation: SoloCourseVersion;
   immortal: boolean;
   collect: boolean;
   roof: boolean;
@@ -118,6 +122,7 @@ interface SoloState {
   oncomingWaves?: true;
   expanded?: number;
   spacedRowBarriers?: true;
+  firstDetourLane?: number;
   precisionEnd?: number;
   precisionMisses?: number;
   precisionPassed?: number;
@@ -211,14 +216,18 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
 }
 
 export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
+  const rebalanced = version >= SOLO_COURSE_VERSION;
   return {
     ...createSim(seed, speedMul, version === 1 ? 1 : COURSE_VERSION),
+    ...(rebalanced ? { speed: BALANCED_SOLO_PACE.initial * speedMul } : {}),
     solo: {
+      generation: version,
       ...(coinMode ? { coinMode } : {}),
       ...(version >= MIXED_SOLO_COURSE_VERSION ? { mixedWave: 0 } : {}),
       ...(version >= ONCOMING_SOLO_COURSE_VERSION ? { oncomingWaves: true } : {}),
       ...(version >= EXPANDED_SOLO_COURSE_VERSION ? { expanded: 0 } : {}),
-      ...(version === SOLO_COURSE_VERSION ? { spacedRowBarriers: true } : {}),
+      ...(version >= SPACED_SOLO_COURSE_VERSION ? { spacedRowBarriers: true } : {}),
+      ...(rebalanced ? { firstDetourLane: (seed >>> 0) % LANES.length } : {}),
       immortal: false,
       collect: false,
       roof: false,
@@ -358,12 +367,14 @@ function add(
   return entity;
 }
 
-function accelerationFor(s: SimState) {
-  return s.solo ? SOLO_ACCEL : ACCEL;
+function paceFor(s: SimState) {
+  if (!s.solo) return COMPETITIVE_PACE;
+  return s.solo.generation >= SOLO_COURSE_VERSION ? BALANCED_SOLO_PACE : LEGACY_SOLO_PACE;
 }
 
 function speedAt(s: SimState, time: number) {
-  return Math.min(MAX_SPEED, BASE_SPEED + accelerationFor(s) * time) * s.speedMul;
+  const { initial, maximum, acceleration } = paceFor(s);
+  return Math.min(maximum, initial + acceleration * time) * s.speedMul;
 }
 
 function startRocket(s: SimState, solo: SoloState, pickup: Entity) {
@@ -377,14 +388,15 @@ function startRocket(s: SimState, solo: SoloState, pickup: Entity) {
 
   // Each group fills just one of the three lanes. The first group is off the launch lane.
   const order = s.lane === 0 ? [1, 2, 0] : s.lane === 1 ? [0, 1, 2] : [1, 0, 2];
-  const speedCapAt = (MAX_SPEED - BASE_SPEED) / SOLO_ACCEL;
+  const { initial, maximum, acceleration } = paceFor(s);
+  const speedCapAt = (maximum - initial) / acceleration;
   for (let row = 0; row < 4; row++) {
     const line = s.nextId;
     const lane = order[row % order.length]!;
     for (let i = 0; i < 5; i++) {
       const after = 1.12 + row * 1.16 + i * 0.125;
       const acceleratingFor = Math.max(0, Math.min(after, speedCapAt - s.time));
-      const distance = s.speed * after + SOLO_ACCEL * s.speedMul * acceleratingFor * (after - acceleratingFor / 2);
+      const distance = s.speed * after + acceleration * s.speedMul * acceleratingFor * (after - acceleratingFor / 2);
       const coin = add(s, "coin", lane, -distance, COIN_R * 2, 0, line, 0);
       coin.y = ROCKET_HEIGHT + 0.85;
       coin.airborneCoin = true;
@@ -394,9 +406,10 @@ function startRocket(s: SimState, solo: SoloState, pickup: Entity) {
 
 // Solve distance = v*t + a*t²/2, then coast at the map's speed cap.
 function arrival(s: SimState, distance: number, vz: number): number {
-  const acceleration = accelerationFor(s) * s.speedMul;
+  const pace = paceFor(s);
+  const acceleration = pace.acceleration * s.speedMul;
   const speed = s.speed + vz;
-  const cap = MAX_SPEED * s.speedMul + vz;
+  const cap = pace.maximum * s.speedMul + vz;
   const rampTime = (cap - speed) / acceleration;
   const rampDistance = ((speed + cap) * rampTime) / 2;
   if (distance >= rampDistance) return s.time + rampTime + (distance - rampDistance) / cap;
@@ -457,22 +470,30 @@ export function placeCourseSection(s: SimState, section: CourseSection) {
 function spawnCourse(s: SimState, course: Course) {
   const eta = arrival(s, -SPAWN_Z, 0);
   const speed = speedAt(s, eta + 2.8);
-  const expanded = s.solo?.expanded;
+  const solo = s.solo;
+  const expanded = solo?.expanded;
+  const firstDetourLane = solo?.firstDetourLane;
   const addition = expanded !== undefined && expanded % 2 === 0
     ? expandedSection(SETPIECES[Math.floor(expanded / 2) % SETPIECES.length]!, (course.seed & 1) === 1, speed)
     : null;
   const laneTime = LANE_W / LANE_SWITCH_SPEED;
-  const jumpTime = 2 * (s.solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY;
-  const section = addition && validSection(addition, speed, laneTime, jumpTime)
+  const jumpTime = 2 * (solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY;
+  let section = addition && validSection(addition, speed, laneTime, jumpTime)
     ? addition : nextCourseSection(course, eta, speed, laneTime, jumpTime);
-  if (s.solo && expanded !== undefined) s.solo.expanded = expanded + 1;
+  const detour = firstDetourLane !== undefined && expanded !== undefined && expanded % 4 === 3;
+  if (firstDetourLane !== undefined && expanded !== undefined) {
+    const index = Math.floor(expanded / 4);
+    section = detour ? freightDetour((firstDetourLane + index) % LANES.length, index, speed)
+      : rebalanceSoloSection(section, speed, eta, expanded % 8 === 0);
+  }
+  if (solo && expanded !== undefined) solo.expanded = expanded + 1;
   placeCourseSection(s, section);
-  if (s.solo && s.time >= s.solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
+  if (solo && !detour && s.time >= solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
     const lane = (section.safeLane + 1) % LANES.length;
     const z = SPAWN_Z + 2;
     if (!s.entities.some(e => e.lane === lane && e.kind !== "signal" && Math.abs(e.z - z) < e.len / 2 + (e.ramp ?? 0) + 1)) {
       add(s, "rocket", lane, z, 0.9, 0, undefined, 0);
-      s.solo.nextRocketAt = s.time + 65;
+      solo.nextRocketAt = s.time + 65;
     }
   }
   s.nextSpawnAt = s.distance + section.depth + section.recovery;
@@ -482,6 +503,10 @@ const TRAINING_WAVES = ["rows", "rows-bar", "nerdola"] as const;
 const MIXED_WAVES = ["classic", "course", "rows", "course", "rows-bar", "course", "nerdola", "course"] as const;
 const MIXED_WAVES_WITH_ONCOMING = ["oncoming", ...MIXED_WAVES] as const;
 const MIXED_RECOVERY = 1.2;
+
+function mixedRecovery(s: SimState) {
+  return paceFor(s) === BALANCED_SOLO_PACE ? 1.16 - Math.min(1, s.time / 105) * 0.18 : MIXED_RECOVERY;
+}
 
 function spawnOncoming(s: SimState) {
   const vz = MAX_APPROACH;
@@ -502,7 +527,7 @@ function spawnOncoming(s: SimState) {
   const tailAtSpawn = arrival(s, back + SPAWN_Z, vz);
   const clearance = back + SPAWN_Z - vz * (tailAtSpawn - s.time);
   const depth = back + SPAWN_Z - vz * (leaves - s.time);
-  s.nextSpawnAt = s.distance + Math.max(clearance + 1, depth + speedAt(s, leaves) * MIXED_RECOVERY);
+  s.nextSpawnAt = s.distance + Math.max(clearance + 1, depth + speedAt(s, leaves) * mixedRecovery(s));
 }
 
 function spawnNamedWave(s: SimState, wave: typeof TRAINING_WAVES[number], recovery: number) {
@@ -526,7 +551,7 @@ function spawnMixedSolo(s: SimState, solo: SoloState, course: Course, index: num
   if (wave === "oncoming") spawnOncoming(s);
   else if (wave === "course") spawnCourse(s, course);
   else if (wave === "classic") spawnSolo(s, solo);
-  else spawnNamedWave(s, wave, MIXED_RECOVERY);
+  else spawnNamedWave(s, wave, mixedRecovery(s));
   if (s.nextId !== firstId) solo.mixedWave = index + 1;
 }
 
@@ -635,7 +660,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   if (special) s.windows.push({ a: eta, b: exit, lanes: [] });
   // A full jump after a forced dodge, a lane change after an open row.
   const oneLane = blocked === 1 || blocked === 2 || blocked === 4;
-  const reaction = solo.mixedWave !== undefined ? MIXED_RECOVERY : blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
+  const reaction = solo.mixedWave !== undefined ? mixedRecovery(s) : blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
   // Leave enough distance that even the fastest oncoming train cannot catch
   // this row before the row is recycled behind the camera.
   const clearance = (DESPAWN_Z * MAX_APPROACH) / (speed + MAX_APPROACH) + 0.5;

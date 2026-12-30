@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { MapRow } from "./types";
 import { runReward } from "../game/sim/reward";
 import type { SoloCoinMode } from "../game/sim/sim";
+import type { SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 
 export const offlineMessage = "Modo Offline: conecte-se à internet para acessar este recurso.";
 
@@ -21,7 +22,7 @@ export const useOnline = () =>
   );
 
 export type Loadout = { skin: string; trail: string | null; map: MapRow; star?:string|null; cape?: string | null };
-type Stats = { best: number; coins: number; bestYesCoin?: number };
+type Stats = { best: number; coins: number; bestYesCoin?: number; bestCourseVersion?: SoloCourseVersion; bestYesCoinCourseVersion?: SoloCourseVersion };
 const profileKey = "cyberrails.offlineProfile";
 
 export function rememberProfile(uid: string, gear: Loadout) {
@@ -75,12 +76,13 @@ export function readStats(key: string): Stats {
     ? stats
     : { best: 0, coins: 0 };
 }
-export function saveLocalRun(key: string, ms: number, stars = 0, noRank = false, collected = 0, mode?: SoloCoinMode) {
+export function saveLocalRun(key: string, ms: number, stars = 0, noRank = false, collected = 0, mode?: SoloCoinMode, version?: SoloCourseVersion) {
   const old = readStats(key);
   const previousCoins = old.bestYesCoin ?? 0;
   const newRecord = !noRank && (mode === "yescoin" ? collected > previousCoins : ms > old.best);
   const next = { ...old, coins: old.coins + runReward(ms, stars, collected),
-    ...(newRecord ? mode === "yescoin" ? { bestYesCoin: collected } : { best: ms } : {}) };
+    ...(newRecord ? mode === "yescoin" ? { bestYesCoin: collected } : { best: ms } : {}),
+    ...(newRecord && version !== undefined ? mode === "yescoin" ? { bestYesCoinCourseVersion: version } : { bestCourseVersion: version } : {}) };
   try {
     localStorage.setItem("offline_stats", JSON.stringify({ ...readAll(), [key]: next }));
     return { ...next, newRecord };

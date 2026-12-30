@@ -47,6 +47,7 @@ type RankingPlayer = {
   display_name: string;
   best_time_ms: number;
   position: number;
+  course_version?: number | null;
 };
 
 type RankCacheEntry = {

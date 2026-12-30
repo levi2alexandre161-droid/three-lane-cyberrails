@@ -16,7 +16,8 @@ export async function runArchive(tx: Tx, uid: string, action: string, input: Rec
   if (action === "run.history") {
     requireThat(uid && Object.keys(input).length === 0, 403);
     return await tx`select id, duration_ms, finished_at, reward,
-      original_fields->'run_map'->>'stringValue' as map_id
+      original_fields->'run_map'->>'stringValue' as map_id,
+      original_fields->'course_version'->>'integerValue' as course_version
       from cyberrails_game.runs where user_id=${uid} and finished_at is not null and duration_ms > 0
         and (original_fields->'run_mode'->>'stringValue') is distinct from 'yescoin'
       order by duration_ms desc, finished_at desc, id limit 20`;
@@ -32,13 +33,15 @@ export async function runArchive(tx: Tx, uid: string, action: string, input: Rec
     const refreshed = await get("ranking_cache", key);
     if (refreshed && refreshed.expires > Date.now()) return refreshed.rows;
     const rows = await tx`
-      select p.uid as id, p.display_name, (p.original_fields->'yescoin_best'->>'integerValue')::bigint as coins_collected
+      select p.uid as id, p.display_name, (p.original_fields->'yescoin_best'->>'integerValue')::bigint as coins_collected,
+        p.original_fields->'yescoin_best_course_version'->>'integerValue' as course_version
       from cyberrails_game.profiles p
       where p.original_fields ? 'yescoin_best'
         and not exists(select 1 from cyberrails_game.game_suspensions s where s.id = p.uid)
       order by coins_collected desc, p.uid asc limit 100`;
     const ranked = rows.map((row, index) => ({
       id: row.id, display_name: row.display_name, coins_collected: Number(row.coins_collected), position: index + 1,
+      course_version: row.course_version == null ? null : Number(row.course_version),
     }));
     await put("ranking_cache", key, { expires: Date.now() + cacheMs, rows: ranked });
     return ranked;

@@ -5,7 +5,7 @@ import { handler } from "../functions/cyberrails-api/index.ts";
 import { botTick, encodeMove, ENDURANCE_BOT_VERSION, LEGACY_SKILLED_BOT_VERSION, rankIndex, RANKED_HZ, RANKED_LIMIT, rankedLimit, recordedMove, selectEnduranceRival, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
-import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, type CourseVersion, type SoloCourseVersion } from "../functions/_shared/runner/course.ts";
+import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, type CourseVersion, type SoloCourseVersion } from "../functions/_shared/runner/course.ts";
 import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
@@ -693,9 +693,11 @@ Deno.test(
       const mixedFinish = await call(sourceUid, "run.finish", mixed.input);
       assert.equal(mixedFinish.yescoin_collected, mixed.score);
       assert.deepEqual(await call(sourceUid, "run.finish", mixed.input), mixedFinish);
-      for (const version of [EXPANDED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION] as const) {
+      for (const version of [EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION] as const) {
         const run = await prepareCoinRun(sourceUid, 3, version);
         assert.equal((await call(sourceUid, "run.finish", run.input)).yescoin_collected, run.score);
+        const [stored] = await sql`select original_fields->'course_version'->>'integerValue' as version from cyberrails_game.runs where id=${run.input.runId}`;
+        assert.equal(stored.version, String(version));
       }
 
       const legacyQueue = await call(sourceUid, "ranked.start", { mode: "online" });
@@ -795,6 +797,27 @@ Deno.test(
         where id=${"competitive:match:" + retry.id}`;
       const earlyLoss = (await call(sourceUid, "ranked.submit", { id: retry.id, ...earlyCollision })).match.result;
       assert.deepEqual(earlyLoss, { outcome: "loss", delta: -80, points: 220 });
+
+      const generationUid = "solo-generation";
+      await call(generationUid, "profile.ensure");
+      await call(generationUid, "run.start", { mode: "duel", courseVersion: SOLO_COURSE_VERSION }, 400);
+      const { id: oldRun } = await call(generationUid, "run.start", { mode: "solo" });
+      await call(generationUid, "run.finish", { runId: oldRun, ms: 2800 });
+      const { id: currentRun } = await call(generationUid, "run.start", { mode: "solo", courseVersion: SOLO_COURSE_VERSION });
+      const smallerRun = await call(generationUid, "run.finish", { runId: currentRun, ms: 2100 });
+      assert.equal(smallerRun.best_time_ms, 2800);
+      const [oldHistory, newHistory] = await call(generationUid, "run.history");
+      assert.equal(oldHistory.course_version, null);
+      assert.equal(newHistory.course_version, String(SOLO_COURSE_VERSION));
+      const { id: newBest } = await call(generationUid, "run.start", { mode: "solo", courseVersion: SOLO_COURSE_VERSION });
+      await call(generationUid, "run.finish", { runId: newBest, ms: 3300 });
+      const { id: legacyTie } = await call(generationUid, "run.start", { mode: "solo" });
+      await call(generationUid, "run.finish", { runId: legacyTie, ms: 3300 });
+      await sql`delete from cyberrails_game.ranking_cache where id='hybrid_global'`;
+      const ranked = await call("", "ranking.top");
+      const entry = ranked.players.find((player: { id: string }) => player.id === generationUid);
+      assert.equal(entry?.best_time_ms, 3300);
+      assert.equal(entry?.course_version, SOLO_COURSE_VERSION);
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

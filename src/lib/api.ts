@@ -29,7 +29,7 @@ import { skinRow } from "@/game/catalog";
 import { CHRISTMAS_BADGES, CHRISTMAS_CAPES, CHRISTMAS_SKINS, christmasOpen } from "@/game/christmas";
 import { runReward } from "@/game/sim/reward";
 import type { YesCoinReplay } from "../../supabase/functions/_shared/runner/yescoin";
-import { COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
+import { COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, type SoloCourseVersion } from "../../supabase/functions/_shared/runner/course";
 import { auth, db, realtime } from "./firebase";
 import { CREATOR_UID, CREATOR_EMAIL } from "@/game/creator";
 import { codeProblem, isOwnerEmail, TRAIL_IDS } from "./rules";
@@ -193,20 +193,26 @@ function requireHybridUser(uid: string) {
 }
 
 
-export async function startRun(uid: string, christmasMap?: string, mode?: "solo" | "duel"): Promise<string> {
+export async function startRun(uid: string, christmasMap?: string, mode?: "solo" | "duel", version?: SoloCourseVersion): Promise<string> {
   if (hybridEnabled) {
     requireHybridUser(uid);
     const legacyInput = christmasMap ? { christmasMap } : {};
-    let result: { id: string };
-    try {
-      result = await hybridRequest("run.start", { ...legacyInput, ...(mode ? { mode } : {}) }, uid);
-    } catch (error) {
-      // The prior API rejects the extra field before a run is created.
-      if (!mode || !(error instanceof BackendError) || error.status !== 400 || error.code !== "INVALID_MAP") throw error;
-      result = await hybridRequest("run.start", legacyInput, uid);
+    const inputs: Record<string, unknown>[] = [legacyInput];
+    if (mode) {
+      inputs.unshift({ ...legacyInput, mode });
+      if (version !== undefined) inputs.unshift({ ...legacyInput, mode, courseVersion: version });
     }
-    requireHybridUser(uid);
-    return result.id;
+    for (const [index, input] of inputs.entries()) {
+      try {
+        const result = await hybridRequest<{ id: string }>("run.start", input, uid);
+        requireHybridUser(uid);
+        return result.id;
+      } catch (error) {
+        // Older APIs reject unknown admission fields before creating a ticket.
+        if (index === inputs.length - 1 || !(error instanceof BackendError) || error.status !== 400 || error.code !== "INVALID_MAP") throw error;
+      }
+    }
+    throw new GameError("Não foi possível registrar a corrida.");
   }
   const runs = collection(db(), "runs");
   const record = {
@@ -238,7 +244,7 @@ export async function startYesCoin(uid: string, mapId: string, christmas: boolea
   requireHybridUser(uid);
   type Ticket = { id: string; seed: number; speedMul: number; christmas: boolean; courseVersion?: SoloCourseVersion };
   const input = { mode: "yescoin", mapId, ...(christmas ? { christmasMap: mapId } : {}) };
-  for (const version of [SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, COURSE_VERSION, undefined]) {
+  for (const version of [SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, COURSE_VERSION, undefined]) {
     let ticket: Ticket;
     try {
       ticket = await hybridRequest<Ticket>(

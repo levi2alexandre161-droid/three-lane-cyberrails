@@ -12,7 +12,7 @@ import {
   step,
   type SimState,
 } from "../game/sim/sim";
-import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
+import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION } from "../../supabase/functions/_shared/runner/course";
 
 function course() {
   const s = createSoloSim(1);
@@ -127,7 +127,7 @@ describe("pista mista nas partidas Solo", () => {
 
 describe("novos treinos de três fileiras", () => {
   it.each([0.7, 1, 1.6])("afasta as barreiras apenas nas versões novas e no treino a %sx", speedMul => {
-    const position = (version: typeof SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION,
+    const position = (version: typeof SPACED_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION,
       mode: "nocoin" | "yescoin", training = false) => {
       const s = createSoloSim(22, speedMul, false, false, mode, version);
       s.solo!.mixedWave = 5;
@@ -140,11 +140,11 @@ describe("novos treinos de três fileiras", () => {
       return { gap: ground[2]!.z - gate.z, coins: ground.map(e => e.z), arc: arc.map(e => e.z - gate.z) };
     };
     const previous = position(EXPANDED_SOLO_COURSE_VERSION, "yescoin");
-    const current = position(SOLO_COURSE_VERSION, "yescoin");
+    const current = position(SPACED_SOLO_COURSE_VERSION, "yescoin");
     expect(current.gap).toBeGreaterThan(previous.gap);
     expect(current.coins).toEqual(previous.coins);
     expect(current.arc).toEqual(previous.arc);
-    expect(position(SOLO_COURSE_VERSION, "nocoin")).toEqual(current);
+    expect(position(SPACED_SOLO_COURSE_VERSION, "nocoin")).toEqual(current);
     expect(position(EXPANDED_SOLO_COURSE_VERSION, "nocoin", true)).toEqual(current);
   });
 

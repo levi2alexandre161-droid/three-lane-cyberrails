@@ -94,9 +94,14 @@ async function shareRecordImage(ms: number, name: string) {
 }
 
 type ArchivePeriod = "global" | "week" | "map";
-type ArchivePlayer = { id: string; display_name: string; best_time_ms: number; position: number };
-type CoinPlayer = { id: string; display_name: string; coins_collected: number; position: number };
-type Race = { id: string; duration_ms: string | number; finished_at: string; map_id: string | null };
+type CourseResult = { course_version?: number | string | null };
+type ArchivePlayer = CourseResult & { id: string; display_name: string; best_time_ms: number; position: number };
+type CoinPlayer = CourseResult & { id: string; display_name: string; coins_collected: number; position: number };
+type Race = CourseResult & { id: string; duration_ms: string | number; finished_at: string; map_id: string | null };
+
+function courseLabel(result: CourseResult) {
+  return result.course_version ? `Percurso v${result.course_version}` : "Versão não registrada";
+}
 
 function scoreText(player: ArchivePlayer | CoinPlayer) {
   if ("coins_collected" in player) {
@@ -203,6 +208,7 @@ function Ranking() {
                 {player && <PlayerInsignia uid={player.id} showName />}
               </div>
               {player && <span className="text-xs font-bold tabular-nums">{scoreText(player)}</span>}
+              {player && player.course_version !== undefined && <span className="text-[10px] text-muted-foreground">{courseLabel(player)}</span>}
             </div>;
           })}
         </div>
@@ -236,6 +242,7 @@ function Ranking() {
                   showTitle={false}
                   className={first ? "text-lg" : ""}
                 /><PlayerInsignia uid={p.id} showName /></span>
+                {p.course_version !== undefined && <span className="text-xs text-muted-foreground">{courseLabel(p)}</span>}
               </span>
               <span
                 className={`font-display font-bold tabular-nums ${first ? "text-2xl text-gold" : "text-lg"}`}
@@ -287,7 +294,9 @@ function Ranking() {
           {history.data?.length === 0 && <p>Nenhuma corrida salva.</p>}
           {!!history.data?.length && <ol className="grid gap-2">
             {history.data.map(race => <li key={race.id} className="flex justify-between gap-2 border-b py-1 text-sm">
-              <span>{mapList.find(item => item.id === race.map_id)?.name ?? "Mapa não registrado"}</span>
+              <span>{mapList.find(item => item.id === race.map_id)?.name ?? "Mapa não registrado"}
+                <small className="block text-muted-foreground">{courseLabel(race)}</small>
+              </span>
               <time dateTime={race.finished_at}>{new Date(race.finished_at).toLocaleDateString("pt-BR")}</time>
               <strong className="tabular-nums">{formatTime(Number(race.duration_ms))}</strong>
             </li>)}

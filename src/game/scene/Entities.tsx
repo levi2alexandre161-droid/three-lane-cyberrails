@@ -240,15 +240,15 @@ export function Entities({ sim, map, low, detailed, factor, obstacleMarkers }: {
         if (ti++ >= TRAINS) continue;
         const y = e.y ?? 0;
         const end = e.z + e.len / 2;
+        const roof = trainHeight(e);
         if (e.platform !== "white-low" && end < 0) {
           if (e.fromSiding) merging |= 1 << e.lane;
           else if (e.vz > 0) approaching |= 1 << e.lane;
         }
         // Include the ramp, warning marker, roof and the edges of the contact shadow.
         bounds.min.set(x - 1.2, Math.min(0, y), e.z - e.len / 2 - 0.4);
-        bounds.max.set(x + 1.2, y + TRAIN_H + 0.3, end + (e.ramp ?? 0) + 0.4);
+        bounds.max.set(x + 1.2, y + Math.max(TRAIN_H, roof) + 0.3, end + (e.ramp ?? 0) + 0.4);
         if (!view.intersectsBox(bounds)) continue;
-        const roof = trainHeight(e);
         if (e.ramp && ramps.current) {
           const base = e.rampBase ?? 0;
           const height = (e.rampBase === undefined ? TRAIN_H : roof) - base;

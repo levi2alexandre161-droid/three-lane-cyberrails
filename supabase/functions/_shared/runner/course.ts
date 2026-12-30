@@ -4,16 +4,17 @@ export const courseVersion = (value: unknown): CourseVersion => value === 2 ? 2 
 export const MIXED_SOLO_COURSE_VERSION = 3;
 export const ONCOMING_SOLO_COURSE_VERSION = 4;
 export const EXPANDED_SOLO_COURSE_VERSION = 5;
-export const SOLO_COURSE_VERSION = 6;
-export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
+export const SPACED_SOLO_COURSE_VERSION = 6;
+export const SOLO_COURSE_VERSION = 7;
+export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION | typeof SPACED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
 export const soloCourseVersion = (value: unknown): SoloCourseVersion =>
-  value === SOLO_COURSE_VERSION || value === EXPANDED_SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
+  value === SOLO_COURSE_VERSION || value === SPACED_SOLO_COURSE_VERSION || value === EXPANDED_SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
 export const DUEL_TICK = 1 / 60;
 
 type Pattern = "straight" | "siding" | "fork" | "steps" | "gates" | "slalom" | "yard";
 type CoinShape = "curve" | "wave" | "diagonal" | "arc";
-export type SignalRole = "clear" | "siding" | "upper" | "lower" | "gate" | "jump";
-export const SIGNAL_ROLES: readonly SignalRole[] = ["clear", "siding", "upper", "lower", "gate", "jump"];
+export type SignalRole = "clear" | "siding" | "upper" | "lower" | "gate" | "jump" | "blocked" | "roof-end";
+export const SIGNAL_ROLES: readonly SignalRole[] = ["clear", "siding", "upper", "lower", "gate", "jump", "blocked", "roof-end"];
 export const SETPIECES = ["crossing", "station", "lift", "secret", "ocean", "hologram"] as const;
 export type SetpieceKind = typeof SETPIECES[number];
 export type Setpiece = {kind: SetpieceKind; lane: number; length: number};
@@ -54,9 +55,10 @@ export function sidingOffset(front: number, from: number) {
 }
 
 export function signalAspect(role: SignalRole, distance: number) {
+  if (role === "blocked") return "red";
   if (role === "siding") return distance > SIDING_END ? "amber" : "red";
   if (role === "gate") return distance > 27 ? "amber" : "green";
-  if (role === "lower" || role === "upper" || role === "jump") return "amber";
+  if (role === "lower" || role === "upper" || role === "jump" || role === "roof-end") return "amber";
   return "green";
 }
 
@@ -250,4 +252,44 @@ export function expandedSection(kind: SetpieceKind, mirror: boolean, speed: numb
   }
   return {pattern:"straight", items, safeLane:clear, intensity:1, depth:length, recovery:speed*1.35,
     setpiece:{kind, lane: kind === "hologram" ? 1 : outside, length}};
+}
+
+export const FREIGHT_HEIGHT = 3.9;
+
+export function freightDetour(safeLane: number, index: number, speed: number): CourseSection {
+  const items: Landmark[] = [];
+  const lanes = [0, 1, 2].filter(lane => lane !== safeLane);
+  if (index % 2) lanes.reverse();
+  const stagger = index % 3 === 1 ? speed * 0.2 : 0;
+  let depth = 0;
+  lanes.forEach((lane, i) => {
+    const at = i * stagger;
+    const length = 19 + ((index + i) % 3) * 4;
+    items.push({ kind: "train", lane, at, length, height: FREIGHT_HEIGHT, ramp: 0, base: 0 });
+    items.push({ kind: "signal", lane, at: at - 12, role: "blocked" });
+    depth = Math.max(depth, at + length);
+  });
+  return { pattern: "yard", intensity: 2, items, safeLane, depth, recovery: speed * 1.08 };
+}
+
+export function rebalanceSoloSection(section: CourseSection, speed: number, elapsed: number, rest: boolean): CourseSection {
+  const items = section.items.filter(item => item.kind !== "signal" || item.role !== "clear");
+  if (section.pattern === "fork" || section.pattern === "yard") {
+    const index = items.findIndex(item => item.kind === "train" && item.height === COURSE_TRAIN_HEIGHT && item.ramp > 0);
+    const roof = items[index];
+    if (roof?.kind === "train") {
+      const length = Math.min(roof.length, Math.max(18, speed * 0.8));
+      items[index] = { ...roof, length };
+      items.push({ kind: "signal", lane: roof.lane, at: roof.at + length - speed * 0.56, role: "roof-end" });
+    }
+  }
+  if (section.setpiece?.kind === "hologram") {
+    const lane = 2 - section.safeLane;
+    items.push({ kind: "train", lane, at: 26, length: 18, height: COURSE_TRAIN_HEIGHT, ramp: 0, base: 0 });
+    items.push({ kind: "signal", lane, at: 14, role: "blocked" });
+  }
+  const depth = items.reduce((end, item) => Math.max(end, item.at + (item.kind === "train" ? item.length : 0.7)), section.setpiece?.length ?? 0);
+  const reduction = 0.08 + Math.min(1, elapsed / 100) * 0.2;
+  const recovery = rest ? Math.max(1.23, section.recovery / speed - 0.08) : Math.max(0.98, section.recovery / speed - reduction);
+  return { ...section, items, depth, recovery: speed * recovery };
 }

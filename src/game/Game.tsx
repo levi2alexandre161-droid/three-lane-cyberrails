@@ -363,12 +363,13 @@ export function Game() {
     setCreatorRun(null);
     setRunGear(null);
     setDuelMap(room.map);
-    sim.current = createSim(room.seed, room.map.speed_mul, duelCourseVersion(room.players));
+    const track = duelCourseVersion(room.players);
+    sim.current = createSim(room.seed, room.map.speed_mul, track);
     duelClock.current = { elapsed: 0, pending: [] };
     actions.current.length = 0;
     setResult(null);
     setPhase("running");
-    runId.current = user ? startRun(user.id, undefined, "duel").catch(() => null) : Promise.resolve(null);
+    runId.current = user ? startRun(user.id, undefined, "duel", track).catch(() => null) : Promise.resolve(null);
   }, [user, setPhase]);
   const stepDuel = (delta: number, input: Action[]) => {
     const run = duelClock.current;
@@ -448,7 +449,7 @@ export function Game() {
           const ticket = await startYesCoin(user.id, map.id, christmas);
           ({ id: receipt, seed, speedMul, christmas: winter } = ticket);
           version = soloCourseVersion(ticket.courseVersion);
-        } else receipt = await startRun(user.id, christmas ? map.id : undefined, "solo");
+        } else receipt = await startRun(user.id, christmas ? map.id : undefined, "solo", version);
       } catch (error) {
         practice.current = wasPractice;
         toast.error(error instanceof BackendError || error instanceof GameError
@@ -653,7 +654,7 @@ export function Game() {
       }
       const run = solo.current;
       if (!duel.code && run && (run.local || (!hybridEnabled && !navigator.onLine))) {
-        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected, mode);
+        const local = saveLocalRun(run.key, ms, base.stars, !!creatorRun?.noRank, base.collected, mode, s.solo?.generation);
         updateResult(local ? { ...base, saved: "offline", coins: local.coins, newRecord: local.newRecord }
           : { ...base, saved: "failed" });
         return;

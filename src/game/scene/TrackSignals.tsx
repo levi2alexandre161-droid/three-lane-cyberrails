@@ -6,7 +6,7 @@ import { entityX, type SimState } from "../sim/sim";
 import { willPresent } from "./presentation";
 import { uploadInstances } from "./view-frustum";
 
-const labels: Record<SignalRole, string> = { clear: "LIVRE", siding: "TREM", upper: "↑ RAMPA", lower: "↓ AGACHE", gate: "PORTÃO", jump: "↑ SALTE" };
+const labels: Record<SignalRole, string> = { clear: "LIVRE", siding: "TREM", upper: "↑ RAMPA", lower: "↓ AGACHE", gate: "PORTÃO", jump: "↑ SALTE", blocked: "TREM", "roof-end": "FIM DO TETO" };
 const lampColor = { green: new Color("#52ffae"), amber: new Color("#ffd064"), red: new Color("#ff3a49") };
 const maximum = 24;
 
@@ -60,17 +60,18 @@ export function TrackSignals({ sim }: { sim: { current: SimState } }) {
       if (!entity.signal || entity.z < -125 || entity.z > 16 || batch.lenses.count === maximum) continue;
       const x = entityX(entity) - 0.83;
       const z = entity.z;
+      const lift = entity.signal === "roof-end" ? 1.3 : 0;
       const { temp } = batch;
-      temp.position.set(x, 1.65, z);
-      temp.scale.set(0.15, 3.3, 0.15);
+      temp.position.set(x, 1.65 + lift / 2, z);
+      temp.scale.set(0.15, 3.3 + lift, 0.15);
       temp.updateMatrix();
       batch.housing.setMatrixAt(batch.housing.count++, temp.matrix);
-      temp.position.set(x, 3.14, z + 0.12);
+      temp.position.set(x, 3.14 + lift, z + 0.12);
       temp.scale.set(0.28, 0.26, 0.12);
       temp.updateMatrix();
       batch.lenses.setColorAt(batch.lenses.count, lampColor[signalAspect(entity.signal, -z + 9)]);
       batch.lenses.setMatrixAt(batch.lenses.count++, temp.matrix);
-      temp.position.set(x + 0.46, 2.7, z + 0.13);
+      temp.position.set(x + 0.46, 2.7 + lift, z + 0.13);
       temp.scale.set(1.42, 0.46, 1);
       temp.updateMatrix();
       const sign = batch.panels[SIGNAL_ROLES.indexOf(entity.signal)]!;
