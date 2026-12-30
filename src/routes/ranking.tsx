@@ -7,7 +7,7 @@ import { PlayerName, RankTag } from "@/components/Badges";
 import { PlayerInsignia } from "@/components/Insignia";
 import { SiteShell } from "@/components/SiteShell";
 import { Button } from "@/components/ui/button";
-import { formatTime } from "@/game/sim/reward";
+
 import { DEFAULT_MAP, leaderboardQuery, mapsQuery, rankingNextUpdateAt, useMe } from "@/lib/data";
 import { hybridEnabled, hybridRequest } from "@/lib/hybrid-backend";
 import { PublicProfile } from "@/components/CommunityTools";
@@ -26,6 +26,15 @@ export const Route = createFileRoute("/ranking")({
   }),
   component: Ranking,
 });
+
+function formatTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms));
+  const hours = Math.floor(total / 3600000);
+  const minutes = Math.floor(total / 60000) % 60;
+  const seconds = Math.floor(total / 1000) % 60;
+  const tenths = Math.floor(total / 100) % 10;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenths}`;
+}
 
 function formatTimeRecord(seconds: number) {
   return formatTime(Math.round(seconds * 1000));
