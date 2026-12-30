@@ -795,6 +795,28 @@ Deno.test(
         where id=${"competitive:match:" + retry.id}`;
       const earlyLoss = (await call(sourceUid, "ranked.submit", { id: retry.id, ...earlyCollision })).match.result;
       assert.deepEqual(earlyLoss, { outcome: "loss", delta: -80, points: 220 });
+
+      // The owner-only reward clock credits virtual time but retains the real run receipt.
+      const boosted = await own("run.start", { mode: "solo" });
+      await sql`update cyberrails_game.runs set started_at=${new Date(Date.now() - 73000).toISOString()} where id=${boosted.id}`;
+      const clockInput = { runId: boosted.id, ms: 72000, boostedMs: 3600000 };
+      await call("a", "run.finish", clockInput, 403);
+      await call(ownerId, "run.finish", { ...clockInput, boostedMs: 3600001 }, 400);
+      await call(ownerId, "run.finish", { ...clockInput, survivalMs: 7200000 }, 409);
+      const duelClock = await own("run.start", { mode: "duel" });
+      await call(ownerId, "run.finish", { runId: duelClock.id, ms: 1000, boostedMs: 50000 }, 409);
+      const beforeBoost = await own("profile.get");
+      const credited = await own("run.finish", clockInput);
+      assert.equal(credited.duration_ms, 3600000);
+      assert.equal(credited.reward, 36000);
+      assert.equal(credited.coins, beforeBoost.coins + 36000);
+      assert.equal(credited.best_time_ms, Math.max(beforeBoost.best_time_ms, 3600000));
+      assert.deepEqual(await own("run.finish", clockInput), credited);
+      await call(ownerId, "run.finish", { ...clockInput, boostedMs: 3599999 }, 409);
+      const [boostedRun] = await sql`select original_fields from cyberrails_game.runs where id=${boosted.id}`;
+      assert.equal(boostedRun.original_fields.actual_duration_ms.integerValue, "72000");
+      const [boostedRank] = await sql`select best_time_ms from cyberrails_game.ranking where uid=${ownerId}`;
+      assert.equal(Number(boostedRank.best_time_ms), credited.best_time_ms);
     } finally {
       await sql.end();
       await admin`drop database if exists ${admin(db)}`;

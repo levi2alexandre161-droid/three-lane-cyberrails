@@ -34,3 +34,11 @@ it("shares a pending request and drops a permanently rejected receipt", async ()
   await flushPendingRuns("a", vi.fn());
   expect(finishRun).toHaveBeenCalledTimes(1);
 });
+
+it("preserves the actual and credited clock times when a receipt is retried", async () => {
+  const boosted = { ...run, boostedMs: 1000000 };
+  expect(queueRun("a", boosted)).toBe(true);
+  vi.mocked(finishRun).mockResolvedValueOnce(result);
+  await flushPendingRuns("a", vi.fn());
+  expect(finishRun).toHaveBeenCalledWith("a", run.id, run.ms, run.tokens, run.stars, run.noRank, run.collected, run.survivalMs, undefined, boosted.boostedMs);
+});
