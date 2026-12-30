@@ -5,10 +5,11 @@ export const MIXED_SOLO_COURSE_VERSION = 3;
 export const ONCOMING_SOLO_COURSE_VERSION = 4;
 export const EXPANDED_SOLO_COURSE_VERSION = 5;
 export const SPACED_SOLO_COURSE_VERSION = 6;
-export const SOLO_COURSE_VERSION = 7;
-export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION | typeof SPACED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
+export const BALANCED_SOLO_COURSE_VERSION = 7;
+export const SOLO_COURSE_VERSION = 8;
+export type SoloCourseVersion = CourseVersion | typeof MIXED_SOLO_COURSE_VERSION | typeof ONCOMING_SOLO_COURSE_VERSION | typeof EXPANDED_SOLO_COURSE_VERSION | typeof SPACED_SOLO_COURSE_VERSION | typeof BALANCED_SOLO_COURSE_VERSION | typeof SOLO_COURSE_VERSION;
 export const soloCourseVersion = (value: unknown): SoloCourseVersion =>
-  value === SOLO_COURSE_VERSION || value === SPACED_SOLO_COURSE_VERSION || value === EXPANDED_SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
+  value === SOLO_COURSE_VERSION || value === BALANCED_SOLO_COURSE_VERSION || value === SPACED_SOLO_COURSE_VERSION || value === EXPANDED_SOLO_COURSE_VERSION || value === ONCOMING_SOLO_COURSE_VERSION || value === MIXED_SOLO_COURSE_VERSION ? value : courseVersion(value);
 export const DUEL_TICK = 1 / 60;
 
 type Pattern = "straight" | "siding" | "fork" | "steps" | "gates" | "slalom" | "yard";
@@ -50,8 +51,8 @@ export function gateLift(distance: number, motion: "opening" | "closing" = "clos
   return 2.4 * (smooth((distance - 28) / 23) + smooth((-distance - 2) / 12));
 }
 
-export function sidingOffset(front: number, from: number) {
-  return from * smooth((-front - SIDING_END) / (SIDING_START - SIDING_END));
+export function sidingOffset(front: number, from: number, start = SIDING_START) {
+  return from * smooth((-front - SIDING_END) / (start - SIDING_END));
 }
 
 export function signalAspect(role: SignalRole, distance: number) {

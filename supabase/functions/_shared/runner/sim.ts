@@ -1,5 +1,5 @@
 import { createSoloEvents, updateSoloEvents } from "./soloEvents.ts";
-import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, expandedSection, freightDetour, gateLift, liftHeight, nextCourseSection, rebalanceSoloSection, sidingOffset, validSection,
+import { COURSE_LANE_WIDTH, COURSE_TRAIN_HEIGHT, COURSE_VERSION, LOW_DECK, MIXED_SOLO_COURSE_VERSION, ONCOMING_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, BALANCED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SETPIECES, buildSection, expandedSection, freightDetour, gateLift, liftHeight, nextCourseSection, rebalanceSoloSection, sidingOffset, validSection,
   type Course, type CourseSection, type CourseVersion, type SignalRole, type SoloCourseVersion, type Setpiece } from "./course.ts";
 
 // Pure game rules: no React, no three.js. The scene only draws this state.
@@ -216,10 +216,11 @@ export function createSim(seed = 1, speedMul = 1, version: CourseVersion = 1): S
 }
 
 export function createSoloSim(seed: number, speedMul = 1, events = true, christmas = false, coinMode?: SoloCoinMode, version: SoloCourseVersion = 1): SimState {
-  const rebalanced = version >= SOLO_COURSE_VERSION;
+  const rebalanced = version >= BALANCED_SOLO_COURSE_VERSION;
   return {
     ...createSim(seed, speedMul, version === 1 ? 1 : COURSE_VERSION),
     ...(rebalanced ? { speed: BALANCED_SOLO_PACE.initial * speedMul } : {}),
+    ...(version >= SOLO_COURSE_VERSION ? { nextSpawnAt: 4 * speedMul } : {}),
     solo: {
       generation: version,
       ...(coinMode ? { coinMode } : {}),
@@ -369,7 +370,20 @@ function add(
 
 function paceFor(s: SimState) {
   if (!s.solo) return COMPETITIVE_PACE;
-  return s.solo.generation >= SOLO_COURSE_VERSION ? BALANCED_SOLO_PACE : LEGACY_SOLO_PACE;
+  return s.solo.generation >= BALANCED_SOLO_COURSE_VERSION ? BALANCED_SOLO_PACE : LEGACY_SOLO_PACE;
+}
+
+function denseSolo(s: SimState) {
+  return s.solo?.generation === SOLO_COURSE_VERSION && !s.solo.training && !s.solo.nerdolaTraining;
+}
+
+function waveOrigin(s: SimState) {
+  // Keep a constant spawn plane throughout the run so all wave reservations share the same coordinates.
+  return denseSolo(s) ? -Math.min(-SPAWN_Z, Math.max(64, 64 * s.speedMul)) : SPAWN_Z;
+}
+
+function sideTrainOffset(s: SimState, front: number, from: number) {
+  return denseSolo(s) ? sidingOffset(front, from, -waveOrigin(s)) : sidingOffset(front, from);
 }
 
 function speedAt(s: SimState, time: number) {
@@ -416,17 +430,22 @@ function arrival(s: SimState, distance: number, vz: number): number {
   return s.time + (2 * distance) / (speed + Math.sqrt(speed * speed + 2 * acceleration * distance));
 }
 
+function trainWindowMargin(s: SimState) {
+  // Allow two simulation ticks for rounding at the boundaries.
+  return (denseSolo(s) ? 0.76 : TRAIN_MARGIN) + 2 / 60;
+}
+
 function availableWindow(s: SimState, front: number, back: number, vz = 0) {
   const a = arrival(s, front - PLAYER_HALF_D, vz);
   const b = arrival(s, back + PLAYER_HALF_D, vz);
-  // Allow two simulation ticks for rounding at the boundaries.
-  const margin = TRAIN_MARGIN + 2 / 60;
+  const margin = trainWindowMargin(s);
   if (s.windows.some((w) => a < w.b + margin && b > w.a - margin)) return null;
   return { a, b };
 }
 
 // Original cycle, shared with duels. Solo also reserves space for complete formations.
 function classicSpacing(s: SimState) {
+  if (denseSolo(s)) return Math.max(8, 14 - s.time * 0.06);
   return Math.max(11, 20 - s.time * 0.08);
 }
 
@@ -436,10 +455,10 @@ function spawnClassic(s: SimState) {
   else spawnSoftRow(s);
 }
 
-export function placeCourseSection(s: SimState, section: CourseSection) {
-  if (section.setpiece) (s.scenery ??= []).push({ ...section.setpiece, at: s.distance - SPAWN_Z });
+export function placeCourseSection(s: SimState, section: CourseSection, origin = SPAWN_Z) {
+  if (section.setpiece) (s.scenery ??= []).push({ ...section.setpiece, at: s.distance - origin });
   for (const item of section.items) {
-    const z = SPAWN_Z - item.at;
+    const z = origin - item.at;
     if (item.kind === "train") {
       const train = add(s, "train", item.lane, z - item.length / 2, item.length);
       if (item.height === LOW_PLATFORM_H) train.platform = "white-low";
@@ -450,7 +469,7 @@ export function placeCourseSection(s: SimState, section: CourseSection) {
       }
       train.lift = item.lift;
       train.fromSiding = item.siding;
-      if (item.siding) train.railOffset = sidingOffset(z, item.siding);
+      if (item.siding) train.railOffset = sideTrainOffset(s, z, item.siding);
     } else if (item.kind === "bar") {
       const gate = add(s, "bar", item.lane, z, 0.4);
       gate.movesVertically = item.moving;
@@ -468,14 +487,18 @@ export function placeCourseSection(s: SimState, section: CourseSection) {
 }
 
 function spawnCourse(s: SimState, course: Course) {
-  const eta = arrival(s, -SPAWN_Z, 0);
+  const plane = waveOrigin(s);
+  const dense = denseSolo(s);
+  const eta = arrival(s, -plane, 0);
   const speed = speedAt(s, eta + 2.8);
   const solo = s.solo;
   const expanded = solo?.expanded;
   const firstDetourLane = solo?.firstDetourLane;
   const addition = expanded !== undefined && expanded % 2 === 0
     ? expandedSection(SETPIECES[Math.floor(expanded / 2) % SETPIECES.length]!, (course.seed & 1) === 1, speed)
-    : null;
+    : dense && expanded !== undefined && expanded % 8 === 1
+      ? buildSection("fork", (course.seed & 1) === 1, speed, 1)
+      : null;
   const laneTime = LANE_W / LANE_SWITCH_SPEED;
   const jumpTime = 2 * (solo ? SOLO_JUMP_V : JUMP_V) / GRAVITY;
   let section = addition && validSection(addition, speed, laneTime, jumpTime)
@@ -487,33 +510,49 @@ function spawnCourse(s: SimState, course: Course) {
       : rebalanceSoloSection(section, speed, eta, expanded % 8 === 0);
   }
   if (solo && expanded !== undefined) solo.expanded = expanded + 1;
-  placeCourseSection(s, section);
+  let depth = section.depth;
+  let recovery = section.recovery;
+  let lead = 0;
+  if (dense) {
+    const hazards = section.items.filter(item => item.kind !== "signal");
+    if (hazards.length) {
+      lead = Math.min(...hazards.map(item => item.kind === "train" ? item.at - item.ramp : item.at - 0.35));
+      const tail = Math.max(...hazards.map(item => item.kind === "train" ? item.at + item.length : item.at + 0.35));
+      depth = tail - lead;
+    }
+    recovery = speed * (expanded !== undefined && expanded % 8 === 0 ? 0.98 : mixedRecovery(s));
+  }
+  placeCourseSection(s, section, plane + lead);
   if (solo && !detour && s.time >= solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
     const lane = (section.safeLane + 1) % LANES.length;
-    const z = SPAWN_Z + 2;
+    const z = plane + 2;
     if (!s.entities.some(e => e.lane === lane && e.kind !== "signal" && Math.abs(e.z - z) < e.len / 2 + (e.ramp ?? 0) + 1)) {
       add(s, "rocket", lane, z, 0.9, 0, undefined, 0);
       solo.nextRocketAt = s.time + 65;
     }
   }
-  s.nextSpawnAt = s.distance + section.depth + section.recovery;
+  s.nextSpawnAt = s.distance + depth + recovery;
 }
 
 const TRAINING_WAVES = ["rows", "rows-bar", "nerdola"] as const;
 const MIXED_WAVES = ["classic", "course", "rows", "course", "rows-bar", "course", "nerdola", "course"] as const;
 const MIXED_WAVES_WITH_ONCOMING = ["oncoming", ...MIXED_WAVES] as const;
+const DENSE_WAVES = ["oncoming", "rows", "course", "rows-bar", "course", "nerdola", "course", "classic", "course"] as const;
 const MIXED_RECOVERY = 1.2;
 
 function mixedRecovery(s: SimState) {
+  if (denseSolo(s)) return 0.88 - Math.min(1, s.time / 100) * 0.08;
   return paceFor(s) === BALANCED_SOLO_PACE ? 1.16 - Math.min(1, s.time / 105) * 0.18 : MIXED_RECOVERY;
 }
 
 function spawnOncoming(s: SimState) {
   const vz = MAX_APPROACH;
+  const plane = waveOrigin(s);
+  const length = denseSolo(s) ? 28 : SOLO_TRAIN_LENGTH;
   // Start farther away so the moving train reaches the player at the reserved wave time.
-  const eta = arrival(s, -SPAWN_Z, 0);
-  const front = SPAWN_Z - vz * (eta - s.time);
-  const back = -front + SOLO_TRAIN_LENGTH;
+  const eta = arrival(s, -plane, 0);
+  const front = plane - vz * (eta - s.time);
+  const back = -front + length;
   const leaves = arrival(s, back + PLAYER_HALF_D, vz);
   const lanes = [0, 1, 2].filter(lane =>
     barrierGap(nearestBarrier(s, lane, front, true), front) > vz * (leaves - s.time));
@@ -522,20 +561,21 @@ function spawnOncoming(s: SimState) {
     return;
   }
   const lane = lanes[Math.floor(rand(s) * lanes.length)]!;
-  add(s, "train", lane, front - SOLO_TRAIN_LENGTH / 2, SOLO_TRAIN_LENGTH, vz);
+  add(s, "train", lane, front - length / 2, length, vz);
   // The next row must spawn behind the train and leave time to recover after it passes.
-  const tailAtSpawn = arrival(s, back + SPAWN_Z, vz);
-  const clearance = back + SPAWN_Z - vz * (tailAtSpawn - s.time);
-  const depth = back + SPAWN_Z - vz * (leaves - s.time);
+  const tailAtSpawn = arrival(s, back + plane, vz);
+  const clearance = back + plane - vz * (tailAtSpawn - s.time);
+  const depth = back + plane - vz * (leaves - s.time);
   s.nextSpawnAt = s.distance + Math.max(clearance + 1, depth + speedAt(s, leaves) * mixedRecovery(s));
 }
 
 function spawnNamedWave(s: SimState, wave: typeof TRAINING_WAVES[number], recovery: number) {
   const first = s.entities.length;
-  const speed = speedAt(s, arrival(s, -SPAWN_Z, 0));
+  const plane = waveOrigin(s);
+  const speed = speedAt(s, arrival(s, -plane, 0));
   if (wave === "nerdola") spawnLowPlatforms(s, speed);
   else spawnThreeRows(s, speed, wave === "rows-bar");
-  const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + SPAWN_Z));
+  const depth = Math.max(...s.entities.slice(first).map(e => -e.z + e.len / 2 + plane));
   s.nextSpawnAt = s.distance + depth + Math.max(8, speed * recovery);
 }
 
@@ -545,7 +585,7 @@ function spawnMixedSolo(s: SimState, solo: SoloState, course: Course, index: num
     spawnSolo(s, solo);
     return;
   }
-  const waves = solo.oncomingWaves ? MIXED_WAVES_WITH_ONCOMING : MIXED_WAVES;
+  const waves = denseSolo(s) ? DENSE_WAVES : solo.oncomingWaves ? MIXED_WAVES_WITH_ONCOMING : MIXED_WAVES;
   const wave = waves[index % waves.length]!;
   const firstId = s.nextId;
   if (wave === "oncoming") spawnOncoming(s);
@@ -595,14 +635,15 @@ function spawnSolo(s: SimState, solo: SoloState) {
     return;
   }
   const first = s.entities.length;
-  const eta = arrival(s, -SPAWN_Z, 0);
+  const plane = waveOrigin(s);
+  const eta = arrival(s, -plane, 0);
   const speed = speedAt(s, eta + 1);
   pruneWindows(s);
   const nerdolaDue = solo.mixedWave === undefined && s.time >= (solo.nextNerdolaAt ?? 20) && !solo.follow.length &&
-    availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null;
+    availableWindow(s, -plane - COIN_R, -plane) !== null;
   const special =
     nerdolaDue || solo.follow.length > 0 ||
-    (solo.classicLeft === 0 && availableWindow(s, -SPAWN_Z - COIN_R, -SPAWN_Z) !== null);
+    (solo.classicLeft === 0 && availableWindow(s, -plane - COIN_R, -plane) !== null);
   if (special) {
     if (nerdolaDue) {
       spawnLowPlatforms(s, speedAt(s, eta));
@@ -618,7 +659,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   // An empty roll must not cost an entire interval. Retry the original soft
   // generator, with a bounded fallback to a single avoidable trio.
   for (let retry = 0; retry < 2 && first === s.entities.length; retry++) spawnSoftRow(s);
-  if (first === s.entities.length) addCoinLine(s, Math.floor(rand(s) * 3), SPAWN_Z);
+  if (first === s.entities.length) addCoinLine(s, Math.floor(rand(s) * 3), plane);
 
   const trains = s.entities.slice(first).filter((e) => e.kind === "train");
   for (const train of trains) {
@@ -627,7 +668,7 @@ function spawnSolo(s: SimState, solo: SoloState) {
   }
   if (s.time >= 5 && s.entities[first]!.id > 1) addExtras(s, solo, first, speed);
   if (s.time >= solo.nextRocketAt && !s.entities.some(e => e.kind === "rocket")) {
-    const z = SPAWN_Z + 4;
+    const z = plane + 4;
     for (let offset = 0; offset < LANES.length; offset++) {
       const lane = (s.lane + offset) % LANES.length;
       if (s.entities.some(e => e.lane === lane && !e.broken && Math.abs(z - e.z) < e.len / 2 + (e.ramp ?? 0) + 5)) continue;
@@ -649,21 +690,20 @@ function spawnSolo(s: SimState, solo: SoloState) {
     const back = -e.z + e.len / 2;
     const leaves = arrival(s, back + PLAYER_HALF_D, e.vz);
     exit = Math.max(exit, leaves);
-    depth = Math.max(depth, back + SPAWN_Z - e.vz * (leaves - s.time));
+    depth = Math.max(depth, back + plane - e.vz * (leaves - s.time));
     if (e.vz > 0) {
       approaching |= 1 << e.lane;
       // A following train must never materialize in front of an approaching one.
-      const clear = arrival(s, back + SPAWN_Z, e.vz);
-      tailClearance = Math.max(tailClearance, back + SPAWN_Z - e.vz * (clear - s.time));
+      const clear = arrival(s, back + plane, e.vz);
+      tailClearance = Math.max(tailClearance, back + plane - e.vz * (clear - s.time));
     }
   }
   if (special) s.windows.push({ a: eta, b: exit, lanes: [] });
   // A full jump after a forced dodge, a lane change after an open row.
   const oneLane = blocked === 1 || blocked === 2 || blocked === 4;
   const reaction = solo.mixedWave !== undefined ? mixedRecovery(s) : blocked === 7 || solo.follow.length ? 0.84 : oneLane ? 0.28 : 0.38;
-  // Leave enough distance that even the fastest oncoming train cannot catch
-  // this row before the row is recycled behind the camera.
-  const clearance = (DESPAWN_Z * MAX_APPROACH) / (speed + MAX_APPROACH) + 0.5;
+  // Keep a tail buffer so an approaching train cannot catch this row near the runner.
+  const clearance = ((denseSolo(s) ? 14 : DESPAWN_Z) * MAX_APPROACH) / (speed + MAX_APPROACH) + 0.5;
   const gap = Math.max(speed * reaction + 2 * PLAYER_HALF_D, clearance);
   const interval = Math.max(classicSpacing(s), tailClearance + 1, depth + gap);
   s.nextSpawnAt = Math.max(s.nextSpawnAt, s.distance + interval);
@@ -718,7 +758,7 @@ export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
   // Restore the original approximate roof coin spacing.
   const count = Math.round((length - 1.2) / 2.4) + 1;
   const spacing = (length - 1.2) / (count - 1);
-  const front = SPAWN_Z - COIN_SPACING;
+  const front = waveOrigin(s) - COIN_SPACING;
   for (const lane of [0, 2]) {
     const platform = add(s, "train", lane, front - length / 2, length, 0, undefined, 0);
     platform.platform = "white-low";
@@ -746,20 +786,21 @@ export function spawnLowPlatforms(s: SimState, crossingSpeed = s.speed) {
 }
 
 function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed: number) {
+  const plane = waveOrigin(s);
   const rolls = LANES.map(() => rand(s));
   const lines = rolls.filter((r) => r < 0.3).length;
   const pick = rand(s);
   const lane = Math.floor(rand(s) * 3);
   const others = [0, 1, 2].filter((i) => i !== lane);
   function barrier(i: number, high = false, offset = 0) {
-    const gate = add(s, high ? "bar" : "barrier", i, SPAWN_Z - offset - 0.2, 0.4);
+    const gate = add(s, high ? "bar" : "barrier", i, plane - offset - 0.2, 0.4);
     if (solo.trackVariations && offset === 0 && gate.variant === 2) gate.signalGate = true;
   }
   function coins(i: number, offset = 0, wall?: "arc" | "flat") {
     const line = s.nextId;
     const count = SOLO_COIN_COUNT;
     for (let j = 0; j < count; j++) {
-      const z = SPAWN_Z - offset - COIN_R - j * COIN_SPACING;
+      const z = plane - offset - COIN_R - j * COIN_SPACING;
       // The extra coin must not consume the next formation's random draw.
       const coin = add(s, "coin", i, z, 2 * COIN_R, 0, line, j === 3 ? 0 : undefined);
       if (!wall) continue;
@@ -779,7 +820,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     const ramp = !vz && (s.seed >>> 0) % 5 < 2 ? Math.max(9, crossingSpeed * 0.38) : 0;
     const lead = ramp + vz * (eta - s.time);
     for (const i of lanes) {
-      const train = add(s, "train", i, SPAWN_Z - lead - len / 2, len, vz);
+      const train = add(s, "train", i, plane - lead - len / 2, len, vz);
       if (ramp) train.ramp = ramp;
       else if (solo.trackVariations && lanes.length === 1 && !pairedJump && train.variant === 1)
         train.trainHeight = TRAIN_H - 0.2;
@@ -787,7 +828,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     // A short gap inside a train-only formation fits the existing jump arc.
     if (pairedJump && ramp && lanes.length === 1) {
       const back = lead + len + crossingSpeed * 0.42;
-      add(s, "train", lanes[0]!, SPAWN_Z - back - len / 2, len);
+      add(s, "train", lanes[0]!, plane - back - len / 2, len);
     }
     return ramp;
   }
@@ -802,7 +843,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     coins(2);
   } else if (lines === 1 && pick < 0.2) { // M2
     coins(lane, 0, "arc");
-    add(s, "barrier", lane, SPAWN_Z - COIN_R - 1.5 * COIN_SPACING, 0.4);
+    add(s, "barrier", lane, plane - COIN_R - 1.5 * COIN_SPACING, 0.4);
   } else if (lines === 1 && pick < 0.4) { // T2
     trains([0, 2]);
     coins(1);
@@ -829,7 +870,7 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
   } else if (!lines && pick < 0.88) {
     const ramp = Math.max(10, crossingSpeed * 0.45);
     const length = SOLO_TRAIN_LENGTH;
-    const front = SPAWN_Z - ramp;
+    const front = plane - ramp;
     const left = add(s, "train", 0, front - length / 2, length);
     left.platform = "blue";
     left.ramp = ramp;
@@ -838,12 +879,12 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
     const line = s.nextId;
     for (let j = 0; j < SOLO_COIN_COUNT; j++) {
       const along = ramp * 0.5 + (j - 1.5) * COIN_SPACING;
-      const coin = add(s, "coin", 0, SPAWN_Z - along, 2 * COIN_R, 0, line, j === 3 ? 0 : undefined);
+      const coin = add(s, "coin", 0, plane - along, 2 * COIN_R, 0, line, j === 3 ? 0 : undefined);
       // Coins are lethal. Keep the curved line above a running player's head.
       coin.y = (TRAIN_H * along) / (ramp - PLAYER_HALF_D) + 2.45 + (j === 1 || j === 2 ? 0.35 : 0);
     }
   } else if (!lines && pick < 0.96) { // NO COIN compacto
-    const front = SPAWN_Z - COIN_SPACING;
+    const front = plane - COIN_SPACING;
     const len = SOLO_TRAIN_LENGTH;
     const left = add(s, "train", 0, front - len / 2, len);
     const right = add(s, "train", 2, front - len / 2, len);
@@ -862,14 +903,15 @@ function spawnFormation(s: SimState, solo: SoloState, eta: number, crossingSpeed
 }
 
 function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
+  const plane = waveOrigin(s);
   const spacing = 1.35;
   // Size the transition in seconds so a quick dive works even at high speed.
   const spaced = s.solo?.spacedRowBarriers || s.solo?.training;
   const barGap = spaced ? Math.max(speed * 0.48, 4.5) : Math.max(speed * 0.24, 2.3);
-  const barZ = SPAWN_Z - spacing * 2 - barGap;
+  const barZ = plane - spacing * 2 - barGap;
   for (let lane = 0; lane < LANES.length; lane++) {
     const ground = s.nextId;
-    for (let i = 0; i < 3; i++) add(s, "coin", lane, SPAWN_Z - i * spacing, COIN_R * 2, 0, ground, 0);
+    for (let i = 0; i < 3; i++) add(s, "coin", lane, plane - i * spacing, COIN_R * 2, 0, ground, 0);
     if (!withBars) continue;
     add(s, "bar", lane, barZ, 0.4, 0, undefined, 0).jumpableBar = true;
     const raised = s.nextId;
@@ -888,6 +930,7 @@ function addCoinLine(s: SimState, lane: number, z: number) {
 }
 
 function spawnSoftRow(s: SimState): void {
+  const plane = waveOrigin(s);
   // Each track rolls independently, as in the original generator.
   const rolls = LANES.map(() => rand(s));
   const coinChance = s.solo ? 0.42 : 0.3;
@@ -895,13 +938,13 @@ function spawnSoftRow(s: SimState): void {
   let offset = 0;
   if (coinLanes && Number.isFinite(s.lastFullCoinsAt)) {
     // Give the player a full jump cycle plus time to land and jump again.
-    const eta = arrival(s, -SPAWN_Z, 0);
+    const eta = arrival(s, -plane, 0);
     const speed = speedAt(s, eta + 1);
     const gap = s.distance - s.lastFullCoinsAt;
     offset = Math.max(speed * 0.15, speed - gap);
     s.nextSpawnAt += offset;
   }
-  const z = SPAWN_Z - offset;
+  const z = plane - offset;
 
   // Obstacles keep their safety margin. Ordinary coin lines follow the original cadence.
   const window = availableWindow(s, -z - 0.2, -z + 0.2);
@@ -959,7 +1002,8 @@ function spawnTrains(s: SimState): boolean {
   // Keep the roll if spacing rejects a spawn, so retries don't favor parked trains.
   s.nextTrainMoving ??= rand(s) >= 0.8;
   const vz = s.nextTrainMoving ? 5 + rand(s) * 9 : 0;
-  const front = s.solo && vz ? SPAWN_Z - vz * (arrival(s, -SPAWN_Z, 0) - s.time) : SPAWN_Z;
+  const plane = waveOrigin(s);
+  const front = s.solo && vz ? plane - vz * (arrival(s, -plane, 0) - s.time) : plane;
   const z = front - len / 2;
   const enter = arrival(s, -front - PLAYER_HALF_D, vz);
   const exit = arrival(s, -front + len + PLAYER_HALF_D, vz);
@@ -989,7 +1033,7 @@ function spawnTrains(s: SimState): boolean {
       end = Math.max(end, arrival(s, -front - gap + len + PLAYER_HALF_D, 0));
       stops.push(barrier.id);
     }
-    const margin = TRAIN_MARGIN + 2 / 60;
+    const margin = trainWindowMargin(s);
     const conflict = s.windows.some((w) => {
       if (w.barrierIds?.some((id) => stops.includes(id))) return false;
       return enter < w.b + margin && end > w.a - margin;
@@ -1280,7 +1324,7 @@ function advance(s: SimState, dt: number): void {
   compact(s, s.speed * dt);
   if (s.course) {
     for (const e of s.entities) {
-      if (e.fromSiding) e.railOffset = sidingOffset(e.z + e.len / 2, e.fromSiding);
+      if (e.fromSiding) e.railOffset = sideTrainOffset(s, e.z + e.len / 2, e.fromSiding);
       if (e.movesVertically) e.y = gateLift(-e.z, e.movesVertically);
       if (e.lift) {
         const front = e.z + e.len / 2;

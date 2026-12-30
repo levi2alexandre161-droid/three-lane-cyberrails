@@ -5,7 +5,7 @@ import { handler } from "../functions/cyberrails-api/index.ts";
 import { botTick, encodeMove, ENDURANCE_BOT_VERSION, LEGACY_SKILLED_BOT_VERSION, rankIndex, RANKED_HZ, RANKED_LIMIT, rankedLimit, recordedMove, selectEnduranceRival, SKILLED_BOT_VERSION, tickRanked, type BotDifficulty } from "../functions/_shared/runner/competitive.ts";
 import { createSim } from "../functions/_shared/runner/sim.ts";
 import { createYesCoinSim, YesCoinRecorder, yesCoinMs } from "../functions/_shared/runner/yescoin.ts";
-import { EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, type CourseVersion, type SoloCourseVersion } from "../functions/_shared/runner/course.ts";
+import { BALANCED_SOLO_COURSE_VERSION, EXPANDED_SOLO_COURSE_VERSION, MIXED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, type CourseVersion, type SoloCourseVersion } from "../functions/_shared/runner/course.ts";
 import { fields, ownerId } from "../functions/cyberrails-api/storage.ts";
 import { settleHybrid } from "../../firebase/functions/hybrid-settlement.js";
 
@@ -693,7 +693,7 @@ Deno.test(
       const mixedFinish = await call(sourceUid, "run.finish", mixed.input);
       assert.equal(mixedFinish.yescoin_collected, mixed.score);
       assert.deepEqual(await call(sourceUid, "run.finish", mixed.input), mixedFinish);
-      for (const version of [EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION] as const) {
+      for (const version of [EXPANDED_SOLO_COURSE_VERSION, SPACED_SOLO_COURSE_VERSION, BALANCED_SOLO_COURSE_VERSION, SOLO_COURSE_VERSION] as const) {
         const run = await prepareCoinRun(sourceUid, 3, version);
         assert.equal((await call(sourceUid, "run.finish", run.input)).yescoin_collected, run.score);
         const [stored] = await sql`select original_fields->'course_version'->>'integerValue' as version from cyberrails_game.runs where id=${run.input.runId}`;
