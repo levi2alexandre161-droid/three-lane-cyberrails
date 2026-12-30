@@ -55,6 +55,7 @@ interface Shared {
   cinematic?: { sound: (cue: SceneSound) => void; onDefeatEnd: () => void; trainColor: string };
   rankedStep?: (delta: number, actions: Action[]) => void;
   coinReplay?: { current: YesCoinRecorder | null };
+  creatorSafeCollect?: boolean;
   runnerStyle?: RunnerStyle;
   victory?: boolean;
   replayFrame?: (dt:number) => void;
@@ -95,7 +96,7 @@ function Stepper({
   trail,
   rank,
   factor,
-  title, rankedStep, coinReplay, runnerStyle, victory, replayFrame,
+  title, rankedStep, coinReplay, runnerStyle, victory, replayFrame, creatorSafeCollect,
   hideCosmetics,
   cameraShake,
 }: Shared & { hideCosmetics?: boolean; cameraShake: boolean; cosmeticFactor:number; factor: number; skinId: string; star?:string|null; cape: string | null; trail: string | null; rank: number | null; title: Insignia | null }) {
@@ -139,6 +140,9 @@ function Stepper({
     const s = sim.current;
     if (phase.current === "running") {
       const replay = coinReplay?.current;
+      if (!rankedStep && s.solo?.coinMode === "nocoin" && creatorSafeCollect === true) {
+        s.solo.collect = true;
+      }
       if (!rankedStep && !replay) for (const a of actions.current) {
         const before = s.vy;
         applyAction(s, a);
