@@ -865,7 +865,7 @@ function spawnThreeRows(s: SimState, speed: number, withBars: boolean) {
   const spacing = 1.35;
   // Size the transition in seconds so a quick dive works even at high speed.
   const spaced = s.solo?.spacedRowBarriers || s.solo?.training;
-  const barGap = spaced ? Math.max(speed * 0.28, 2.6) : Math.max(speed * 0.24, 2.3);
+  const barGap = spaced ? Math.max(speed * 0.48, 4.5) : Math.max(speed * 0.24, 2.3);
   const barZ = SPAWN_Z - spacing * 2 - barGap;
   for (let lane = 0; lane < LANES.length; lane++) {
     const ground = s.nextId;
@@ -1376,6 +1376,11 @@ function advance(s: SimState, dt: number): void {
         continue;
       }
       if (solo.coinMode === "nocoin" && e.kind === "coin") {
+        if (solo.collect) {
+          e.broken = true;
+          solo.collected++;
+          continue;
+        }
         s.noCoinTime = s.time;
         e.contacted = true;
         e.broken = true;

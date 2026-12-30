@@ -12,9 +12,9 @@ A simulação de trilho fixo usou 36 sementes por velocidade e modo, com tentati
 
 | Velocidade do mapa | NoCoin, maior duração | YesCoin, maior duração | Corridas que atingiram 180 s |
 | --- | ---: | ---: | ---: |
-| 0,7× | 35,12 s | 42,32 s | 0 de 72 |
-| 1× | 26,45 s | 32,92 s | 0 de 72 |
-| 1,6× | 19,27 s | 24,95 s | 0 de 72 |
+| 0,7× | 35,37 s | 42,52 s | 0 de 72 |
+| 1× | 26,65 s | 33,12 s | 0 de 72 |
+| 1,6× | 19,45 s | 25,13 s | 0 de 72 |
 
 Nos 216 testes de trilho fixo, o Solo v7 nunca apresentou uma placa “Livre”. Os contatos fatais com moedas do NoCoin congelaram o relógio no instante esperado. A validação de travessia também conferiu duas trocas de trilho e a saída de um teto para o trecho seguinte.
 
@@ -25,7 +25,7 @@ Na comparação de cadência, foram simuladas 48 corridas de 180 segundos por ve
 | v6 | 1,53 s | 3,17 s | 5,38 s |
 | v7 | 1,23 s | 2,07 s | 4,88 s |
 
-TypeScript, build e 260 testes automatizados passaram. A validação no Chromium mobile emulado cobriu o aviso de bloqueio, o desvio por toque, o cronômetro NoCoin e os rótulos de versão no placar. A integração da Edge Function cobriu admissões v5 a v7, histórico, recordes e replays competitivos.
+TypeScript, build e a suíte automatizada passaram. A validação no Chromium mobile emulado cobriu o aviso de bloqueio, o desvio por toque, o cronômetro NoCoin e os rótulos de versão no placar. A integração da Edge Function cobriu admissões v5 a v7, histórico, recordes e replays competitivos.
 
 ## Registro e publicação
 

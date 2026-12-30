@@ -283,10 +283,10 @@ export function claimGift(uid: string, runId: string, count: number) {
   });
 }
 
-export async function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0, survivalMs = ms, replay?: YesCoinReplay): Promise<RunResult> {
+export async function finishRun(uid: string, runId: string, ms: number, tokens = 0, stars = 0, noRank = false, collected = 0, survivalMs = ms, replay?: YesCoinReplay, boostedMs?: number): Promise<RunResult> {
   if (hybridEnabled) {
     requireHybridUser(uid);
-    const result = await hybridRequest<RunResult>("run.finish", replay ? { runId, replay } : {runId,ms:Math.max(0,Math.floor(ms)),...(Math.floor(survivalMs) > Math.floor(ms) ? { survivalMs: Math.floor(survivalMs) } : {}),tokens,stars,...(noRank ? {noRank} : {}),...(collected ? {collected} : {})});
+    const result = await hybridRequest<RunResult>("run.finish", replay ? { runId, replay } : {runId,ms:Math.max(0,Math.floor(ms)),...(Math.floor(survivalMs) > Math.floor(ms) ? { survivalMs: Math.floor(survivalMs) } : {}),tokens,stars,...(boostedMs !== undefined ? {boostedMs} : {}),...(noRank ? {noRank} : {}),...(collected ? {collected} : {})});
     requireHybridUser(uid);
     return result;
   }

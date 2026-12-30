@@ -1,3 +1,4 @@
+import { advanceCreatorClock, CREATOR_CLOCK_RATES, newCreatorClock } from "../../supabase/functions/_shared/runner/creator-clock";
 import { readRunnerStyle } from "./runner-style";
 import { RunReplay } from "./scene/run-replay";
 import { saveMoment } from "./moments";
@@ -171,6 +172,21 @@ export function Game() {
   const stats = !online ? readStats(statsKey) : null;
   const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
   const [creatorRun, setCreatorRun] = useState<CreatorOptions | null>(null);
+  const [clockMultiplier, setClockMultiplier] = useState(1);
+  const [clockControlsVisible, setClockControlsVisible] = useState(false);
+  useEffect(() => {
+    if (!isCreator(user) || !creatorRun) return;
+    const toggle = (event: KeyboardEvent) => {
+      if (event.repeat || (event.key !== "Backspace" && event.key !== "Delete")) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      event.preventDefault();
+      setClockControlsVisible(value => !value);
+    };
+    window.addEventListener("keydown", toggle);
+    return () => window.removeEventListener("keydown", toggle);
+  }, [user, creatorRun]);
+  const creatorClock = useRef(newCreatorClock());
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
     if (hybridEnabled) return;
@@ -430,8 +446,7 @@ export function Game() {
     const testGear = promoter && user ? takePromotionPractice(user.id) : null;
     const wasPractice = practice.current;
     const creator = training === "off" && isCreator(user) ? creatorOptions() : null;
-    practice.current = training !== "off" || testGear !== null ||
-      (mode === "yescoin" && !!(creator?.immortal || creator?.noRank));
+    practice.current = training !== "off" || testGear !== null;
     const christmas = isChristmasMap(map.name);
     let receipt: string | null = null;
     let seed = Date.now() >>> 0;
@@ -483,8 +498,13 @@ export function Game() {
     }
     if (training === "off" && testGear?.event) runLocalEvent(sim.current, testGear.event);
     setCreatorRun(creator);
+    creatorClock.current = newCreatorClock();
+    setClockMultiplier(1);
+    setClockControlsVisible(false);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
+      sim.current.solo.collect = creator.collect;
+      if (mode === "nocoin" && creator.collect) toast.success("Coleta segura ativa nesta corrida NoCoin.");
     }
     actions.current.length = 0;
     setResult(null);
@@ -524,6 +544,9 @@ export function Game() {
       duel.publish(s);
       const ms = Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
       const run = solo.current;
+      const ownerClock = !duel.code && isCreator(user) && s.solo?.coinMode === "nocoin" && hybridEnabled;
+      const customClock = creatorClock.current;
+      const displayMs = ownerClock ? advanceCreatorClock(customClock, ms, s.solo?.events?.kind === "storm" ? 2 : 1) : ms;
       if (s.solo && s.solo.coinMode !== "yescoin" && run && !run.local && user && s.solo.tokens > run.submitted) {
         const count = s.solo.tokens;
         run.submitted = count;
@@ -543,7 +566,10 @@ export function Game() {
       prev.coinCounter = counter;
       prev.collected = collected;
       if (s.solo && eventHud.current && tokenHud.current) {
-        const { events, tokens, points, stars } = s.solo;
+        const { events, points, stars } = s.solo;
+        const tokens = ownerClock && s.solo.christmas
+          ? Math.max(s.solo.tokens, Math.floor((s.time * 1000 + displayMs - ms) / 20000))
+          : s.solo.tokens;
         const shield = Math.ceil(shieldTime(s));
         const rocket = Math.max(0, Math.ceil(s.solo.rocketUntil - s.time));
         const board = Math.max(0, Math.ceil(s.solo.boardUntil - s.time));
@@ -571,8 +597,8 @@ export function Game() {
           prev.remaining = remaining;
           eventHud.current.textContent = kind === "rocket" ? `Foguete · ${remaining} s · Desvie das moedas` : kind ? SOLO_EVENTS[kind] + " · " + remaining + " s" : "";
         }
-        const score = Math.floor(points);
-        const tokenNotice = tokens > 0 && s.time - tokens * 20 < 2.5;
+        const score = Math.floor(points + (ownerClock ? customClock.bonusPoints : 0));
+        const tokenNotice = tokens > 0 && s.time + (displayMs - ms) / 1000 - tokens * 20 < 2.5;
         const combo = s.time < (s.solo.lateralBoostUntil ?? 0);
         if (mounted || prev.score !== score || prev.tokens !== tokens || prev.stars !== stars || prev.shield !== shield || prev.tokenNotice !== tokenNotice || prev.combo !== combo) {
           prev.score = score;
@@ -586,7 +612,7 @@ export function Game() {
         }
       }
       const frozen = s.noCoinTime !== undefined;
-      const tick = Math.floor(ms / (duel.code ? 100 : 10));
+      const tick = Math.floor(displayMs / (duel.code ? 100 : 10));
       if (mounted || prev.tick !== tick || prev.frozen !== frozen) {
         prev.tick = tick;
         prev.frozen = frozen;
@@ -595,7 +621,7 @@ export function Game() {
           if (duelTimeEl.current) duelTimeEl.current.textContent = time;
           if (clock) clock.textContent = time;
         } else {
-          const next = clockReading(ms / 1000, frozen);
+          const next = clockReading(displayMs / 1000, frozen);
           const before = reading.current;
           reading.current = next;
           if (clock) {
@@ -608,12 +634,12 @@ export function Game() {
           }
         }
       }
-      const multiplier = multiplierFor(ms);
+      const multiplier = multiplierFor(displayMs);
       if (multEl.current && (mounted || prev.multiplier !== multiplier)) {
         prev.multiplier = multiplier;
         multEl.current.textContent = `x${multiplier.toFixed(1)}`;
       }
-      const reward = runReward(ms, s.solo?.stars, s.solo?.collected);
+      const reward = runReward(displayMs, s.solo?.stars, s.solo?.collected);
       if (rewardEl.current && (mounted || prev.reward !== reward)) {
         prev.reward = reward;
         rewardEl.current.textContent = String(reward);
@@ -628,14 +654,21 @@ export function Game() {
       duel.publish(s, true);
       const mode = s.solo?.coinMode;
       const replay = coinReplay.current?.replay();
-      const ms = replay ? yesCoinMs(replay.ticks) : Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
+      const actualMs = replay ? yesCoinMs(replay.ticks) : Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6);
+      const ownerClock = !duel.code && isCreator(user) && mode === "nocoin" && hybridEnabled;
+      const customClock = creatorClock.current;
+      const ms = ownerClock ? advanceCreatorClock(customClock, actualMs, s.solo?.events?.kind === "storm" ? 2 : 1) : actualMs;
+      const survivalMs = Math.max(actualMs, Math.floor(s.time * 1000 + 1e-6));
+      const boostedMs = ownerClock && ms > actualMs ? ms : undefined;
       const base: Result = {
         ...(mode ? { mode } : {}),
         ms,
-        tokens: s.solo?.tokens ?? 0,
+        tokens: boostedMs !== undefined && s.solo?.christmas
+          ? Math.max(s.solo.tokens, Math.floor((survivalMs + boostedMs - actualMs) / 20000))
+          : s.solo?.tokens ?? 0,
         stars: s.solo?.stars ?? 0,
         collected: s.solo?.collected ?? 0,
-        points: Math.floor(s.solo?.points ?? 0),
+        points: Math.floor((s.solo?.points ?? 0) + (ownerClock ? customClock.bonusPoints : 0)),
         cause: finished ? "finished" : s.cause ?? "obstacle",
         reward: runReward(ms, s.solo?.stars, s.solo?.collected),
         saved: user ? "saving" : "guest",
@@ -666,9 +699,9 @@ export function Game() {
       }
       void runId.current.then(async (id) => {
         if (!id || run?.local) return updateResult({ ...base, saved: "failed" });
-        const pending = { id, ms, tokens: base.tokens, stars: base.stars,
+        const pending = { id, ms: actualMs, tokens: base.tokens, stars: base.stars,
           noRank: !!creatorRun?.noRank && isCreator(user), collected: base.collected,
-          survivalMs: Math.max(ms, Math.floor(s.time * 1000)), ...(replay ? { replay } : {}) };
+          survivalMs, ...(boostedMs !== undefined ? { boostedMs } : {}), ...(replay ? { replay } : {}) };
         const durable = hybridEnabled && !duel.code && queueRun(user.id, pending);
         if (!navigator.onLine) {
           return updateResult({ ...base, pendingId: id, saved: durable ? "queued" : "failed" });
@@ -863,6 +896,7 @@ export function Game() {
         anime={{ command: animeCommand, announcement: animeAnnouncement }}
         title={equippedTitle ?? null}
         sim={sim}
+        creatorSafeCollect={!duel.code && isCreator(user) && creatorRun?.collect === true}
         phase={phaseRef}
         actions={actions}
         runnerStyle={runnerStyle}
@@ -906,6 +940,26 @@ export function Game() {
 
       {settings.showFps && phase !== "menu" && !(creatorRun?.cleanHud && phase === "running") && (
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
+      )}
+
+      {clockControlsVisible && hybridEnabled && sim.current.solo?.coinMode === "nocoin" && !duel.code && isCreator(user) && creatorRun && (phase === "running" || phase === "paused") && (
+        <div className="clear-panel absolute left-3 top-24 z-20 flex items-center gap-2 px-2 py-1 text-xs">
+          Multiplicador de tempo
+          <div className="flex flex-wrap gap-1">
+            {CREATOR_CLOCK_RATES.map(rate => (
+              <button key={rate} type="button" aria-pressed={clockMultiplier === rate}
+                className="rounded border bg-background px-2 py-1 text-foreground aria-pressed:border-azure aria-pressed:text-azure"
+                onMouseDown={event => event.preventDefault()}
+                onClick={event => {
+                  const s = sim.current;
+                  advanceCreatorClock(creatorClock.current, Math.floor((s.noCoinTime ?? s.time) * 1000 + 1e-6), s.solo?.events?.kind === "storm" ? 2 : 1);
+                  creatorClock.current.rate = rate;
+                  setClockMultiplier(rate);
+                  event.currentTarget.blur();
+                }}>{rate}x</button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* HUD */}

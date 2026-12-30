@@ -202,7 +202,7 @@ describe("novos treinos de três fileiras", () => {
         expect(gate.z).toBeLessThan(ground[2]!.z);
         expect(high).toHaveLength(3);
         expect(high[1]!.z).toBe(gate.z);
-        expect((ground[2]!.z - gate.z) / s.speed).toBeLessThan(0.33);
+        expect((ground[2]!.z - gate.z) / s.speed).toBeLessThan(0.53);
         expect(high[1]!.y! - COIN_R).toBeGreaterThan(BAR_BOTTOM + 1);
         expect(high[0]!.y).toBe(high[2]!.y);
         expect(high[0]!.y).toBeLessThan(high[1]!.y!);
@@ -239,7 +239,7 @@ describe("novos treinos de três fileiras", () => {
         return { clear, jumped, slid };
       }
       expect(attempt(0), `tempo inicial ${time}`).toEqual({ clear: true, jumped: true, slid: true });
-      expect(attempt(0.24).clear, `tempo inicial ${time}, após hesitar`).toBe(false);
+      expect(attempt(0.50).clear, `tempo inicial ${time}, após hesitar`).toBe(false);
       expect(attempt(Infinity).clear, `tempo inicial ${time}, só pulando`).toBe(false);
     }
   });
