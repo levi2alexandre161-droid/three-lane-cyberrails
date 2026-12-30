@@ -171,6 +171,8 @@ export function Game() {
   const stats = !online ? readStats(statsKey) : null;
   const solo = useRef<{ local: boolean; key: string; submitted: number } | null>(null);
   const [creatorRun, setCreatorRun] = useState<CreatorOptions | null>(null);
+  const [clockMultiplier, setClockMultiplier] = useState(1);
+  const creatorClock = useRef({ rate: 1, lastMs: 0, shownMs: 0 });
   const [runGear, setRunGear] = useState<Loadout | null>(null);
   useEffect(() => {
     if (hybridEnabled) return;
@@ -481,6 +483,8 @@ export function Game() {
     }
     if (training === "off" && testGear?.event) runLocalEvent(sim.current, testGear.event);
     setCreatorRun(creator);
+    creatorClock.current = { rate: 1, lastMs: 0, shownMs: 0 };
+    setClockMultiplier(1);
     if (creator && sim.current.solo) {
       sim.current.solo.immortal = creator.immortal;
       sim.current.solo.collect = creator.collect;
@@ -586,7 +590,14 @@ export function Game() {
         }
       }
       const frozen = s.noCoinTime !== undefined;
-      const tick = Math.floor(ms / (duel.code ? 100 : 10));
+      const customClock = creatorClock.current;
+      const ownerClock = !duel.code && isCreator(user) && !!s.solo;
+      if (ownerClock) {
+        customClock.shownMs += Math.max(0, ms - customClock.lastMs) * customClock.rate;
+        customClock.lastMs = ms;
+      }
+      const displayMs = ownerClock ? customClock.shownMs : ms;
+      const tick = Math.floor(displayMs / (duel.code ? 100 : 10));
       if (mounted || prev.tick !== tick || prev.frozen !== frozen) {
         prev.tick = tick;
         prev.frozen = frozen;
@@ -595,7 +606,7 @@ export function Game() {
           if (duelTimeEl.current) duelTimeEl.current.textContent = time;
           if (clock) clock.textContent = time;
         } else {
-          const next = clockReading(ms / 1000, frozen);
+          const next = clockReading(displayMs / 1000, frozen);
           const before = reading.current;
           reading.current = next;
           if (clock) {
@@ -907,6 +918,21 @@ export function Game() {
 
       {settings.showFps && phase !== "menu" && !(creatorRun?.cleanHud && phase === "running") && (
         <span ref={fps} className="clear-panel pointer-events-none absolute bottom-2 left-2 z-10 px-2 py-1 font-mono text-xs text-azure" />
+      )}
+
+      {!duel.code && isCreator(user) && creatorRun && (phase === "running" || phase === "paused") && (
+        <label className="clear-panel absolute left-3 top-24 z-20 flex items-center gap-2 px-2 py-1 text-xs">
+          Multiplicador de tempo
+          <select className="rounded border bg-background p-1 text-foreground" value={clockMultiplier}
+            onChange={event => {
+              const rate = Number(event.currentTarget.value);
+              if (![1, 2, 5, 10, 15, 20, 50].includes(rate)) return;
+              creatorClock.current.rate = rate;
+              setClockMultiplier(rate);
+            }}>
+            {[1, 2, 5, 10, 15, 20, 50].map(rate => <option key={rate} value={rate}>{rate}x</option>)}
+          </select>
+        </label>
       )}
 
       {/* HUD */}
